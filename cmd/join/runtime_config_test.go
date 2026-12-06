@@ -30,6 +30,8 @@ func clearRuntimeEnv(t *testing.T) {
 		"RF4_JOIN_CONFIG_KEY",
 		"RF4_JOIN_REGION",
 		"RF4_JOIN_CERT",
+		"RF4_JOIN_LANG",
+		"RF4_LANG",
 	} {
 		t.Setenv(key, "")
 	}
@@ -440,11 +442,12 @@ func TestParseRuntimeOverrides(t *testing.T) {
 		"--config-key=key",
 		"--region", "cn",
 		"--cert", "server.crt",
+		"--lang=ja",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Server != "192.0.2.10:8443" || got.ConfigKey != "key" || got.Region != "cn" || got.Cert != "server.crt" {
+	if got.Server != "192.0.2.10:8443" || got.ConfigKey != "key" || got.Region != "cn" || got.Cert != "server.crt" || got.Language != "ja" {
 		t.Fatalf("参数解析不完整: %+v", got)
 	}
 	if _, err := parseRuntimeOverrides([]string{"--server"}); err == nil {

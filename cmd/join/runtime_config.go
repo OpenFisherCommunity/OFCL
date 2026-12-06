@@ -46,6 +46,7 @@ type runtimeOverrides struct {
 	ConfigKey string
 	Region    string
 	Cert      string
+	Language  string
 }
 
 type configSources struct {
@@ -188,6 +189,8 @@ func parseRuntimeOverrides(args []string) (runtimeOverrides, error) {
 			target = &out.Region
 		case "--cert":
 			target = &out.Cert
+		case "--lang":
+			target = &out.Language
 		default:
 			continue
 		}
@@ -210,6 +213,7 @@ func runtimeOverridesFromEnv() runtimeOverrides {
 		ConfigKey: strings.TrimSpace(os.Getenv("RF4_JOIN_CONFIG_KEY")),
 		Region:    strings.TrimSpace(os.Getenv("RF4_JOIN_REGION")),
 		Cert:      strings.TrimSpace(os.Getenv("RF4_JOIN_CERT")),
+		Language:  strings.TrimSpace(os.Getenv("RF4_JOIN_LANG")),
 	}
 }
 

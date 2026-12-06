@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/OpenFisherCommunity/OFCL/internal/joini18n"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -41,6 +42,7 @@ type config struct {
 	Cert      string `json:"cert"`
 	GamePath  string `json:"game_path"`
 	Region    string `json:"region"`
+	Language  string `json:"language,omitempty"`
 
 	// 以下字段仅用于区分本地持久化值与本次远程/命令行结果，不参与 JSON 序列化。
 	certPEM            []byte
@@ -71,12 +73,13 @@ const (
 )
 
 func messageBox(text, title string, flags uint32) {
-	if flags&mbIconError != 0 && logPath != "" {
-		text += "\n\n日志文件：" + logPath
-	}
 	logfAsync("弹窗[%s] %s", title, text)
+	text = joinText(text)
+	if flags&mbIconError != 0 && logPath != "" {
+		text += "\n\n" + joinText("日志文件：") + logPath
+	}
 	t, _ := windows.UTF16PtrFromString(text)
-	c, _ := windows.UTF16PtrFromString(title)
+	c, _ := windows.UTF16PtrFromString(joinText(title))
 	procMessage.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), uintptr(flags))
 }
 
@@ -124,6 +127,7 @@ func loadConfigAt(path, exe string) (config, string) {
 			if strings.TrimSpace(raw.Cert) != "" {
 				cfg.Cert, cfg.localCert, cfg.certFromLocal = raw.Cert, raw.Cert, true
 			}
+			cfg.Language = joini18n.Normalize(raw.Language)
 		}
 	}
 	if !filepath.IsAbs(cfg.Cert) {
@@ -622,8 +626,8 @@ func utf16Ptr(s string) *uint16 {
 // pickGame 弹出文件选择框；owner 为 0 时不指定父窗口。
 func pickGame(owner uintptr) string {
 	buf := make([]uint16, 32768)
-	filter := utf16Ptr("RF4 (rf4_x64.exe)\x00rf4_x64.exe\x00所有文件 (*.*)\x00*.*\x00\x00")
-	title := utf16Ptr("选择 rf4_x64.exe")
+	filter := utf16Ptr(joinText("RF4 (rf4_x64.exe)") + "\x00rf4_x64.exe\x00" + joinText("所有文件 (*.*)") + "\x00*.*\x00\x00")
+	title := utf16Ptr(joinText("选择 rf4_x64.exe"))
 	ofn := openFileName{
 		StructSize:  uint32(unsafe.Sizeof(openFileName{})),
 		Owner:       owner,
@@ -763,8 +767,12 @@ func uniqueStrings(values []string) []string {
 }
 
 func main() {
+	setJoinLanguage(resolveJoinLanguage(scanLanguageArg(os.Args[1:]), joinLanguageFromEnv(), ""))
+
 	// 诊断模式：RF4诊断.exe（或 --diagnose）只做只读检查，不写日志、不改系统。
 	if diagnoseRequested() {
+		saved, _ := loadConfig()
+		setJoinLanguage(resolveJoinLanguage(scanLanguageArg(os.Args[1:]), joinLanguageFromEnv(), saved.Language))
 		os.Exit(runDiagnose())
 	}
 
@@ -880,6 +888,9 @@ func main() {
 		steps = append(steps, *step)
 	}
 	localCfg, _ := loadConfig()
+	lang := resolveJoinLanguage(overrides.Language, joinLanguageFromEnv(), localCfg.Language)
+	setJoinLanguage(lang)
+	localCfg.Language = lang
 	resolver := newRuntimeResolver()
 	var resolved runtimeConfig
 	if dryRun {

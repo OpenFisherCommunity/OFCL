@@ -1,79 +1,24 @@
-# 架构与实现概览
-
-## 组件关系
-
-标准 Windows 发布包由 launcher 统一管理 gateway 和 gameserver 两个服务进程，管理后台内嵌在 launcher 的 Web 入口中。玩家数据使用本地 SQLite，无需另外安装数据库或消息中间件。
+# 架构
 
 ```text
-游戏客户端
-   │ HTTPS :443 登录              TCP :9341 实时连接
-   ▼                              ▼
-┌──────────────── gateway ────────────────┐
-│ 登录与 token / TCP 接入与握手            │
-│ 帧编解码 / RC4 / ACK / 保活 / 重连接管    │
-└───────────────────┬─────────────────────┘
-                    │ PSK 内部隧道 :9401
-                    ▼
-┌────────────── gameserver ────────────────┐
-│ 命令分发 / 推送守卫 / 玩法与结算          │
-│ 钓鱼 / 物品 / 商店 / 邮件 / 技能与任务    │
-└───────────────────┬─────────────────────┘
-                    ▼
-        data/rf4server.db（玩家数据，WAL）
-          + server_data/static.sqlite3
-                 （运行期只读）
-                    ▲
-┌────────────── launcher :9500 ────────────┐
-│ 进程监管 / 运行控制 / 日志 / 内嵌管理后台 │
-└─────────────────────────────────────────┘
+OFCL repo
+  cmd/launcher ──监督──> rf4ss release: seed/gameserver/gateway/admin
+      │
+      └── /admin/ reverse proxy ──> admin.exe
+
+  cmd/join ──HTTPS──> rf4ss gateway
+      ├─ 验证 /.well-known/rf4-join.json
+      ├─ 登录并取得 token / logintoken / HTTPS 证书
+      ├─ 写入 Session.dat
+      └─ 必要时启动本机 443 反代
 ```
 
-- **gateway** 是客户端入口，维护会话加密与传输顺序，在 ACK 后向 gameserver 转发请求，并处理连接保活和重连接管。
-- **gameserver** 执行玩法逻辑、经济事务、状态持久化和响应契约校验。管理指令通过共享 SQLite 中的指令队列消费。
-- **launcher / admin** 提供本机控制中心和 Control Deck 管理后台。后台使用 JWT 与内嵌 SPA，标准启动方式不单独占用 8080 端口。容器部署使用独立管理进程，其入口见 [Docker Compose 指南](../docker/README.md)和 [Docker 单容器指南](../DOCKER.md)。
+launcher 不链接服务端包，不读 SQLite。它只依赖稳定的发布契约：
 
-配置、默认端口与手动启动命令统一见[部署指南](deploy.md)，静态目录与玩家数据的隔离见[静态数据隔离](static_runtime_isolation.md)。
+- 同目录存在 `seed.exe`、`gameserver.exe`、`gateway.exe`、`admin.exe`；
+- 四个程序都接受 `-config <path>`；
+- 观测端口提供 `/healthz` 与 `/metrics`；
+- `admin.http_addr` 提供管理后台；
+- `seed.exe` 幂等完成迁移、静态数据导入和默认档案初始化。
 
-## 当前实现概览
-
-以下是当前代码已经打通的**主链路和基础机制**，不是完整功能清单：
-
-- **接入与协议**：HTTPS 登录与 token 签发、realtime TCP 握手、帧编解码、
-  RC4 连续密码流、ACK、传输保活、断线重连与 RC4 状态接管；同时具备
-  响应契约校验、推送守卫和协议兜底，避免未知命令直接导致客户端崩溃。
-- **会话与玩家数据**：多会话管理、同 token 重连接管、玩家档案、等级与经验、
-  银币/金币/银行、地图与出生点、旅行、世界时钟、技能树、成就与渔获纪录。
-- **钓鱼主链路**：抛竿、落水、咬钩、刺鱼、搏鱼、收线、结算、入护网与放生；
-  支持竿型、饵、拟饵、钓深、分水域鱼口、路亚短窗节奏，以及钓鱼状态持久化
-  和重连恢复。
-- **物品与钓组**：背包与护网、物品实例与属性、钓组装配/拆卸、子部件物化、
-  强度与耐久、工坊修理、快捷栏绑定。
-- **经济与内容系统**：商店目录、服务端定价、库存覆盖、购买与退货事务、
-  鱼市交易、邮件与附件、制作、竞赛、基础社交资料与纪录。
-- **管理与运维**：Control Deck 管理后台（JWT + 内嵌 SPA）、玩家/库存/技能/
-  商店/鱼口/邮件管理、踢人与封禁、删除玩家档案、操作审计；launcher 负责进程监督、
-  健康检查和日志面板。
-- **存储与可靠性机制**：SQLite WAL、数据库迁移、静态配置库只读 ATTACH、
-  请求回执与幂等控制、事务化经济操作、唯一约束与数据完整性检查。
-- **隐私与脱敏**：仓库不内嵌可关联到玩家的回放响应、实例 GUID、token 或账号数据；
-  协议兜底只使用结构清单，新手物品在运行时按静态定义生成。
-- **测试与回归**：单元测试、集成测试、协议语料回环测试，以及钓鱼、经济、
-  装配、重连等关键链路的专项回归。
-
-钓鱼机制的专题说明见 [钓鱼机制](gameplay.md)。
-
-## 目录速览
-
-```text
-cmd/launcher                        图形化常驻监督器（托盘+面板）
-cmd/gateway|gameserver|seed        官方构建的进程与初始化工具
-cmd/admin                           独立调试入口（标准 launcher 不启动）
-internal/proto                      协议字节层（帧/RC4/值标记/信封）
-internal/wiregen                    生成的类型表（364 类）+ 语料回环门
-internal/tunnel                     网关↔主服内部隧道
-internal/gateway                    登录 HTTPS / realtime TCP / 会话
-internal/gameserver                 会话核 / 处理器 / 钓鱼 / 物品 / 商店
-internal/store                      SQLite 存储层 + 迁移
-internal/admin                      管理 API + 内嵌 SPA
-docs/                               部署、实现、玩法与开发资料
-```
+join 与服务端共同依赖签名配置格式，客户端实现保留在 `internal/joinconfig`。

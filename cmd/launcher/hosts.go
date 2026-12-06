@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"rf4server/internal/config"
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 )
 
 const (
@@ -61,13 +61,7 @@ func hostsFilePath() string {
 }
 
 // loginDomains 返回需要指向本机的登录域名（主域名 + 备用 com 域，去重）。
-func loginDomains(cfg *config.Config) []string {
-	ru, com := cfg.Gateway.LoginDomain, "api.rf4game.com"
-	if ru == com {
-		return []string{ru}
-	}
-	return []string{ru, com}
-}
+func loginDomains(cfg *launchercfg.Config) []string { return cfg.LoginDomains() }
 
 func hostsStatePath(path string) string {
 	return path + ".rf4s-state.json"

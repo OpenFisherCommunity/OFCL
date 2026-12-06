@@ -6,7 +6,7 @@ import (
 )
 
 // 语言口径（9500 控制面板的 i18n）：?lang= 参数 > cookie lang > Accept-Language > 默认 zh。
-// 与 8080 管理后台（internal/admin/lang_page.go）同一口径、同一个 cookie 名与参数，
+// 与 rf4ss 管理后台的 lang_page.go 同一口径、同一个 cookie 名与参数，
 // 所以同一台机器上两个端口的语言偏好是共用的（cookie Path=/，同源）。
 //
 // 这里只改「页面壳」：<html lang>、<title>、window.RF4_LANG、顶栏语言切换控件。

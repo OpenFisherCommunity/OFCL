@@ -31,12 +31,12 @@ const (
 // 新地图（level_ban）除场景文件外还带自己的流式资源与 shared assets，
 // 所以 level3 的成对文件都要放行。
 var pondPatchTargets = map[string]string{
-	"gameassembly.dll":              "GameAssembly.dll",
-	"rf4_x64_data/level3":           "rf4_x64_Data/level3",
-	"rf4_x64_data/level3.ress":      "rf4_x64_Data/level3.resS",
+	"gameassembly.dll":                       "GameAssembly.dll",
+	"rf4_x64_data/level3":                    "rf4_x64_Data/level3",
+	"rf4_x64_data/level3.ress":               "rf4_x64_Data/level3.resS",
 	"rf4_x64_data/sharedassets3.assets":      "rf4_x64_Data/sharedassets3.assets",
 	"rf4_x64_data/sharedassets3.assets.ress": "rf4_x64_Data/sharedassets3.assets.resS",
-	"rf4_x64_data/resources.assets": "rf4_x64_Data/resources.assets",
+	"rf4_x64_data/resources.assets":          "rf4_x64_Data/resources.assets",
 }
 
 type pondPatchEntry struct {

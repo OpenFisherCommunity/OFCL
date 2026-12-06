@@ -1,12 +1,6 @@
-// launcher —— 图形化常驻监督器：一键初始化并管理 gameserver/gateway，
-// 并在同一 HTTP 入口内直接挂载 admin 管理 handler。
-//
-// 系统托盘常驻（getlantern/systray，纯 Go 无 CGO）+ 本地统一 Web 控制中心
-// （默认 http://127.0.0.1:9500）。管理后台不再单独监听端口。能力：
-//   - 首次运行自动初始化数据库（迁移 + 静态配置导入 + 默认管理员）
-//   - 按序启动两个游戏服务并做健康检查；崩溃指数退避自动重启
-//   - 托盘菜单：控制面板 / 打开管理后台 / 启停全部 / 退出
-//   - 面板：状态卡片、启停按钮、双进程日志实时尾巴
+// launcher owns the client-facing desktop experience. The rf4ss server
+// processes and their database remain in the server repository; this program
+// only supervises the released binaries, proxies the admin UI and launches RF4.
 package main
 
 import (
@@ -18,6 +12,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,47 +24,38 @@ import (
 
 	"github.com/getlantern/systray"
 
-	"rf4server/internal/admin"
-	"rf4server/internal/buildinfo"
-	"rf4server/internal/config"
-	"rf4server/internal/logging"
-	"rf4server/internal/seed"
-	"rf4server/internal/store"
-	"rf4server/internal/supervisor"
-	"rf4server/internal/updatecheck"
+	"github.com/OpenFisherCommunity/OFCL/internal/buildinfo"
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
+	"github.com/OpenFisherCommunity/OFCL/internal/logging"
+	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
+	"github.com/OpenFisherCommunity/OFCL/internal/updatecheck"
 )
 
 //go:embed panel.html
 var panelHTML []byte
 
-// 应用状态（托盘/面板共享）。
 type app struct {
-	cfg      *config.Config
+	cfg      *launchercfg.Config
 	cfgPath  string
 	sup      *supervisor.Supervisor
 	log      logger
 	panelURL string
+	admin    http.Handler
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	adminInitMu sync.Mutex
-	adminMu     sync.RWMutex
-	adminSrv    *admin.Server
-	adminDB     *store.DB
-	adminErr    string
+	runErrMu sync.RWMutex
+	runErr   string
 
 	gameMu    sync.RWMutex
 	startGame func(*exec.Cmd) error
 
-	// 版本更新检测（周期后台任务，结论供 /api/status 与管理后台横幅）
 	updates *updatecheck.Checker
-	// 检测健康状态只供面板展示；网络失败不会进入启停/日志等操作链路。
+
 	updateHealthMu    sync.RWMutex
 	updateHealthState updateHealth
 
-	// 托盘状态：systray 在 Run 之前内部句柄为 nil，提前调用 SetIcon/
-	// SetTooltip 会 panic。这里先记录期望状态，托盘就绪后再应用。
 	trayMu    sync.Mutex
 	trayReady bool
 	trayColor int
@@ -81,69 +68,47 @@ type logger interface {
 	Error(string)
 }
 
-// adminLogger 将 launcher 的简单 logger 适配为 admin 的键值日志接口。
-type adminLogger struct{ l logger }
-
-func (l adminLogger) Info(msg string, args ...any)  { l.l.Info(logMessage(msg, args...)) }
-func (l adminLogger) Warn(msg string, args ...any)  { l.l.Warn(logMessage(msg, args...)) }
-func (l adminLogger) Error(msg string, args ...any) { l.l.Error(logMessage(msg, args...)) }
-
 func main() {
 	configPath := flag.String("config", "config.yaml", "配置文件路径")
 	panelAddr := flag.String("panel-addr", "127.0.0.1:9500", "控制面板监听地址（仅本机）")
-	adminUser := flag.String("admin-user", "", "初始管理员用户名（默认取配置 admin.username）")
-	adminPass := flag.String("admin-pass", "", "初始管理员密码（默认取配置 admin.password）")
-	staticDB := flag.String("static-db", "", "静态配置库路径（默认取 sqlite.static_path）")
 	flag.Parse()
 
-	// ---- 工作目录解析：依次在 CWD、exe 目录和 exe 上级目录寻找 config.yaml。
-	// 找到后切换工作目录，使 config、server_data、data、logs 等相对路径统一
-	// 以仓库根为基准（双击启动时 CWD 通常是 bin/）。
-	workDir := resolveWorkDir(*configPath)
-	if workDir != "" {
+	if workDir := resolveWorkDir(*configPath); workDir != "" {
 		if err := os.Chdir(workDir); err != nil {
 			showFatal("切换工作目录失败", err)
 			return
 		}
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := launchercfg.Load(*configPath)
 	if err != nil {
 		showFatal("配置加载失败", err)
 		return
 	}
-	if *staticDB == "" {
-		*staticDB = cfg.SQLite.StaticPath
-	} else {
-		cfg.SQLite.StaticPath = *staticDB
-		_ = os.Setenv("RF4_SQLITE_STATIC_PATH", *staticDB)
-	}
-	// ---- launcher 级日志落盘：日志目录固定为仓库根的 logs/（与 supervisor
-	// 的子进程日志同目录）。workDir 已切好，这里是唯一能保证相对路径正确的时机。
-	// 打不开也不阻止启动：退回只写 stdout。
 	launcherLog, logErr := logging.OpenFile(filepath.Join("logs", "launcher.log"))
 	if logErr != nil {
 		fmt.Println("launcher WARN: 日志落盘不可用:", logErr)
 	}
 
 	appCtx, appCancel := context.WithCancel(context.Background())
-	app := &app{
-		cfg: cfg, cfgPath: *configPath, log: panelLogger{f: launcherLog}, ctx: appCtx, cancel: appCancel,
-		trayColor: 3, trayTip: "fish-localserver 本地服务器", // 3=灰（初始化中）
+	a := &app{
+		cfg: cfg, cfgPath: *configPath, log: panelLogger{f: launcherLog},
+		ctx: appCtx, cancel: appCancel,
+		trayColor: 3, trayTip: "RF4 本地服务控制中心",
 		updates: updatecheck.New(updatecheck.DefaultSources, updateStateFile),
 	}
-	defer app.closeAdmin()
+	a.admin, err = newAdminProxy(cfg)
+	if err != nil {
+		showFatal("管理后台代理初始化失败", err)
+		return
+	}
 
-	// ---- Web 控制面板（先于首跑 seed 起来：GUI 无控制台，seed 可能耗时
-	// 一分钟，浏览器面板是唯一可视化入口，须立即出现）----
 	mux := http.NewServeMux()
-	// admin 不再单独监听端口，其 handler 直接挂载到统一入口。
-	mux.HandleFunc("/admin/", app.handleAdmin)
+	mux.Handle("/admin/", http.HandlerFunc(a.handleAdmin))
 	mux.HandleFunc("/admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusTemporaryRedirect)
 	})
-	mux.HandleFunc("/api/admin/retry", app.handleAdminRetry)
+	mux.HandleFunc("/api/admin/retry", a.handleAdminRetry)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// 页面壳按语言改写：?lang= > cookie lang > Accept-Language > 默认 zh（panel_lang.go）
 		lang, fromQuery := panelLangFromRequest(r)
 		if fromQuery {
 			http.SetCookie(w, &http.Cookie{
@@ -155,119 +120,128 @@ func main() {
 		w.Header().Set("Vary", "Cookie, Accept-Language")
 		_, _ = w.Write(renderPanel(panelHTML, lang))
 	})
-	mux.HandleFunc("/api/status", app.handleStatus)
-	mux.HandleFunc("/api/overview", app.handleOverview)
-	mux.HandleFunc("/api/logs", app.handleLogs)
-	mux.HandleFunc("/api/start", app.actionHandler("start"))
-	mux.HandleFunc("/api/stop", app.actionHandler("stop"))
-	mux.HandleFunc("/api/restart", app.actionHandler("restart"))
-	mux.HandleFunc("/api/game/config", app.handleGameConfig)
-	mux.HandleFunc("/api/game/launch", app.handleGameLaunch)
-	mux.HandleFunc("/api/hosts", app.handleHosts)
-	mux.HandleFunc("POST /api/update/dismiss", app.handleUpdateDismiss)
+	mux.HandleFunc("/api/status", a.handleStatus)
+	mux.HandleFunc("/api/overview", a.handleOverview)
+	mux.HandleFunc("/api/logs", a.handleLogs)
+	mux.HandleFunc("/api/start", a.actionHandler("start"))
+	mux.HandleFunc("/api/stop", a.actionHandler("stop"))
+	mux.HandleFunc("/api/restart", a.actionHandler("restart"))
+	mux.HandleFunc("/api/game/config", a.handleGameConfig)
+	mux.HandleFunc("/api/game/launch", a.handleGameLaunch)
+	mux.HandleFunc("/api/hosts", a.handleHosts)
+	mux.HandleFunc("POST /api/update/dismiss", a.handleUpdateDismiss)
 	mux.HandleFunc("/api/open-admin", func(w http.ResponseWriter, r *http.Request) {
-		openBrowser(app.panelURL + "#admin")
+		openBrowser(a.panelURL + "#admin")
 		_ = r
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 	})
+
 	ln, err := net.Listen("tcp", *panelAddr)
 	if err != nil {
 		showFatal("控制面板监听失败", err)
 		return
 	}
-	app.panelURL = "http://" + normalizeLocal(ln.Addr().String())
+	a.panelURL = "http://" + normalizeLocal(ln.Addr().String())
 	go func() { _ = http.Serve(ln, mux) }()
-	go app.runUpdateChecks()
-	// 启动即用默认浏览器打开统一控制中心
-	openBrowser(app.panelURL)
+	go a.runUpdateChecks()
+	openBrowser(a.panelURL)
 
-	// ---- 首次初始化（幂等）----
-	if seed.NeedsSeed(cfg, *staticDB) {
-		app.log.Info("正在初始化数据库（首跑需导入静态配置，请稍候）…")
-		seedUser, seedPass := cfg.Admin.EffectiveCredentials()
-		if *adminUser != "" {
-			seedUser = *adminUser
-		}
-		if *adminPass != "" {
-			seedPass = *adminPass
-		}
-		res, err := seed.Ensure(context.Background(), cfg, *staticDB, seedUser, seedPass, app.log)
-		if err != nil {
-			showFatal("数据库初始化失败", err)
-			return
-		}
-		app.log.Info(fmt.Sprintf("初始化完成 seeded=%v tables=%d admin_created=%v elapsed=%s",
-			res.Seeded, res.Tables, res.AdminCreated, res.Elapsed.Round(time.Millisecond)))
-		if res.AdminCreated {
-			app.log.Warn("已创建初始管理员 " + seedUser + "，密码取自配置 admin.password；发布包默认密码仅限本机使用")
-		}
-	}
-
-	// ---- 内嵌管理后台 ----
-	if err := app.initAdmin(app.ctx); err != nil {
-		app.log.Error("管理后台初始化失败: " + err.Error())
-	}
-	for _, warn := range cfg.Admin.WeakWarnings() {
-		app.log.Warn(warn)
-	}
-	updateTrayIcon(app)
-
-	// ---- 监督器 ----
 	binDir := filepath.Dir(mustExePath())
-	app.sup = newSupervisor(binDir, *configPath, "logs", launcherLog)
-	// 状态回调可能在托盘初始化之前（甚至并发）触发，必须自吞异常，
-	// 否则一次托盘调用失败就会带走整个 launcher 及其子进程管理。
-	app.sup.SetStateCallback(func() {
+	a.sup = newSupervisor(binDir, *configPath, "logs", launcherLog)
+	a.sup.SetStateCallback(func() {
 		defer func() {
 			if r := recover(); r != nil {
-				app.log.Error(fmt.Sprintf("托盘状态刷新异常: %v", r))
+				a.log.Error(fmt.Sprintf("托盘状态刷新异常: %v", r))
 			}
 		}()
-		updateTrayIcon(app)
+		updateTrayIcon(a)
 	})
-
-	// 上次异常退出可能遗留 launcher 管理的 hosts 行；先按归属状态恢复官方解析。
 	if err := hostsRestore(hostsFilePath()); err != nil {
-		app.log.Warn("清理上次 hosts 遗留状态失败: " + err.Error())
+		a.log.Warn("清理上次 hosts 遗留状态失败: " + err.Error())
 	}
+	go a.trackBuildIdentity()
+	go a.startAll()
 
-	// 后台周期刷新子进程自报的构建身份。必须早于 StartAll 启动：
-	// 进程一起观测端口就可用，晚一步面板会先闪一段「未知」。
-	go app.trackBuildIdentity()
-
-	// ---- 按序拉起游戏服务 ----
-	go func() {
-		if err := app.sup.StartAll(); err != nil {
-			app.log.Error("进程启动失败: " + err.Error())
-			return
-		}
-		if app.cfg.Launcher.HostsSwitch {
-			if err := hostsSetLocal(hostsFilePath(), loginDomains(app.cfg)); err != nil {
-				app.log.Warn("hosts 自动切换失败（请以管理员身份运行 launcher）: " + err.Error() +
-					"；可手动将 api.rf4game.ru/com 指向 127.0.0.1，或以管理员 PowerShell 运行 tools/hosts.ps1 local")
-			} else {
-				app.log.Info("hosts 已指向本地服，launcher 退出时自动还原")
-			}
-		}
-	}()
-
-	// ---- 托盘常驻 ----
-	systray.Run(app.onTrayReady, func() {
-		app.sup.StopAll()
-		// StopAll 之后再关句柄：子进程已停，日志不会再有新行。
-		defer app.sup.Close()
-		if app.cfg.Launcher.HostsSwitch {
+	systray.Run(a.onTrayReady, func() {
+		a.sup.StopAll()
+		defer a.sup.Close()
+		a.cancel()
+		if a.cfg.Launcher.HostsSwitch {
 			if err := hostsRestore(hostsFilePath()); err != nil {
-				app.log.Error("hosts 还原失败: " + err.Error() +
-					"；hosts 仍指向本地服，如需回官服请手动删除 hosts 中的 rf4s-local 行，或以管理员 PowerShell 运行 tools/hosts.ps1 official")
+				a.log.Error("hosts 还原失败: " + err.Error())
 			} else {
-				app.log.Info("hosts 已还原为官方解析")
+				a.log.Info("hosts 已还原为官方解析")
 			}
 		}
 	})
 }
 
-// ---- 托盘 ----
+func (a *app) startAll() {
+	if err := a.prepareServer(); err != nil {
+		a.setRunError(err.Error())
+		a.log.Error(err.Error())
+		return
+	}
+	if err := a.sup.StartAll(); err != nil {
+		a.setRunError(err.Error())
+		a.log.Error("进程启动失败: " + err.Error())
+		return
+	}
+	a.setRunError("")
+	if a.cfg.Launcher.HostsSwitch {
+		if err := hostsSetLocal(hostsFilePath(), a.cfg.LoginDomains()); err != nil {
+			a.log.Warn("hosts 自动切换失败（请以管理员身份运行 launcher）: " + err.Error())
+		} else {
+			a.log.Info("hosts 已指向本地服，launcher 退出时自动还原")
+		}
+	}
+}
+
+func (a *app) prepareServer() error {
+	if a.sup == nil {
+		return errors.New("监督器未初始化")
+	}
+	a.log.Info("正在初始化 rf4ss 数据库（幂等，请稍候）…")
+	out, err := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
+	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			a.log.Info(line)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("seed.exe 初始化失败: %w", err)
+	}
+	a.log.Info("rf4ss 数据库初始化完成")
+	return nil
+}
+
+func (a *app) setRunError(message string) {
+	a.runErrMu.Lock()
+	a.runErr = message
+	a.runErrMu.Unlock()
+}
+
+func (a *app) runError() string {
+	a.runErrMu.RLock()
+	defer a.runErrMu.RUnlock()
+	return a.runErr
+}
+
+func newAdminProxy(cfg *launchercfg.Config) (http.Handler, error) {
+	targetText, err := cfg.AdminURL()
+	if err != nil {
+		return nil, err
+	}
+	target, err := url.Parse(targetText)
+	if err != nil {
+		return nil, err
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, proxyErr error) {
+		http.Error(w, "管理后台服务不可用: "+proxyErr.Error(), http.StatusBadGateway)
+	}
+	return http.StripPrefix("/admin", proxy), nil
+}
 
 var (
 	mItemPanel   *systray.MenuItem
@@ -279,16 +253,16 @@ var (
 )
 
 func (a *app) onTrayReady() {
-	systray.SetIcon(iconColor(3)) // 初始灰色由状态回调刷新
-	systray.SetTitle("fish-localserver")
-	systray.SetTooltip("fish-localserver 本地服务器")
+	systray.SetIcon(iconColor(3))
+	systray.SetTitle("RF4 local server")
+	systray.SetTooltip("RF4 本地服务控制中心")
 
 	mItemPanel = systray.AddMenuItem("打开控制中心", "进程状态、日志与游戏管理")
-	mItemAdmin = systray.AddMenuItem("打开管理后台", "直接进入统一控制中心的管理页面")
+	mItemAdmin = systray.AddMenuItem("打开管理后台", "打开 rf4ss 管理后台")
 	systray.AddSeparator()
-	mItemStart = systray.AddMenuItem("启动全部", "按序启动两个游戏服务")
-	mItemStop = systray.AddMenuItem("停止全部", "停止全部游戏服务")
-	mItemRestart = systray.AddMenuItem("重启全部", "重启全部游戏服务")
+	mItemStart = systray.AddMenuItem("启动全部", "启动 gameserver、gateway 与 admin")
+	mItemStop = systray.AddMenuItem("停止全部", "停止全部服务")
+	mItemRestart = systray.AddMenuItem("重启全部", "重启全部服务")
 	systray.AddSeparator()
 	mItemQuit = systray.AddMenuItem("退出", "停止服务并退出")
 
@@ -325,39 +299,33 @@ func (a *app) onTrayReady() {
 		}
 	}()
 
-	// 托盘句柄此时才可用：标记就绪并补应用初始化期间记录的状态。
 	a.trayMu.Lock()
 	a.trayReady = true
 	applyTrayLocked(a.trayColor, a.trayTip)
 	a.trayMu.Unlock()
 }
 
-// updateTrayIcon 按运行中进程数切换托盘颜色（绿=全部 / 黄=部分 / 红=无）。
 func updateTrayIcon(a *app) {
 	if a.sup == nil {
 		return
 	}
+	procs := a.sup.Status()
 	running := 0
-	for _, p := range a.sup.Status() {
+	for _, p := range procs {
 		if p.State == supervisor.StateRunning {
 			running++
 		}
 	}
-	a.adminMu.RLock()
-	adminReady := a.adminSrv != nil
-	a.adminMu.RUnlock()
 	switch {
-	case running == 2 && adminReady:
-		a.setTray(0, "fish-localserver：全部就绪") // 绿
-	case running > 0 || adminReady:
-		a.setTray(1, fmt.Sprintf("fish-localserver：%d/2 游戏服务，管理后台=%v", running, adminReady)) // 黄
+	case len(procs) > 0 && running == len(procs):
+		a.setTray(0, "RF4 本地服务：全部就绪")
+	case running > 0:
+		a.setTray(1, fmt.Sprintf("RF4 本地服务：%d/%d 运行中", running, len(procs)))
 	default:
-		a.setTray(2, "fish-localserver：已停止") // 红
+		a.setTray(2, "RF4 本地服务：已停止")
 	}
 }
 
-// setTray 记录并应用托盘图标/提示。systray 未就绪时只记录状态，
-// 避免在 systray.Run 初始化前访问 nil 的 Win32 托盘句柄导致 panic。
 func (a *app) setTray(color int, tip string) {
 	a.trayMu.Lock()
 	defer a.trayMu.Unlock()
@@ -368,38 +336,33 @@ func (a *app) setTray(color int, tip string) {
 	applyTrayLocked(color, tip)
 }
 
-// applyTrayLocked 实际写入托盘（调用方须持有 trayMu）。
 func applyTrayLocked(color int, tip string) {
 	systray.SetIcon(iconColor(color))
 	systray.SetTooltip(tip)
 }
 
-// ---- Web 面板 API ----
-
 func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
-	// sup 为 nil = 首跑 seed 尚未结束
 	procs := []supervisor.ProcInfo{}
-	lastErr := ""
+	lastErr := a.runError()
 	if a.sup != nil {
 		procs = a.sup.Status()
-		lastErr = a.sup.LastError()
+		if lastErr == "" {
+			lastErr = a.sup.LastError()
+		}
 	}
-	a.adminMu.RLock()
-	adminReady := a.adminSrv != nil
-	adminErr := a.adminErr
-	a.adminMu.RUnlock()
+	adminReady := processRunning(procs, "admin")
 	gamePath, gameRegion := a.gameState()
 	var update *updatecheck.Result
 	if a.updates != nil {
 		update = a.updates.Result()
 	}
-	// 日志到底落在哪（面板与 troubleshooting 都要能回答"日志在哪"）。
 	logDir := ""
 	if a.sup != nil {
 		if p := a.sup.LauncherLogPath(); p != "" {
 			logDir = filepath.Dir(p)
 		}
 	}
+	adminUser, _ := a.cfg.EffectiveAdminCredentials()
 	writeJSON(w, map[string]any{
 		"procs":           procs,
 		"log_dir":         logDir,
@@ -407,7 +370,8 @@ func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"launcher_build":  launcherBuild(),
 		"admin":           "/admin/",
 		"admin_ready":     adminReady,
-		"admin_error":     adminErr,
+		"admin_user":      adminUser,
+		"admin_error":     adminFailure(lastErr, adminReady),
 		"game_path":       gamePath,
 		"game_region":     gameRegion,
 		"hosts":           hostsMode(hostsFilePath()),
@@ -417,46 +381,34 @@ func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// handleOverview 控制中心首页的「后台信息」：只读统计，不需要登录管理后台。
-// 直接读的是管理后台同一个库（WAL 只读 COUNT，不写），读不到就留空由前端显示「未上报」。
-func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
-	user, _ := a.cfg.Admin.EffectiveCredentials()
-	out := map[string]any{
-		"admin":      "/admin/",
-		"admin_user": user,
-		"host":       r.Host,
+func adminFailure(lastErr string, ready bool) string {
+	if ready || !strings.Contains(strings.ToLower(lastErr), "admin") {
+		return ""
 	}
-	a.adminMu.RLock()
-	db := a.adminDB
-	a.adminMu.RUnlock()
-	if db == nil {
-		out["ready"] = false
-		writeJSON(w, out)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	var players, items, mails, audits int64
-	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM profile`).Scan(&players); err != nil {
-		out["ready"] = false
-		writeJSON(w, out)
-		return
-	}
-	_ = db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM item`).Scan(&items)
-	_ = db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM mail`).Scan(&mails)
-	_ = db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log`).Scan(&audits)
-	tunables, _ := db.TunableList(ctx)
-	out["ready"] = true
-	out["players"] = players
-	out["items"] = items
-	out["mails"] = mails
-	out["audits"] = audits
-	out["tunables"] = len(tunables)
-	out["db"] = "up"
-	writeJSON(w, out)
+	return lastErr
 }
 
-// handleHosts 面板 hosts 指向开关：GET 返回当前指向，POST ?mode=local|official 切换。
+func processRunning(procs []supervisor.ProcInfo, name string) bool {
+	for _, p := range procs {
+		if p.Name == name {
+			return p.State == supervisor.StateRunning
+		}
+	}
+	return false
+}
+
+func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
+	adminUser, _ := a.cfg.EffectiveAdminCredentials()
+	procs := []supervisor.ProcInfo{}
+	if a.sup != nil {
+		procs = a.sup.Status()
+	}
+	writeJSON(w, map[string]any{
+		"admin": "/admin/", "admin_user": adminUser, "host": r.Host,
+		"ready": processRunning(procs, "admin"),
+	})
+}
+
 func (a *app) handleHosts(w http.ResponseWriter, r *http.Request) {
 	path := hostsFilePath()
 	switch r.Method {
@@ -467,7 +419,7 @@ func (a *app) handleHosts(w http.ResponseWriter, r *http.Request) {
 		var err error
 		switch mode {
 		case "local":
-			err = hostsSetLocal(path, loginDomains(a.cfg))
+			err = hostsSetLocal(path, a.cfg.LoginDomains())
 		case "official":
 			err = hostsRestore(path)
 		default:
@@ -475,19 +427,18 @@ func (a *app) handleHosts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			httpError(w, "hosts 写入失败（请以管理员身份运行 launcher）: "+err.Error()+
-				"；可手动将 api.rf4game.ru/com 指向 127.0.0.1，或以管理员 PowerShell 运行 tools/hosts.ps1 local")
+			httpError(w, "hosts 写入失败（请以管理员身份运行 launcher）: "+err.Error())
 			return
 		}
 		a.log.Info("hosts 指向已切换为 " + map[string]string{"local": "本地服务器", "official": "官方服务器"}[mode])
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
 func (a *app) handleLogs(w http.ResponseWriter, r *http.Request) {
-	if a.sup == nil { // 首跑 seed 阶段
+	if a.sup == nil {
 		writeJSON(w, map[string]any{"lines": []string{}, "next": 0})
 		return
 	}
@@ -531,104 +482,42 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 			actionError(w, err)
 			return
 		}
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-func (a *app) initAdmin(ctx context.Context) error {
-	a.adminInitMu.Lock()
-	defer a.adminInitMu.Unlock()
-
-	a.adminMu.RLock()
-	ready := a.adminSrv != nil
-	a.adminMu.RUnlock()
-	if ready {
-		return nil
-	}
-
-	db, err := store.OpenWithStatic(a.cfg.SQLite.Path, a.cfg.SQLite.StaticPath)
-	if err != nil {
-		a.setAdminError(err)
-		return err
-	}
-	if err := db.Migrate(); err != nil {
-		_ = db.Close()
-		a.setAdminError(err)
-		return err
-	}
-	user, pass := a.cfg.Admin.EffectiveCredentials()
-	if _, err := db.UpsertAdminPassword(ctx, user, pass); err != nil {
-		_ = db.Close()
-		a.setAdminError(err)
-		return err
-	}
-	srv := admin.NewServer(a.cfg.Admin, db, adminLogger{a.log}, admin.WebFS())
-	// 更新检测可能先于管理后台就绪已有结论，补推一次。
-	var update *updatecheck.Result
-	if a.updates != nil {
-		update = a.updates.Result()
-	}
-	srv.SetUpdateInfo(adminUpdateInfo(update))
-	a.adminMu.Lock()
-	a.adminDB = db
-	a.adminSrv = srv
-	a.adminErr = ""
-	a.adminMu.Unlock()
-	go a.trackAdminSessions(a.ctx, db, srv)
-	a.log.Info("管理后台已挂载到 /admin/")
-	return nil
-}
-
-func (a *app) setAdminError(err error) {
-	a.adminMu.Lock()
-	a.adminErr = err.Error()
-	a.adminMu.Unlock()
 }
 
 func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request) {
-	a.adminMu.RLock()
-	srv := a.adminSrv
-	a.adminMu.RUnlock()
-	if srv == nil {
+	if a.sup == nil || !processRunning(a.sup.Status(), "admin") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>管理后台未就绪</title><style>body{background:#09111d;color:#e8f0f8;font:15px/1.7 "Segoe UI",sans-serif;padding:48px}</style><h2>管理后台尚未就绪</h2><p>请返回“运行控制”查看初始化状态并重试。</p>`)
+		_, _ = fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>管理后台未就绪</title><style>body{background:#09111d;color:#e8f0f8;font:15px/1.7 "Segoe UI",sans-serif;padding:48px}</style><h2>管理后台尚未就绪</h2><p>请返回“运行控制”查看 admin.exe 的状态并重试。</p>`)
 		return
 	}
-	http.StripPrefix("/admin", srv.Handler()).ServeHTTP(w, r)
+	a.admin.ServeHTTP(w, r)
 }
 
 func (a *app) handleAdminRetry(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
-	if err := a.initAdmin(ctx); err != nil {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if a.sup == nil {
+		httpError(w, "服务初始化中，请稍候")
+		return
+	}
+	if err := a.sup.RestartOne("admin"); err != nil {
 		httpError(w, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// launcherBuild 返回 launcher 自身的构建身份。
-//
-// /api/status 原有的 current_version 也是 launcher 的版本，但它不带
-// commit/buildts/source，排查时容易被误读成「子进程的版本」。这里单独
-// 开一组字段，与 procs[].running_build（子进程自报）并排，一眼能分清谁是谁。
 func launcherBuild() map[string]string {
 	version, buildts, commit, source := buildinfo.MetricLabels()
-	return map[string]string{
-		"version": version,
-		"buildts": buildts,
-		"commit":  commit,
-		"source":  source,
-	}
+	return map[string]string{"version": version, "buildts": buildts, "commit": commit, "source": source}
 }
 
-// trackBuildIdentity 周期刷新子进程自报的构建身份，并在发现磁盘上的
-// 可执行文件被替换时记一条警告。
-//
-// 为什么需要它：bin/ 被别的构建覆盖后，运行中的进程仍是旧代码，而所有
-// 可见信息（/healthz、日志里的启动版本行、面板的「当前运行版本」）都看不出
-// 异常。让进程自己吐版本，才可能发现「跑的不是你以为的那份」。
 func (a *app) trackBuildIdentity() {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -645,8 +534,7 @@ func (a *app) trackBuildIdentity() {
 		a.sup.RefreshBuilds()
 		for _, p := range a.sup.Status() {
 			if p.ExeChanged && !warned[p.Name] {
-				a.log.Warn(fmt.Sprintf(
-					"%s.exe 已被替换，但当前运行的仍是启动时那份（pid=%d，自报版本 %s）；重启后才会切到新构建",
+				a.log.Warn(fmt.Sprintf("%s.exe 已被替换，但当前运行的仍是启动时那份（pid=%d，自报版本 %s）；重启后才会切到新构建",
 					p.Name, p.PID, buildVersionOf(p.RunningBuild)))
 			}
 			warned[p.Name] = p.ExeChanged
@@ -654,8 +542,6 @@ func (a *app) trackBuildIdentity() {
 	}
 }
 
-// buildVersionOf 取子进程自报版本；读不到时返回「未知」而不是空串——
-// 「读不到」本身就是要暴露的信息。
 func buildVersionOf(b *supervisor.BuildInfo) string {
 	if b == nil || b.Version == "" {
 		return "未知"
@@ -663,55 +549,12 @@ func buildVersionOf(b *supervisor.BuildInfo) string {
 	return b.Version
 }
 
-func (a *app) trackAdminSessions(ctx context.Context, db *store.DB, srv *admin.Server) {
-	update := func() {
-		if n, ok, _ := db.KVGet(ctx, "stats:sessions"); ok {
-			var v int64
-			_, _ = fmt.Sscanf(n, "%d", &v)
-			srv.SetSessionCount(v)
-		}
-	}
-	update()
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			update()
-		}
-	}
-}
-
-func (a *app) closeAdmin() {
-	if a.cancel != nil {
-		a.cancel()
-	}
-	a.adminMu.Lock()
-	db := a.adminDB
-	a.adminDB = nil
-	a.adminSrv = nil
-	a.adminMu.Unlock()
-	if db != nil {
-		_ = db.Close()
-	}
-}
-
-// ---- 辅助 ----
-
-// newSupervisor 把 launcher 已打开的日志句柄注入 supervisor，避免两边各开一个
-// 句柄写同一份 logs/launcher.log 造成行序和轮转水位错乱。
 func newSupervisor(binDir, configPath, logDir string, launcherLog *logging.File) *supervisor.Supervisor {
 	sup := supervisor.New(binDir, configPath, logDir)
 	sup.SetLauncherLog(launcherLog)
 	return sup
 }
 
-// panelLogger 写 launcher 级日志：stdout（有控制台的构建）+ logs/launcher.log。
-//
-// launcher.exe 以 -H=windowsgui 构建，没有控制台，fmt.Println 全部丢弃；
-// 不落盘的话"启动失败""hosts 切换失败"这类只有 launcher 知道的事件不留痕迹。
 type panelLogger struct{ f *logging.File }
 
 func (l panelLogger) Info(m string) {
@@ -736,13 +579,6 @@ func (l panelLogger) write(line string) {
 	_ = l.f.WriteLine(time.Now().Format("15:04:05") + " " + line)
 }
 
-func logMessage(msg string, args ...any) string {
-	if len(args) == 0 {
-		return msg
-	}
-	return msg + " " + fmt.Sprint(args...)
-}
-
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(v)
@@ -750,12 +586,10 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func httpError(w http.ResponseWriter, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(500)
+	w.WriteHeader(http.StatusInternalServerError)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
-// actionError 启停动作的错误响应。name 来自 query，未知进程是调用方输入问题，
-// 回 404 而不是 500：面板能直接提示"未知进程"，也不会被当成服务端故障。
 func actionError(w http.ResponseWriter, err error) {
 	if errors.Is(err, supervisor.ErrUnknownProcess) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -766,17 +600,16 @@ func actionError(w http.ResponseWriter, err error) {
 	httpError(w, err.Error())
 }
 
-// normalizeLocal ":9500"/"9500" → "127.0.0.1:9500"；host:port 原样返回。
 func normalizeLocal(addr string) string {
-	switch {
-	case addr == "":
-		return "127.0.0.1"
-	case strings.HasPrefix(addr, ":"):
-		return "127.0.0.1" + addr
-	case !strings.Contains(addr, ":"):
-		return "127.0.0.1:" + addr
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
 	}
-	return addr
+	ip := net.ParseIP(host)
+	if host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
 }
 
 func mustExePath() string {
@@ -790,16 +623,13 @@ func mustExePath() string {
 	return exe
 }
 
-func openBrowser(url string) {
-	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+func openBrowser(target string) {
+	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
 }
 
 func showFatal(msg string, err error) {
 	text := msg + ": " + err.Error()
 	panelLogger{}.Error(text)
-	// 无控制台（windowsgui）场景至少把错误写进面板可达的日志文件。
-	// 这里发生在配置加载/切目录失败的早期，logs/ 未必可用，
-	// 因此除了追加 launcher.log 之外仍保留一份单文件快照。
 	_ = os.WriteFile("launcher_error.log", []byte(text+"\n"), 0o644)
 	if f, ferr := logging.OpenFile(filepath.Join("logs", "launcher.log")); ferr == nil {
 		_ = f.WriteLine(time.Now().Format("15:04:05") + " launcher FATAL: " + text)
@@ -809,7 +639,6 @@ func showFatal(msg string, err error) {
 
 func showTrayTip(_ string) {}
 
-// resolveWorkDir 定位包含 config.yaml 的工作目录（CWD → exe 目录 → exe 上级）。
 func resolveWorkDir(configPath string) string {
 	candidates := []string{"."}
 	if exe, err := os.Executable(); err == nil {
@@ -823,10 +652,10 @@ func resolveWorkDir(configPath string) string {
 		}
 		if _, err := os.Stat(full); err == nil {
 			if dir == "." {
-				return "" // 已在正确目录
+				return ""
 			}
 			return dir
 		}
 	}
-	return "" // 找不到就留在 CWD（config.Load 会给出明确报错）
+	return ""
 }

@@ -649,6 +649,7 @@ body.in-admin #backHome{display:inline-flex}
           <div class="seg" role="tablist">
             <button id="logTabGameserver" class="on" role="tab" onclick="selectLog('gameserver')">游戏逻辑</button>
             <button id="logTabGateway" role="tab" onclick="selectLog('gateway')">登录与连接</button>
+            <button id="logTabAdmin" role="tab" onclick="selectLog('admin')">日志</button>
           </div>
           <label class="check"><input type="checkbox" id="logOnlyBad" onchange="renderHomeLogs()"> 只看警告和错误</label>
           <button class="btn ghost sm" onclick="refreshHomeLogs(true)">刷新</button>
@@ -1835,9 +1836,9 @@ body.in-admin #backHome{display:inline-flex}
 </script>
 <!--RF4-I18N-END-->
 <script>
-const NAMES = ["gameserver","gateway"];
-const SERVICE_LABELS = {gameserver:"游戏逻辑", gateway:"登录与连接"};
-const SERVICE_DESC = {gameserver:"钓鱼、背包、任务等玩法都在这里计算", gateway:"处理游戏登录，把游戏连接转给游戏逻辑"};
+const NAMES = ["gameserver","gateway","admin"];
+const SERVICE_LABELS = {gameserver:"游戏逻辑", gateway:"登录与连接", admin:"管理后台"};
+const SERVICE_DESC = {gameserver:"钓鱼、背包、任务等玩法都在这里计算", gateway:"处理游戏登录，把游戏连接转给游戏逻辑", admin:"提供 Web 管理后台和运营配置接口"};
 let lastStatus = null;
 let gamePathDirty = false;
 let currentView = viewFromHash();
@@ -1996,8 +1997,9 @@ function selectLog(name){
   if(logName !== name){homeLogLines = [];document.getElementById('logs').textContent='正在读日志…';}
   logName = name;
   document.getElementById('logCopyStatus').textContent='';
+  const tabNames = {gameserver:'logTabGameserver', gateway:'logTabGateway', admin:'logTabAdmin'};
   for(const tab of document.querySelectorAll('.log-bar [role=tab]')){
-    const active = tab.id === (name === 'gateway' ? 'logTabGateway' : 'logTabGameserver');
+    const active = tab.id === tabNames[name];
     tab.classList.toggle('on',active);tab.setAttribute('aria-selected',String(active));
   }
   refreshHomeLogs(true);
@@ -2216,7 +2218,7 @@ function openProcessLog(name){
   const procs=lastStatus?.procs || [];
   name=name || NAMES.find(n=>lastStatus?.last_error?.includes(n)) || procs.find(p=>NAMES.includes(p.name)&&p.state!=='running')?.name || logName;
   showView('control');selectLog(name);
-  const tab=document.getElementById(name==='gateway'?'logTabGateway':'logTabGameserver');tab.focus();tab.scrollIntoView({block:'center'});
+  const tab=document.getElementById({gameserver:'logTabGameserver',gateway:'logTabGateway',admin:'logTabAdmin'}[name]||'logTabGameserver');tab.focus();tab.scrollIntoView({block:'center'});
 }
 
 // buildText 渲染子进程通过 /metrics 自报的构建身份。

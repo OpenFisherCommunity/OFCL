@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"rf4server/internal/config"
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 )
 
 func writeHosts(t *testing.T, content string) string {
@@ -477,7 +477,7 @@ func TestHostsAcceptsPs1StyleComment(t *testing.T) {
 }
 
 func TestLoginDomainsDedup(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := launchercfg.Defaults()
 	cfg.Gateway.LoginDomain = "api.rf4game.com"
 	if got := loginDomains(cfg); len(got) != 1 {
 		t.Fatalf("去重失败: %v", got)

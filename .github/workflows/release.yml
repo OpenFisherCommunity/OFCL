@@ -64,7 +64,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: RF4 Server Simulator ${{ github.ref_name }}
+          name: OFCL Launcher & Online ${{ github.ref_name }}
           body_path: ${{ steps.package.outputs.release_notes }}
           files: ${{ steps.package.outputs.asset_path }}
           prerelease: false

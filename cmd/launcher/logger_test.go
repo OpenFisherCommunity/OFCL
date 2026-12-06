@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"rf4server/internal/logging"
+	"github.com/OpenFisherCommunity/OFCL/internal/logging"
 )
 
 // launcher.exe 是以 -H=windowsgui 构建的，没有控制台：写 stdout 等于丢弃。

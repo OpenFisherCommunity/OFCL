@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"rf4server/internal/supervisor"
+	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 )
 
 // name 直接来自 query，未知进程名应回 404 而不是 500，面板才能当成参数错误提示。

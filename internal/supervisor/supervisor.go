@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"rf4server/internal/buildinfo"
-	"rf4server/internal/logging"
+	"github.com/OpenFisherCommunity/OFCL/internal/buildinfo"
+	"github.com/OpenFisherCommunity/OFCL/internal/logging"
 )
 
 // ProcState 进程状态。
@@ -147,11 +147,12 @@ func New(binDir, configPath, logDir string) *Supervisor {
 		procs:  map[string]*proc{},
 		logDir: logDir,
 	}
-	// 启动顺序即依赖顺序：gameserver（隧道服务端）→ gateway（接入）。
-	// 管理后台 handler 内嵌在 launcher 中，不再作为独立监听进程启动。
+	// 启动顺序即依赖顺序：gameserver（隧道服务端）→ gateway（接入）→ admin。
+	// 三个进程均由 rf4ss 发布包提供，offline launcher 不链接服务端源码。
 	for _, sp := range []Spec{
 		{Name: "gameserver", ExeName: "gameserver.exe", ObsPort: "9502", LogFile: "gameserver.log"},
 		{Name: "gateway", ExeName: "gateway.exe", ObsPort: "9501", LogFile: "gateway.log"},
+		{Name: "admin", ExeName: "admin.exe", ObsPort: "9503", LogFile: "admin.log"},
 	} {
 		sp.Args = []string{"-config", configPath}
 		p := &proc{spec: sp, state: StateStopped}
@@ -159,6 +160,18 @@ func New(binDir, configPath, logDir string) *Supervisor {
 		s.order = append(s.order, sp.Name)
 	}
 	return s
+}
+
+// RunOnce 运行同目录下的一次性服务端工具（当前用于 seed.exe），返回合并输出。
+// 工具进程不进入监督组，不会在退出后自动重启。
+func (s *Supervisor) RunOnce(name string, args ...string) ([]byte, error) {
+	exe := filepath.Join(s.dir, name)
+	if _, err := os.Stat(exe); err != nil {
+		return nil, fmt.Errorf("找不到 %s（请确认服务端发布包已解压到 launcher 同目录）", name)
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.SysProcAttr = childSysProcAttr()
+	return cmd.CombinedOutput()
 }
 
 // SetStateCallback 注册状态变化回调（托盘图标刷新）。

@@ -55,12 +55,12 @@ type config struct {
 const appTitle = "RF4 开源版启动器"
 
 var (
-	modUser32    = windows.NewLazySystemDLL("user32.dll")
-	modShell32   = windows.NewLazySystemDLL("shell32.dll")
-	modComdlg32  = windows.NewLazySystemDLL("comdlg32.dll")
-	procMessage  = modUser32.NewProc("MessageBoxW")
-	procShellExe = modShell32.NewProc("ShellExecuteW")
-	procOpenFile           = modComdlg32.NewProc("GetOpenFileNameW")
+	modUser32               = windows.NewLazySystemDLL("user32.dll")
+	modShell32              = windows.NewLazySystemDLL("shell32.dll")
+	modComdlg32             = windows.NewLazySystemDLL("comdlg32.dll")
+	procMessage             = modUser32.NewProc("MessageBoxW")
+	procShellExe            = modShell32.NewProc("ShellExecuteW")
+	procOpenFile            = modComdlg32.NewProc("GetOpenFileNameW")
 	procMultiByteToWideChar = modKernel.NewProc("MultiByteToWideChar")
 )
 

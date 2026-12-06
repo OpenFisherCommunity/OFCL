@@ -14,7 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"rf4server/internal/config"
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 )
 
 func TestNormalizeGameExecutable(t *testing.T) {
@@ -110,7 +110,7 @@ func TestPersistLauncherConfigPreservesExistingSections(t *testing.T) {
 	if !strings.Contains(string(data), "# keep this comment") {
 		t.Fatalf("comment was lost:\n%s", data)
 	}
-	var cfg config.Config
+	var cfg launchercfg.Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestGameConfigAndLaunchHandlers(t *testing.T) {
 
 	var launched *exec.Cmd
 	a := &app{
-		cfg:     &config.Config{Launcher: config.Launcher{GameRegion: "CN"}},
+		cfg:     &launchercfg.Config{Launcher: launchercfg.Launcher{GameRegion: "CN"}},
 		cfgPath: cfgPath,
 		log:     panelLogger{},
 		startGame: func(cmd *exec.Cmd) error {
@@ -162,7 +162,7 @@ func TestGameConfigAndLaunchHandlers(t *testing.T) {
 }
 
 func TestGameLaunchRejectsCrossOrigin(t *testing.T) {
-	a := &app{cfg: &config.Config{Launcher: config.Launcher{GameRegion: "CN"}}}
+	a := &app{cfg: &launchercfg.Config{Launcher: launchercfg.Launcher{GameRegion: "CN"}}}
 	req := panelPOSTRequest("/api/game/launch", bytes.NewBufferString("{}"))
 	req.Header.Set("Origin", "http://evil.example")
 	rr := httptest.NewRecorder()

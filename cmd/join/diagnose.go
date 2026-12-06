@@ -114,15 +114,15 @@ func (s diagnoseSummary) SummaryHeadline() string {
 	fixable := s.FixPlan.Count()
 	switch {
 	case s.CheckFails == 0 && s.CheckWarns == 0:
-		return "全部检查通过，可以直接启动游戏"
+		return joinText("全部检查通过，可以直接启动游戏")
 	case s.CheckFails > 0 && fixable > 0:
-		return fmt.Sprintf("发现 %d 项阻断问题 · %d 项可一键修复", s.CheckFails, fixable)
+		return joinTextf("发现 %d 项阻断问题 · %d 项可一键修复", s.CheckFails, fixable)
 	case s.CheckFails > 0:
-		return fmt.Sprintf("发现 %d 项阻断问题（需按右侧提示处理）", s.CheckFails)
+		return joinTextf("发现 %d 项阻断问题（需按右侧提示处理）", s.CheckFails)
 	case fixable > 0:
-		return fmt.Sprintf("发现 %d 项待处理 · %d 项可一键修复", s.CheckWarns, fixable)
+		return joinTextf("发现 %d 项待处理 · %d 项可一键修复", s.CheckWarns, fixable)
 	default:
-		return fmt.Sprintf("发现 %d 项提醒（暂不影响直接启动）", s.CheckWarns)
+		return joinTextf("发现 %d 项提醒（暂不影响直接启动）", s.CheckWarns)
 	}
 }
 
@@ -145,11 +145,11 @@ func sortDiagChecks(checks []diagCheck) {
 func (s diagnoseSummary) Conclusion() string {
 	switch {
 	case s.Fails > 0:
-		return fmt.Sprintf("发现 %d 个阻断性问题、%d 个待修复项（详见下方 [失败]）。", s.Fails, s.Warns)
+		return joinTextf("发现 %d 个阻断性问题、%d 个待修复项（详见下方 [失败]）。", s.Fails, s.Warns)
 	case s.Warns > 0:
-		return fmt.Sprintf("没有阻断性问题，有 %d 个待修复项（多数点一次「启动游戏加入服务器」会自动处理）。", s.Warns)
+		return joinTextf("没有阻断性问题，有 %d 个待修复项（多数点一次「启动游戏加入服务器」会自动处理）。", s.Warns)
 	default:
-		return "各项检查正常。"
+		return joinText("各项检查正常。")
 	}
 }
 
@@ -163,11 +163,11 @@ func (s diagnoseSummary) DialogMessage() string {
 	}
 	b.WriteByte('\n')
 	if s.SaveErr != nil {
-		b.WriteString("报告保存失败: " + s.SaveErr.Error() + "\n")
+		b.WriteString(joinText("报告保存失败") + ": " + s.SaveErr.Error() + "\n")
 	} else if s.ReportPath != "" {
-		b.WriteString("报告已保存: " + s.ReportPath + "\n")
+		b.WriteString(joinText("报告已保存") + ": " + s.ReportPath + "\n")
 	}
-	b.WriteString("如仍有问题，请把报告和 " + logFileName + " 一起发回。")
+	b.WriteString(joinTextf("如仍有问题，请把报告和 %s 一起发回。", logFileName))
 	return b.String()
 }
 
@@ -177,16 +177,18 @@ type diagItem struct {
 }
 
 func (d diagItem) String() string {
+	var prefix string
 	switch d.level {
 	case "ok":
-		return "[正常] " + d.text
+		prefix = "[正常]"
 	case "warn":
-		return "[注意] " + d.text
+		prefix = "[注意]"
 	case "fail":
-		return "[失败] " + d.text
+		prefix = "[失败]"
 	default:
-		return "[信息] " + d.text
+		prefix = "[信息]"
 	}
+	return joinText(prefix) + " " + joinText(d.text)
 }
 
 // diagnoseRequested 由文件名或参数决定是否进入诊断模式。
@@ -225,7 +227,7 @@ func runDiagnose() int {
 	allocated := ensureDiagnoseConsole()
 	procSetConsoleOutputCP.Call(65001) // 控制台按 UTF-8 输出中文
 
-	fmt.Println("RF4 诊断工具")
+	fmt.Println(joinText("RF4 诊断工具"))
 	fmt.Println()
 
 	summary := collectDiagnose(diagOptions{
@@ -236,15 +238,15 @@ func runDiagnose() int {
 	})
 
 	fmt.Println()
-	fmt.Println("结论:", summary.Conclusion())
+	fmt.Println(joinText("结论")+":", summary.Conclusion())
 	if summary.SaveErr != nil {
-		fmt.Println("报告保存失败:", summary.SaveErr)
+		fmt.Println(joinText("报告保存失败")+":", summary.SaveErr)
 	} else {
-		fmt.Println("报告已保存:", summary.ReportPath)
+		fmt.Println(joinText("报告已保存")+":", summary.ReportPath)
 	}
-	fmt.Println("如仍有问题，请把本报告和同目录的 " + logFileName + " 一起发回。")
+	fmt.Println(joinTextf("如仍有问题，请把本报告和同目录的 %s 一起发回。", logFileName))
 	if allocated {
-		fmt.Print("\n按回车键退出…")
+		fmt.Print("\n" + joinText("按回车键退出…"))
 		fmt.Scanln()
 	}
 
@@ -878,16 +880,16 @@ func logTailInfo(add func(level, format string, args ...any)) {
 
 func renderDiagnoseReport(items []diagItem, fails, warns int) string {
 	var b strings.Builder
-	b.WriteString("RF4 诊断报告\n")
-	b.WriteString("生成时间: " + time.Now().Format("2006-01-02 15:04:05") + "\n")
-	b.WriteString("系统: " + osVersion() + "\n")
-	b.WriteString("程序: " + exeInfo() + "\n")
+	b.WriteString(joinText("RF4 诊断报告") + "\n")
+	b.WriteString(joinText("生成时间") + ": " + time.Now().Format("2006-01-02 15:04:05") + "\n")
+	b.WriteString(joinText("系统") + ": " + osVersion() + "\n")
+	b.WriteString(joinText("程序") + ": " + exeInfo() + "\n")
 	b.WriteString(strings.Repeat("-", 48) + "\n")
 	for _, item := range items {
 		b.WriteString(item.String() + "\n")
 	}
 	b.WriteString(strings.Repeat("-", 48) + "\n")
-	fmt.Fprintf(&b, "结论: 阻断性问题 %d 个，待修复项 %d 个\n", fails, warns)
+	b.WriteString(joinText("结论") + ": " + joinTextf("阻断性问题 %d 个，待修复项 %d 个", fails, warns) + "\n")
 	return b.String()
 }
 

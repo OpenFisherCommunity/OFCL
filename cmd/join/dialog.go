@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/OpenFisherCommunity/OFCL/internal/joini18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -126,6 +127,7 @@ const (
 	targetDiagFix    = 13
 	targetModeLocal  = 14
 	targetModeLAN    = 15
+	targetLanguage   = 16
 
 	connModeLocal = 0
 	connModeLAN   = 1
@@ -223,6 +225,7 @@ var (
 	procTrackMouseEvent       = modUser32.NewProc("TrackMouseEvent")
 	procSetWindowPos          = modUser32.NewProc("SetWindowPos")
 	procSetWindowRgn          = modUser32.NewProc("SetWindowRgn")
+	procSetWindowTextW        = modUser32.NewProc("SetWindowTextW")
 	procSystemParametersInfo  = modUser32.NewProc("SystemParametersInfoW")
 	procGetKeyState           = modUser32.NewProc("GetKeyState")
 	procOpenClipboard         = modUser32.NewProc("OpenClipboard")
@@ -807,6 +810,7 @@ func (f *inputField) ensureGlyphs(g *gfx, font uintptr, scale float32) {
 
 type dialogLayout struct {
 	badge, title, subtitle, close rectF
+	language                      rectF
 
 	serverLabel, serverField     rectF
 	modeSwitch                   rectF
@@ -896,11 +900,12 @@ type joinDialog struct {
 	errField int
 	infoText string
 
-	hover     [16]float32 // 按 target 索引
+	hover     [17]float32 // 按 target 索引
 	focusAnim [4]float32
 
-	hoverTarget [16]bool
+	hoverTarget [17]bool
 	pressBtn    int
+	lang        string
 
 	caretOn bool
 
@@ -1007,8 +1012,9 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	margin := d.dip(28)
 
 	l.badge = rectF{margin, d.dip(14), d.dip(40), d.dip(40)}
-	l.title = rectF{margin + d.dip(54), d.dip(11), w - margin - d.dip(130), d.dip(30)}
-	l.subtitle = rectF{margin + d.dip(54), d.dip(42), w - margin - d.dip(130), d.dip(18)}
+	l.title = rectF{margin + d.dip(54), d.dip(11), w - margin - d.dip(286), d.dip(30)}
+	l.subtitle = rectF{margin + d.dip(54), d.dip(42), w - margin - d.dip(286), d.dip(18)}
+	l.language = rectF{w - margin - d.dip(172), d.dip(10), d.dip(122), d.dip(32)}
 	l.close = rectF{w - d.dip(50), d.dip(10), d.dip(40), d.dip(32)}
 
 	bodyTop := d.dip(96)
@@ -1059,7 +1065,7 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.openSource = rectF{margin, bodyTop + d.dip(334), w - margin*2, d.dip(36)}
 
 	footerBtn := h - d.dip(57)
-	l.restore = rectF{margin, footerBtn, d.dip(168), d.dip(40)}
+	l.restore = rectF{margin, footerBtn, d.dip(190), d.dip(40)}
 	l.diagnose = rectF{l.restore.X + l.restore.W + d.dip(10), footerBtn, d.dip(108), d.dip(40)}
 	l.start = rectF{w - margin - d.dip(216), footerBtn, d.dip(216), d.dip(40)}
 	l.login = rectF{l.start.X - d.dip(12) - d.dip(104), footerBtn, d.dip(104), d.dip(40)}
@@ -1098,6 +1104,8 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		switch {
 		case l.close.contains(x, y):
 			return targetClose
+		case l.language.contains(x, y):
+			return targetLanguage
 		case l.diagBack.contains(x, y):
 			return targetDiagBack
 		case l.diagRerun.contains(x, y):
@@ -1112,6 +1120,8 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 	switch {
 	case l.close.contains(x, y):
 		return targetClose
+	case l.language.contains(x, y):
+		return targetLanguage
 	case l.login.contains(x, y):
 		return targetLogin
 	case l.auto.contains(x, y):
@@ -1258,6 +1268,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		initial: initial, base: base, path: initial.Path, local: local, overrides: overrides, result: initial,
 		serverLocked: strings.TrimSpace(overrides.Server) != "" || strings.TrimSpace(runtimeOverridesFromEnv().Server) != "",
 		initPending:  true,
+		lang:         currentJoinLanguage(),
 	}
 	if d.path == "" {
 		d.path = configPath()
@@ -1324,7 +1335,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		return dialogResult{}, false
 	}
 
-	title, _ := windows.UTF16PtrFromString(appTitle)
+	title, _ := windows.UTF16PtrFromString(joinText(appTitle))
 	h, _, createErr := procCreateWindowExW.Call(
 		dialogExStyle,
 		uintptr(unsafe.Pointer(cls)),
@@ -1516,6 +1527,8 @@ func (d *joinDialog) targetEnabled(target int) bool {
 	switch target {
 	case targetClose:
 		return true
+	case targetLanguage:
+		return true
 	case targetServer, targetAccount, targetPassword, targetGame:
 		return d.fieldEditable(target)
 	case targetLogin:
@@ -1666,6 +1679,30 @@ func (d *joinDialog) scheduleUserSave() {
 	}
 	procSetTimer.Call(d.hwnd, idtimerSave, 900, 0)
 	d.saveTimer = true
+}
+
+func (d *joinDialog) cycleLanguage() {
+	d.lang = joini18n.Next(d.lang)
+	setJoinLanguage(d.lang)
+
+	cfg := d.base
+	cfg.Language = d.lang
+	if err := saveConfig(d.path, cfg); err != nil {
+		logfAsync("保存界面语言失败: %v", err)
+		d.setError("保存配置失败: "+err.Error(), targetNone)
+	} else {
+		d.base.Language = d.lang
+		d.local.Language = d.lang
+		d.result.Config.Language = d.lang
+		d.saveHint = "已保存"
+		d.clearError()
+	}
+	d.noteCacheLines = nil
+	if d.hwnd != 0 {
+		title, _ := windows.UTF16PtrFromString(joinText(appTitle))
+		procSetWindowTextW.Call(d.hwnd, uintptr(unsafe.Pointer(title)))
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+	}
 }
 
 // persistUserInput 把当前输入写回 join.json；只写服务器/账号/游戏目录。
@@ -2470,6 +2507,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			target := d.hitTarget(x, y)
 			if btn == target {
 				switch btn {
+				case targetLanguage:
+					d.cycleLanguage()
 				case targetAuto:
 					d.autoDetectAction()
 				case targetRestore:
@@ -2517,7 +2556,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			target := d.hitTarget(d.mouseX, d.mouseY)
 			if target >= targetServer && target <= targetGame && d.fieldEditable(target) {
 				cursor, _, _ = procLoadCursorW.Call(0, 32513) // IDC_IBEAM
-			} else if target == targetClose || target == targetAuto || target == targetRestore || target == targetDiagnose || target == targetDiagBack || target == targetDiagRerun || target == targetDiagReport || target == targetDiagFix || target == targetLogin || target == targetStart || ((target == targetModeLocal || target == targetModeLAN) && d.targetEnabled(target)) {
+			} else if target == targetClose || target == targetLanguage || target == targetAuto || target == targetRestore || target == targetDiagnose || target == targetDiagBack || target == targetDiagRerun || target == targetDiagReport || target == targetDiagFix || target == targetLogin || target == targetStart || ((target == targetModeLocal || target == targetModeLAN) && d.targetEnabled(target)) {
 				cursor, _, _ = procLoadCursorW.Call(0, 32649) // IDC_HAND
 			}
 			procSetCursor.Call(cursor)
@@ -2817,6 +2856,7 @@ func (d *joinDialog) stepAnim() bool {
 		active = true
 	}
 	move(&d.hover[targetClose], boolT(d.hoverTarget[targetClose]))
+	move(&d.hover[targetLanguage], boolT(d.hoverTarget[targetLanguage]))
 	move(&d.hover[targetAuto], boolT(d.hoverTarget[targetAuto]))
 	move(&d.hover[targetRestore], boolT(d.hoverTarget[targetRestore]))
 	move(&d.hover[targetDiagnose], boolT(d.hoverTarget[targetDiagnose]))
@@ -2897,15 +2937,19 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 	d.drawFooter(g, fs, l, w, h)
 }
 
-// drawHeader 标题栏：品牌标 + 标题 + 副标题，右侧只有一个 Windows 风格关闭键。
+// drawHeader 标题栏：品牌标 + 标题 + 副标题，右侧是语言切换和 Windows 风格关闭键。
 func (d *joinDialog) drawHeader(g *gfx, fs *fontSet, l dialogLayout) {
 	d.drawBrandMark(g, l.badge)
-	g.textRect(appTitle, fs.title, colText, l.title, false)
+	title := joinText(appTitle)
+	g.textRect(d.fitText(g, fs.title, title, l.title.W), fs.title, colText, l.title, false)
 	subtitle := "支持本地或局域网游玩（禁止公网）；服务器、账号与目录会自动保存"
 	if d.diagView {
 		subtitle = "连接诊断结果与自动修复 · 按 Esc 或「返回」回到连接设置"
 	}
-	g.textRect(subtitle, fs.subtitle, colTextMuted, l.subtitle, false)
+	subtitle = joinText(subtitle)
+	g.textRect(d.fitText(g, fs.subtitle, subtitle, l.subtitle.W), fs.subtitle, colTextMuted, l.subtitle, false)
+	d.drawButton(g, fs, l.language, joini18n.Native(d.lang), btnGhost, false,
+		d.hover[targetLanguage], d.pressBtn == targetLanguage)
 	d.drawClose(g, l.close)
 }
 
@@ -2958,9 +3002,9 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 		color uint32
 	}
 	badges := []badge{
-		{fmt.Sprintf("正常 %d", s.CheckOKs), colOk},
-		{fmt.Sprintf("注意 %d", s.CheckWarns), colWarn},
-		{fmt.Sprintf("失败 %d", s.CheckFails), colError},
+		{joinTextf("正常 %d", s.CheckOKs), colOk},
+		{joinTextf("注意 %d", s.CheckWarns), colWarn},
+		{joinTextf("失败 %d", s.CheckFails), colError},
 	}
 	for _, b := range badges {
 		bw := g.measure(b.label, fs.small).W + d.dip(16)
@@ -2972,20 +3016,20 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 	}
 
 	headW := chipX - (sc.X + d.dip(36))
-	g.textRect(d.fitText(g, fs.section, s.SummaryHeadline(), headW), fs.section, colText,
+	g.textRect(d.fitText(g, fs.section, joinText(s.SummaryHeadline()), headW), fs.section, colText,
 		rectF{sc.X + d.dip(36), sc.Y + d.dip(13), headW, d.dip(22)}, false)
 
 	modeLabel := "本地模式"
 	if s.Mode == connModeLAN {
 		modeLabel = "局域网模式"
 	}
-	subText := fmt.Sprintf("%s · 目标服务器：%s · 报告：%s", modeLabel, s.ServerAddr, diagnoseReportName)
+	subText := fmt.Sprintf("%s · %s: %s · %s: %s", joinText(modeLabel), joinText("目标服务器"), s.ServerAddr, joinText("报告"), diagnoseReportName)
 	if s.ServerAddr == "" {
-		subText = fmt.Sprintf("%s · 未填写局域网服务器地址（仅检测本机客户端环境） · 报告：%s", modeLabel, diagnoseReportName)
+		subText = fmt.Sprintf("%s · %s · %s: %s", joinText(modeLabel), joinText("未填写局域网服务器地址（仅检测本机客户端环境）"), joinText("报告"), diagnoseReportName)
 	}
 	subColor := uint32(colTextMuted)
 	if d.fixStatus != "" {
-		subText = d.fixStatus
+		subText = joinText(d.fixStatus)
 		if d.fixStatusErr {
 			subColor = colError
 		} else {
@@ -3014,7 +3058,7 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 		rightBound := r.X + r.W - d.dip(14)
 
 		if chk.Fixable {
-			pillText := "可修复"
+			pillText := joinText("可修复")
 			pw := g.measure(pillText, fs.small).W + d.dip(14)
 			pill := rectF{rightBound - pw, r.Y + (r.H-d.dip(20))/2, pw, d.dip(20)}
 			g.fillRound(pill, d.dip(4), withAlpha(colAccent, 32))
@@ -3022,11 +3066,11 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 			rightBound = pill.X - d.dip(10)
 		}
 
-		g.textRect(d.fitText(g, fs.section, chk.Title, titleW), fs.section, colText,
+		g.textRect(d.fitText(g, fs.section, joinText(chk.Title), titleW), fs.section, colText,
 			rectF{textX, r.Y, titleW, r.H}, false)
 		detailW := rightBound - detailX
 		if detailW > d.dip(20) {
-			g.textRect(d.fitText(g, fs.small, chk.Detail, detailW), fs.small, colTextMuted,
+			g.textRect(d.fitText(g, fs.small, joinText(chk.Detail), detailW), fs.small, colTextMuted,
 				rectF{detailX, r.Y, detailW, r.H}, false)
 		}
 	}
@@ -3043,33 +3087,37 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 	fixCount := s.FixPlan.Count()
 	fixLabel := "无需自动修复"
 	if d.fixing {
-		fixLabel = "正在修复…"
+		fixLabel = joinText("正在修复…")
 	} else if fixCount > 0 {
-		fixLabel = fmt.Sprintf("一键修复（%d 项）", fixCount)
+		fixLabel = joinTextf("一键修复（%d 项）", fixCount)
+	} else {
+		fixLabel = joinText(fixLabel)
 	}
+	rerunLabel = joinText(rerunLabel)
 	reportDisabled := disabled || s.ReportPath == ""
 	fixDisabled := disabled || fixCount == 0
 
-	d.drawButton(g, fs, l.diagBack, "返回", btnSecondary, disabled, d.hover[targetDiagBack], d.pressBtn == targetDiagBack)
+	d.drawButton(g, fs, l.diagBack, joinText("返回"), btnSecondary, disabled, d.hover[targetDiagBack], d.pressBtn == targetDiagBack)
 	d.drawButton(g, fs, l.diagRerun, rerunLabel, btnGhost, disabled, d.hover[targetDiagRerun], d.pressBtn == targetDiagRerun)
-	d.drawButton(g, fs, l.diagReport, "打开报告", btnGhost, reportDisabled, d.hover[targetDiagReport], d.pressBtn == targetDiagReport)
+	d.drawButton(g, fs, l.diagReport, joinText("打开报告"), btnGhost, reportDisabled, d.hover[targetDiagReport], d.pressBtn == targetDiagReport)
 	d.drawButton(g, fs, l.diagFix, fixLabel, btnPrimary, fixDisabled, d.hover[targetDiagFix], d.pressBtn == targetDiagFix)
 }
 
 // drawFieldLabels 画四个字段标签；服务器被启动参数锁定时追加说明 chip，并在右侧提供 本地 / 局域网 模式切换。
 func (d *joinDialog) drawFieldLabels(g *gfx, fs *fontSet, l dialogLayout) {
-	g.textRect("服务器地址", fs.label, colTextMuted, l.serverLabel, false)
+	serverLabel := joinText("服务器地址")
+	g.textRect(serverLabel, fs.label, colTextMuted, l.serverLabel, false)
 	if d.serverLocked {
-		x := l.serverLabel.X + g.measure("服务器地址", fs.label).W + d.dip(8)
-		text := "由启动参数锁定"
+		x := l.serverLabel.X + g.measure(serverLabel, fs.label).W + d.dip(8)
+		text := joinText("由启动参数锁定")
 		chip := rectF{x, l.serverLabel.Y - d.dip(2), g.measure(text, fs.small).W + d.dip(16), d.dip(20)}
 		g.fillRound(chip, d.dip(4), 0x1FFFFFFF)
 		g.textRect(text, fs.small, colTextMuted, chip, true)
 	}
 	d.drawModeSwitch(g, fs, l)
-	g.textRect("账号", fs.label, colTextMuted, l.accountLabel, false)
-	g.textRect("密码", fs.label, colTextMuted, l.passwordLabel, false)
-	g.textRect("游戏根目录", fs.label, colTextMuted, l.gameLabel, false)
+	g.textRect(joinText("账号"), fs.label, colTextMuted, l.accountLabel, false)
+	g.textRect(joinText("密码"), fs.label, colTextMuted, l.passwordLabel, false)
+	g.textRect(joinText("游戏根目录"), fs.label, colTextMuted, l.gameLabel, false)
 }
 
 func (d *joinDialog) drawModeSwitch(g *gfx, fs *fontSet, l dialogLayout) {
@@ -3084,8 +3132,8 @@ func (d *joinDialog) drawModeSwitch(g *gfx, fs *fontSet, l dialogLayout) {
 		label  string
 		rect   rectF
 	}{
-		{connModeLocal, targetModeLocal, "本地", l.modeLocal},
-		{connModeLAN, targetModeLAN, "局域网", l.modeLAN},
+		{connModeLocal, targetModeLocal, joinText("本地"), l.modeLocal},
+		{connModeLAN, targetModeLAN, joinText("局域网"), l.modeLAN},
 	}
 	locked := d.busy() || d.serverLocked
 	for _, it := range items {
@@ -3139,11 +3187,11 @@ func (d *joinDialog) drawFooter(g *gfx, fs *fontSet, l dialogLayout, w, h float3
 	}
 	// 只读缓存值：WM_PAINT 里不做磁盘 I/O 或网络探测。
 	loginEnabled, startEnabled, disabled := d.canLogin(), d.startReady, d.busy()
-	d.drawButton(g, fs, l.restore, restoreLabel, btnGhost, disabled, d.hover[targetRestore], d.pressBtn == targetRestore)
-	d.drawButton(g, fs, l.diagnose, diagnoseLabel, btnGhost, disabled, d.hover[targetDiagnose], d.pressBtn == targetDiagnose)
-	d.drawButton(g, fs, l.login, loginLabel, btnSecondary, !loginEnabled, d.hover[targetLogin], d.pressBtn == targetLogin)
-	d.drawButton(g, fs, l.start, startLabel, btnPrimary, !startEnabled, d.hover[targetStart], d.pressBtn == targetStart)
-	d.drawButton(g, fs, l.auto, "浏览…", btnSecondary, disabled, d.hover[targetAuto], d.pressBtn == targetAuto)
+	d.drawButton(g, fs, l.restore, joinText(restoreLabel), btnGhost, disabled, d.hover[targetRestore], d.pressBtn == targetRestore)
+	d.drawButton(g, fs, l.diagnose, joinText(diagnoseLabel), btnGhost, disabled, d.hover[targetDiagnose], d.pressBtn == targetDiagnose)
+	d.drawButton(g, fs, l.login, joinText(loginLabel), btnSecondary, !loginEnabled, d.hover[targetLogin], d.pressBtn == targetLogin)
+	d.drawButton(g, fs, l.start, joinText(startLabel), btnPrimary, !startEnabled, d.hover[targetStart], d.pressBtn == targetStart)
+	d.drawButton(g, fs, l.auto, joinText("浏览…"), btnSecondary, disabled, d.hover[targetAuto], d.pressBtn == targetAuto)
 }
 
 // noteState 决定提示槽位的内容：错误 > 成功/信息 > 初始化中 > 常驻说明。
@@ -3151,13 +3199,13 @@ func (d *joinDialog) drawFooter(g *gfx, fs *fontSet, l dialogLayout, w, h float3
 func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	switch {
 	case d.errText != "":
-		return d.errText, colError, true
+		return joinText(d.errText), colError, true
 	case d.infoText != "":
-		return d.infoText, colInfo, true
+		return joinText(d.infoText), colInfo, true
 	case d.initPending:
-		return "正在获取服务器配置并检查本地登录缓存…", colTextMuted, false
+		return joinText("正在获取服务器配置并检查本地登录缓存…"), colTextMuted, false
 	}
-	return "仅支持本地或局域网连接（禁止架设到公网）；密码只用于本次登录，不落盘。", colTextMuted, false
+	return joinText("仅支持本地或局域网连接（禁止架设到公网）；密码只用于本次登录，不落盘。"), colTextMuted, false
 }
 
 func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
@@ -3202,7 +3250,7 @@ func (d *joinDialog) drawOpenSourceBanner(g *gfx, fs *fontSet, r rectF) {
 	g.fillRound(rectF{r.X, r.Y + d.dip(7), d.dip(3), r.H - d.dip(14)}, d.dip(1.5), colAccent)
 
 	textColor := mixColor(colText, colTextMuted, 0.2)
-	g.textRect(openSourceNotice, fs.small, textColor,
+	g.textRect(joinText(openSourceNotice), fs.small, textColor,
 		rectF{r.X + d.dip(14), r.Y, r.W - d.dip(24), r.H}, false)
 }
 
@@ -3266,15 +3314,15 @@ func (d *joinDialog) loginState() (string, uint32) {
 	account := strings.TrimSpace(d.fields[targetAccount].value())
 	switch {
 	case d.loginBusy:
-		return "正在登录…", colAccent
+		return joinText("正在登录…"), colAccent
 	case d.session != nil && account != "":
-		return "已登录 · " + account, colOk
+		return joinText("已登录 · " + account), colOk
 	case d.session != nil:
-		return "已登录", colOk
+		return joinText("已登录"), colOk
 	case d.cached != nil:
-		return "本地缓存可用", colInfo
+		return joinText("本地缓存可用"), colInfo
 	}
-	return "未登录", colTextMuted
+	return joinText("未登录"), colTextMuted
 }
 
 // statusDot 画状态圆点：外圈一层同色薄光，比纯色点更容易在深色底上被看到。
@@ -3294,7 +3342,7 @@ func (d *joinDialog) checkGlyph(g *gfx, cx, cy float32, color uint32) {
 // 进度条替代了原来面板底部的整片空白，同时告诉用户"下一步该做什么"。
 func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 	d.drawCard(g, l.statusCard)
-	g.textRect("连接状态", fs.section, colText, l.statusTitle, false)
+	g.textRect(joinText("连接状态"), fs.section, colText, l.statusTitle, false)
 
 	loginText, loginColor := d.loginState()
 	d.statusDot(g, l.statusRow.X+d.dip(5), l.statusRow.Y+l.statusRow.H/2, loginColor)
@@ -3308,22 +3356,22 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 	}
 	serverText := strings.TrimSpace(d.fields[targetServer].value())
 	if serverText == "" {
-		serverText = modeLabel + " · 未填写"
+		serverText = joinText(modeLabel) + " · " + joinText("未填写")
 	} else {
-		serverText = modeLabel + " · " + serverText
+		serverText = joinText(modeLabel) + " · " + serverText
 	}
-	gameValue := "未设置"
+	gameValue := joinText("未设置")
 	if gameText := strings.Trim(strings.TrimSpace(d.fields[targetGame].value()), `"`); gameText != "" {
 		clean := strings.TrimRight(gameText, `/\`)
 		if base := filepath.Base(clean); base != "" && base != "." {
 			gameValue = base
 		}
 	}
-	cfgText := "内置配置 · 自动保存"
+	cfgText := joinText("内置配置 · 自动保存")
 	if d.saveHint != "" {
-		cfgText = "内置配置 · " + d.saveHint
+		cfgText = joinText("内置配置 · " + d.saveHint)
 	}
-	labels := [3]string{"服务器", "游戏目录", "配置文件"}
+	labels := [3]string{joinText("服务器"), joinText("游戏目录"), joinText("配置文件")}
 	values := [3]string{serverText, gameValue, cfgText}
 	colors := [3]uint32{colText, colText, colTextMuted}
 	for i := 0; i < 3; i++ {
@@ -3337,7 +3385,7 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 
 // drawSteps 三步进度：已完成的打勾，当前步骤高亮，其余留白。
 func (d *joinDialog) drawSteps(g *gfx, fs *fontSet, l dialogLayout) {
-	labels := [3]string{"填写连接信息", "登录服务器", "启动游戏"}
+	labels := [3]string{joinText("填写连接信息"), joinText("登录服务器"), joinText("启动游戏")}
 	numbers := [3]string{"1", "2", "3"}
 	// 步骤是串行的：前一步没完成时，后面即使已有登录缓存也不打勾，
 	// 否则会出现"第 1 步高亮、第 2 步已打勾"这种自相矛盾的进度。
@@ -3431,18 +3479,18 @@ func placeholderFor(idx int) string {
 	case targetServer:
 		return "127.0.0.1:443"
 	case targetAccount:
-		return "请输入账号"
+		return joinText("请输入账号")
 	case targetPassword:
-		return "请输入密码"
+		return joinText("请输入密码")
 	case targetGame:
-		return "自动识别中，也可点右侧「浏览…」手动选择"
+		return joinText("自动识别中，也可点右侧「浏览…」手动选择")
 	}
 	return ""
 }
 
 func (d *joinDialog) fieldPlaceholder(idx int) string {
 	if idx == targetServer && d.connMode == connModeLAN {
-		return "请输入局域网 IP，如 192.168.1.100:443"
+		return joinText("请输入局域网 IP，如 192.168.1.100:443")
 	}
 	return placeholderFor(idx)
 }

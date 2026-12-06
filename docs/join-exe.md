@@ -19,10 +19,26 @@
 - 本机 443 反代只在目标不是本机 443 时启动。
 - 诊断模式只读，不修改 hosts、证书、Session 或客户端文件。
 
+## 界面语言
+
+join 窗口支持简体中文、English、日本語、Français、Русский。右上角语言按钮会循环切换并立即写入 `join.json` 的 `language` 字段。
+
+启动时的语言优先级：
+
+1. `--lang <zh|en|ja|fr|ru>`
+2. `RF4_JOIN_LANG`（兼容 `RF4_LANG`）
+3. `join.json` 中已保存的 `language`
+4. Windows 显示语言
+5. 简体中文
+
+语言只影响界面、提示框和诊断报告，不改变服务器签名配置、证书或登录协议。
+
 ## 相关源码
 
 | 职责 | 文件 |
 | --- | --- |
+| 五语言目录与回退 | `internal/joini18n` |
+| 系统语言检测与持久化入口 | `cmd/join/i18n.go` |
 | 配置签名与证书校验 | `internal/joinconfig` |
 | 远程配置拉取与回退 | `cmd/join/runtime_config.go` |
 | 登录、token 与 Session | `cmd/join/login.go` |

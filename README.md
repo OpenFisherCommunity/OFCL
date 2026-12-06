@@ -2,7 +2,7 @@
 
 OFCL 负责 RF4 的客户端入口：本地服务控制中心、开源版登录器、联机连接与客户端诊断。
 服务端模拟器、数据库迁移、协议实现、钓玩逻辑和管理后台源码统一维护在
-[rf4_server_simulator](https://github.com/glance522/rf4_server_simulator)。
+[rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator)。
 
 > 本仓库不包含游戏本体，也不再包含或编译服务端。
 

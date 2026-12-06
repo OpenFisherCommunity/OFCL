@@ -3,7 +3,7 @@
 ## 项目边界
 
 OFCL 只维护启动器和联机客户端。服务端代码、数据库、协议和玩法请提交到
-`glance522/rf4_server_simulator`。
+`OpenFisherCommunity/rf4_server_simulator`。
 
 提交前确认：
 

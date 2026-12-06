@@ -8,4 +8,4 @@
 ## 相关仓库
 
 - 服务端、数据库、协议、玩法、管理后台与发布包：
-  [rf4_server_simulator](https://github.com/glance522/rf4_server_simulator)
+  [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator)

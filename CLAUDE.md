@@ -1,7 +1,7 @@
 # CLAUDE.md —— OFCL 仓库入口
 
 本仓库只维护 RF4 客户端入口和联机工具。服务端模拟器属于另一个仓库：
-`glance522/rf4_server_simulator`。
+`OpenFisherCommunity/rf4_server_simulator`。
 
 ## 仓库边界
 

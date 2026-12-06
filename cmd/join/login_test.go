@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"rf4server/internal/joinconfig"
+	"github.com/OpenFisherCommunity/OFCL/internal/joinconfig"
 )
 
 func TestNormalizeServerInput(t *testing.T) {

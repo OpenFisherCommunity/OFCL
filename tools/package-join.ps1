@@ -94,7 +94,7 @@ function Assert-LocalOrLANHost([string]$name, [string]$value) {
     }
 }
 
-$configFile = Join-Path $root $ConfigPath
+$configFile = if ([IO.Path]::IsPathRooted($ConfigPath)) { $ConfigPath } else { Join-Path $root $ConfigPath }
 $gw = Read-GatewayConfig $configFile
 $configHost = [string]$gw['advertise_host']
 $configPort = 0
@@ -164,7 +164,7 @@ if ($bootstrapURI.Scheme -ne 'https' -or [string]::IsNullOrEmpty($bootstrapURI.H
 }
 Assert-LocalOrLANHost 'BootstrapURL' $bootstrapURI.Host
 
-$out = Join-Path $root $OutDir
+$out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $joinPath = Join-Path $out 'join.json'
 if ($ConfigOnly) {

@@ -1,6 +1,5 @@
 // 版本更新检测：launcher 后台周期拉取 version.json 并把结论喂给
-// 控制中心 /api/status 与管理后台横幅。任何失败只降级版本卡片并记日志，
-// 绝不影响启动、seed 与游戏服务。
+// 控制中心 /api/status。任何失败只降级版本卡片并记日志，绝不影响服务启动。
 package main
 
 import (
@@ -11,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"rf4server/internal/admin"
-	"rf4server/internal/buildinfo"
-	"rf4server/internal/updatecheck"
+	"github.com/OpenFisherCommunity/OFCL/internal/buildinfo"
+	"github.com/OpenFisherCommunity/OFCL/internal/updatecheck"
 )
 
 // updateStateFile "本版本不再提醒"的本地状态文件（工作目录根）。
@@ -102,37 +100,6 @@ func (a *app) checkUpdates() {
 	a.finishUpdateCheck(nil)
 	if res.Available {
 		a.log.Info("发现新版本 " + res.LatestVersion + "（当前 " + res.CurrentVersion + "），详见控制中心版本卡片")
-	}
-	a.pushUpdateInfo(res)
-}
-
-// pushUpdateInfo 把最新结论同步给管理后台（admin 不做网络请求）。
-func (a *app) pushUpdateInfo(res *updatecheck.Result) {
-	a.adminMu.RLock()
-	srv := a.adminSrv
-	a.adminMu.RUnlock()
-	if srv != nil {
-		srv.SetUpdateInfo(adminUpdateInfo(res))
-	}
-}
-
-// adminUpdateInfo 把 updatecheck.Result 映射为 admin.UpdateInfo；
-// admin 包不反向依赖 updatecheck，映射放在消费方。
-func adminUpdateInfo(res *updatecheck.Result) *admin.UpdateInfo {
-	if res == nil {
-		return nil
-	}
-	return &admin.UpdateInfo{
-		Available:             res.Available,
-		Channel:               res.Channel,
-		CurrentVersion:        res.CurrentVersion,
-		LatestVersion:         res.LatestVersion,
-		NotesURL:              res.NotesURL,
-		DownloadURL:           res.DownloadURL,
-		DownloadMirrorURL:     res.DownloadMirrorURL,
-		PreviewVersion:        res.PreviewVersion,
-		PreviewDownloadMirror: res.PreviewDownloadMirror,
-		Forced:                res.Forced,
 	}
 }
 

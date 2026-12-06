@@ -77,8 +77,8 @@ func TestStatusAndRestartConcurrentWithStateWrites(t *testing.T) {
 	go func() {
 		defer readers.Done()
 		for i := 0; i < 200; i++ {
-			if got := s.Status(); len(got) != 2 {
-				t.Errorf("Status 长度=%d, want 2", len(got))
+			if got := s.Status(); len(got) != 3 {
+				t.Errorf("Status 长度=%d, want 3", len(got))
 				return
 			}
 		}

@@ -3,7 +3,7 @@ package main
 import (
 	"net/http"
 
-	"rf4server/internal/panelui"
+	"github.com/OpenFisherCommunity/OFCL/internal/panelui"
 )
 
 // 面板语言判定与页面壳渲染在 internal/panelui：cmd/launcher 整包依赖

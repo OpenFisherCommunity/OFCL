@@ -26,7 +26,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"rf4server/internal/joinconfig"
+	"github.com/OpenFisherCommunity/OFCL/internal/joinconfig"
 )
 
 const (

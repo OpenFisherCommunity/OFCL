@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"rf4server/internal/logging"
+	"github.com/OpenFisherCommunity/OFCL/internal/logging"
 )
 
 // launcher 自己写的日志和 supervisor 的进度行必须共用同一个 logging.File。

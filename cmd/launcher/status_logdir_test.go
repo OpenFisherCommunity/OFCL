@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rf4server/internal/config"
-	"rf4server/internal/supervisor"
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
+	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 )
 
 // /api/status 必须能回答"日志落在哪"：只有一个 log_dir 字段，
 // 否则面板和排查都只能回到"文件在哪"的原点。
 func TestStatusReportsLogDir(t *testing.T) {
 	logDir := filepath.Join(t.TempDir(), "logs")
-	a := &app{cfg: &config.Config{}, sup: supervisor.New(t.TempDir(), "config.yaml", logDir)}
+	a := &app{cfg: launchercfg.Defaults(), sup: supervisor.New(t.TempDir(), "config.yaml", logDir)}
 	rr := httptest.NewRecorder()
 	a.handleStatus(rr, httptest.NewRequest(http.MethodGet, "/api/status", nil))
 	if rr.Code != http.StatusOK {

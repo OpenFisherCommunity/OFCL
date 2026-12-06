@@ -13,9 +13,11 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 )
 
-const defaultGameRegion = "CN"
+const defaultGameRegion = launchercfg.DefaultGameRegion
 
 type gameConfigRequest struct {
 	Path string `json:"path"`
@@ -24,11 +26,7 @@ type gameConfigRequest struct {
 func (a *app) gameState() (string, string) {
 	a.gameMu.RLock()
 	defer a.gameMu.RUnlock()
-	region := strings.TrimSpace(a.cfg.Launcher.GameRegion)
-	if region == "" {
-		region = defaultGameRegion
-	}
-	return a.cfg.Launcher.GamePath, region
+	return a.cfg.Launcher.GamePath, a.cfg.GameRegion()
 }
 
 func (a *app) handleGameConfig(w http.ResponseWriter, r *http.Request) {

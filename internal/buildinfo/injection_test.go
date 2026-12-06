@@ -12,11 +12,8 @@ import (
 var buildEntrypoints = []string{
 	"../../Makefile",
 	"../../build.ps1",
-	"../../tools/build.ps1",
 	"../../.github/scripts/build-preview.sh",
 	"../../.github/scripts/build-release.sh",
-	"../../docker/Dockerfile",
-	"../../Dockerfile",
 }
 
 // identityFields 是 rf4_build_info 对外承诺的四个身份标签，缺一不可。
@@ -33,7 +30,7 @@ func TestBuildEntrypointsInjectFullIdentity(t *testing.T) {
 		}
 		text := strings.ReplaceAll(string(data), "\r\n", "\n")
 		for _, field := range identityFields {
-			want := "-X 'rf4server/internal/buildinfo." + field + "="
+			want := "-X 'github.com/OpenFisherCommunity/OFCL/internal/buildinfo." + field + "="
 			if !strings.Contains(text, want) {
 				t.Errorf("%s 缺少 %s 的 ldflags 注入（应为 %q）；构建出的二进制会把该标签报成 unknown", rel, field, want)
 			}

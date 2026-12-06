@@ -101,7 +101,7 @@ func TestRefreshBuildsFillsStatusPerProcess(t *testing.T) {
 	s.RefreshBuilds()
 
 	status := s.Status()
-	if len(status) != 2 || status[0].Name != "gameserver" || status[1].Name != "gateway" {
+	if len(status) != 3 || status[0].Name != "gameserver" || status[1].Name != "gateway" || status[2].Name != "admin" {
 		t.Fatalf("unexpected status %+v", status)
 	}
 	if status[0].RunningBuild == nil {

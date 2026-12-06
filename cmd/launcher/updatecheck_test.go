@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"rf4server/internal/buildinfo"
-	"rf4server/internal/config"
-	"rf4server/internal/updatecheck"
+	"github.com/OpenFisherCommunity/OFCL/internal/buildinfo"
+	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
+	"github.com/OpenFisherCommunity/OFCL/internal/updatecheck"
 )
 
 func TestHandleStatusIncludesUpdate(t *testing.T) {
@@ -23,7 +23,7 @@ func TestHandleStatusIncludesUpdate(t *testing.T) {
 	defer src.Close()
 
 	a := &app{
-		cfg:     &config.Config{},
+		cfg:     launchercfg.Defaults(),
 		updates: updatecheck.New([]string{src.URL}, filepath.Join(t.TempDir(), "update_state.json")),
 	}
 	if _, err := a.updates.Check(context.Background(), "v1.1.0", "20261101120000"); err != nil {
@@ -62,7 +62,7 @@ func TestCheckUpdatesTracksConnectionFailureWithoutBlockingStatus(t *testing.T) 
 	}))
 	defer src.Close()
 	a := &app{
-		cfg:     &config.Config{},
+		cfg:     launchercfg.Defaults(),
 		ctx:     context.Background(),
 		log:     testLauncherLogger{},
 		updates: updatecheck.New([]string{src.URL}, filepath.Join(t.TempDir(), "update_state.json")),
@@ -112,7 +112,7 @@ func TestCheckUpdatesMarksConnected(t *testing.T) {
 }
 
 func TestHandleStatusWithoutUpdateChecker(t *testing.T) {
-	a := &app{cfg: &config.Config{}}
+	a := &app{cfg: launchercfg.Defaults()}
 	rr := httptest.NewRecorder()
 	a.handleStatus(rr, httptest.NewRequest(http.MethodGet, "/api/status", nil))
 	if rr.Code != http.StatusOK {
@@ -149,19 +149,6 @@ func TestHandleUpdateDismiss(t *testing.T) {
 	(&app{}).handleUpdateDismiss(rr, httptest.NewRequest(http.MethodPost, "/api/update/dismiss", strings.NewReader(`{"version":"v1"}`)))
 	if rr.Code == http.StatusNoContent {
 		t.Fatal("未初始化 checker 不应成功")
-	}
-}
-
-func TestAdminUpdateInfoMapping(t *testing.T) {
-	if adminUpdateInfo(nil) != nil {
-		t.Fatal("nil 结果应映射为 nil（响应省略 update 键）")
-	}
-	m := adminUpdateInfo(&updatecheck.Result{
-		Available: true, Channel: updatecheck.ChannelStable,
-		CurrentVersion: "v1.0.0", LatestVersion: "v1.2.0", Forced: true,
-	})
-	if m == nil || !m.Available || m.Channel != "stable" || m.LatestVersion != "v1.2.0" || !m.Forced {
-		t.Fatalf("映射字段不符: %+v", m)
 	}
 }
 

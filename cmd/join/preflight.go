@@ -1,0 +1,323 @@
+package main
+
+// 启动前置自检：确保 join.json、证书与 hosts 处于可用状态。
+//
+// 内置引导/兜底值由 tools/package-join.ps1 通过 -ldflags -X 注入；join.json
+// 损坏时先恢复这些值，运行时仍优先使用命令行、环境变量和签名远程配置。
+
+import (
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	packagedHost          = "127.0.0.1"
+	packagedPort          = "443"
+	packagedRegion        = "CN"
+	packagedCertB64       = ""
+	packagedConfigURL     = ""
+	packagedJoinPublicKey = ""
+	packagedGamePathB64   = ""
+)
+
+const (
+	rf4HostRU        = "api.rf4game.ru"
+	rf4HostCOM       = "api.rf4game.com"
+	errPublicHostMsg = "本项目仅限本地或局域网游玩，禁止连接公网地址"
+)
+
+func isAllowedLocalOrLANIP(ip net.IP) bool {
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+}
+
+// validateLocalOrLANHost 拒绝公网 IP 与公网域名，仅允许本机（localhost / 127.x / ::1）
+// 或局域网私网 IP（及解析到私网 IP 的 .local / .lan 主机名）。
+func validateLocalOrLANHost(host string) error {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "" {
+		return fmt.Errorf("服务器地址为空")
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") {
+		return nil
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if !isAllowedLocalOrLANIP(ip) {
+			return fmt.Errorf("%s（%s）", errPublicHostMsg, h)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s（仅支持 127.0.0.1 或局域网内网 IP，如 192.168.x.x）", errPublicHostMsg)
+}
+
+func validateLocalOrLANResolvedIP(host string, ip net.IP) error {
+	if !isAllowedLocalOrLANIP(ip) {
+		ipText := "<nil>"
+		if ip != nil {
+			ipText = ip.String()
+		}
+		return fmt.Errorf("%s（%s → %s）", errPublicHostMsg, host, ipText)
+	}
+	return nil
+}
+
+type preflightStep struct {
+	Title string
+	Note  string
+	State string // ok / repaired / warn
+}
+
+// connectionPlan 决定游戏固定 443 登录是直连目标，还是经本机 443 反代。
+type connectionPlan struct {
+	IP        string
+	Local     bool
+	UseProxy  bool
+	HostsIP   string
+	ProxyHost string
+}
+
+func resolveHostIP(host string) (net.IP, error) {
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	if host == "" {
+		return nil, fmt.Errorf("服务器地址为空")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip, nil
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return nil, fmt.Errorf("解析服务器地址失败: %w", err)
+	}
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil {
+			return v4, nil
+		}
+	}
+	if len(ips) > 0 {
+		return ips[0], nil
+	}
+	return nil, fmt.Errorf("服务器地址没有 IP 记录: %s", host)
+}
+
+func localInterfaceIPs() []net.IP {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	out := make([]net.IP, 0, len(addrs))
+	for _, addr := range addrs {
+		ip, _, err := net.ParseCIDR(addr.String())
+		if err == nil {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+func connectionPlanForIP(ip net.IP, port int, localIPs []net.IP) connectionPlan {
+	local := ip.IsLoopback()
+	for _, localIP := range localIPs {
+		if ip.Equal(localIP) {
+			local = true
+			break
+		}
+	}
+	useProxy := port != 443
+	plan := connectionPlan{IP: ip.String(), Local: local, UseProxy: useProxy, HostsIP: ip.String()}
+	if useProxy {
+		plan.HostsIP = "127.0.0.1"
+		plan.ProxyHost = ip.String()
+	}
+	return plan
+}
+
+func planConnection(host string, port int) (connectionPlan, error) {
+	if err := validateLocalOrLANHost(host); err != nil {
+		return connectionPlan{}, err
+	}
+	ip, err := resolveHostIP(host)
+	if err != nil {
+		return connectionPlan{}, err
+	}
+	if err := validateLocalOrLANResolvedIP(host, ip); err != nil {
+		return connectionPlan{}, err
+	}
+	return connectionPlanForIP(ip, port, localInterfaceIPs()), nil
+}
+
+func packagedDefaults() config {
+	port := 443
+	if p, err := strconv.Atoi(strings.TrimSpace(packagedPort)); err == nil && p >= 1 && p <= 65535 {
+		port = p
+	}
+	region := strings.ToUpper(strings.TrimSpace(packagedRegion))
+	if len(region) != 2 {
+		region = "CN"
+	}
+	host := strings.TrimSpace(packagedHost)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	var gamePath string
+	if raw := strings.TrimSpace(packagedGamePathB64); raw != "" {
+		if b, err := base64.StdEncoding.DecodeString(raw); err == nil {
+			gamePath = strings.TrimSpace(string(b))
+		}
+	}
+	return config{
+		Host:      host,
+		Port:      port,
+		ConfigURL: strings.TrimSpace(packagedConfigURL),
+		ConfigKey: strings.TrimSpace(packagedJoinPublicKey),
+		Cert:      filepath.Join(exeDir(), "server.crt"),
+		GamePath:  gamePath,
+		Region:    region,
+	}
+}
+
+func validateConfigContent(cfg config) string {
+	if len(strings.TrimSpace(cfg.Region)) != 2 {
+		return "区域代码无效: " + cfg.Region
+	}
+	if strings.TrimSpace(cfg.Cert) == "" {
+		return "证书路径为空"
+	}
+	if strings.TrimSpace(cfg.Server) != "" {
+		if _, _, err := parseServerOverride(cfg.Server); err != nil {
+			return "服务器地址无效: " + cfg.Server
+		}
+	}
+	return ""
+}
+
+// ensureConfigFile 校验 join.json；缺失、损坏或字段非法时用打包标准值还原。
+// 返回 nil 表示文件本身无需改动。
+func ensureConfigFile(path string) *preflightStep {
+	restore := func(reason string) *preflightStep {
+		cfg := packagedDefaults()
+		cfg.Cert = "server.crt"
+		_ = saveConfig(path, cfg)
+		return &preflightStep{
+			Title: "join.json 已还原为标准配置",
+			Note:  fmt.Sprintf("%s；已恢复内置引导与默认值", reason),
+			State: "repaired",
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// 单文件版默认使用内置配置，不主动在 exe 同目录生成外部 join.json。
+			return nil
+		}
+		return restore("join.json 无法读取")
+	}
+	text := strings.TrimPrefix(string(b), "\ufeff")
+	var raw config
+	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+		return restore("join.json 格式损坏")
+	}
+	if issue := validateConfigContent(raw); issue != "" {
+		return restore(issue)
+	}
+	return nil
+}
+
+func certFilePath(cfg config) string {
+	if cfg.Cert == "" {
+		return filepath.Join(exeDir(), "server.crt")
+	}
+	if filepath.IsAbs(cfg.Cert) {
+		return cfg.Cert
+	}
+	return filepath.Join(exeDir(), cfg.Cert)
+}
+
+func readCertificate(path string) (*x509.Certificate, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(b)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("不是有效的 PEM 证书")
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+// ensureCertFile 校验运行时解析器已准备好的证书文件；回退与缓存由 runtime_config.go 负责。
+func ensureCertFile(path string) (*preflightStep, error) {
+	cert, err := readCertificate(path)
+	if err != nil {
+		return nil, fmt.Errorf("证书不可用（%v）；请检查远程配置或内置证书", err)
+	}
+	if time.Now().After(cert.NotAfter) {
+		return nil, fmt.Errorf("证书已过期（%s），请检查远程配置或重新签发服务端证书", cert.NotAfter.Format("2006-01-02"))
+	}
+	return &preflightStep{
+		Title: "证书有效",
+		Note:  fmt.Sprintf("到期 %s", cert.NotAfter.Format("2006-01-02")),
+		State: "ok",
+	}, nil
+}
+
+// inspectHosts 检查 hosts 文本里的 RF4 映射是否全部指向期望 IP，且无重复/冲突。
+func inspectHosts(text, wantIP string) (ok bool, notes []string) {
+	entries := map[string][]string{}
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || net.ParseIP(fields[0]) == nil {
+			continue
+		}
+		for _, host := range fields[1:] {
+			h := strings.ToLower(host)
+			if h == rf4HostRU || h == rf4HostCOM {
+				entries[h] = append(entries[h], fields[0])
+			}
+		}
+	}
+	for _, host := range []string{rf4HostRU, rf4HostCOM} {
+		ips := entries[host]
+		switch {
+		case len(ips) == 0:
+			notes = append(notes, "缺少 "+host)
+		case len(ips) > 1:
+			notes = append(notes, fmt.Sprintf("%s 存在 %d 条重复映射（%s）", host, len(ips), strings.Join(ips, ", ")))
+		case ips[0] != wantIP:
+			notes = append(notes, fmt.Sprintf("%s 指向 %s，应为 %s", host, ips[0], wantIP))
+		}
+	}
+	return len(notes) == 0, notes
+}
+
+func inspectHostsFile(wantIP string) (bool, []string) {
+	b, err := os.ReadFile(hostsPath())
+	if err != nil {
+		return false, []string{"hosts 文件无法读取"}
+	}
+	return inspectHosts(string(b), wantIP)
+}
+
+// verifyHostsWithRetry 在提权写入后短暂重试，等待 hosts 落盘完成再判定。
+func verifyHostsWithRetry(wantIP string) (bool, []string) {
+	var notes []string
+	for i := 0; i < 20; i++ {
+		ok, n := inspectHostsFile(wantIP)
+		if ok {
+			return true, nil
+		}
+		notes = n
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false, notes
+}

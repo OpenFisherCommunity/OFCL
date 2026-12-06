@@ -1,6 +1,6 @@
 # 先找谁取值，再判断字段是什么意思
 
-对照 RF4 Windows 4.0.25034 与社区提交 [82b99b2](https://github.com/OpenFisherCommunity/rf4_server_simulator/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b)。`静态` 指沿指令查到取值、分支或换算；`离线实测` 指用合成输入执行原版函数。沿用的离线记录另标。社区代码和测试只说明模拟器的行为。
+对照 RF4 Windows 4.0.25034 与社区提交 [82b99b2](https://github.com/OpenFisherCommunity/OFCL/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b)。`静态` 指沿指令查到取值、分支或换算；`离线实测` 指用合成输入执行原版函数。沿用的离线记录另标。社区代码和测试只说明模拟器的行为。
 
 下文的地址是原版模块内的相对地址（RVA）。按[复验页](verification.md)核对版本、哈希和输入。`f0` 指从零起算的第一个传输槽；换了类型，同一个槽号就要重新查。
 
@@ -19,7 +19,7 @@
 | 弯曲上限和竿尖加权区间 | 定义 f12 `gfljbilknnn`，`0xe64503`；f14 `hkgndoipdlc`，`0xe64453` | 前者乘运行时比例后参与上限和除数；后者用于划定靠近竿尖的区间。 |
 | 局部弯曲权重 | 实例 f7 `ddebfbbjppk`，`0x8796f8` | 社区另把定义同名键读作灵敏度。该实例读取点只说明弯曲权重。 |
 
-[事实 · 模拟器] [竿加成](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/effective_fishing_effects.go#L101) 先读 `dmcgapifbdm[]` 内部的 `fopbhlmkcpe`。这里它选加成类型，和顶层竿型分开。类型 3 把 `oalocpjcokm` 解成单精度数，加到熟练度；类型 4 按整数加技能等级。表里按分支拆行。类型 6、9 虽然也在库里，这段代码没有给出它们的加成算法。
+[事实 · 模拟器] [竿加成](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/effective_fishing_effects.go#L101) 先读 `dmcgapifbdm[]` 内部的 `fopbhlmkcpe`。这里它选加成类型，和顶层竿型分开。类型 3 把 `oalocpjcokm` 解成单精度数，加到熟练度；类型 4 按整数加技能等级。表里按分支拆行。类型 6、9 虽然也在库里，这段代码没有给出它们的加成算法。
 
 <a name="b"></a>
 
@@ -37,7 +37,7 @@
 | 250 | 0.50 | 0.03 | 0.08 | 0.25 | 0.55 |
 | 250 | 0.25 | 0.05 | 0.08 | 0.25 | 0.28 |
 
-[推断] 结合社区[竿](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L3004)、[轮](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L5046)、[线杯](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L1720)的单位说明，竿按克，轮和杯按千克。数值对照证明的是倍率和换杯顺序。用类别 6 定义的 `dlfjnokncfl` 查原配杯；当前杯另查轮实例 f2。
+[推断] 结合社区[竿](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L3004)、[轮](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L5046)、[线杯](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L1720)的单位说明，竿按克，轮和杯按千克。数值对照证明的是倍率和换杯顺序。用类别 6 定义的 `dlfjnokncfl` 查原配杯；当前杯另查轮实例 f2。
 
 <a name="c"></a>
 
@@ -49,11 +49,11 @@
 
 档位在 `0x955e40` 换算，界面 30 对应内部 29。末档写最大有限单精度数。普通档在 `0xa7b670` 取热修正。轮体超载另读轮实例 f0 `nlmnpekipjc`（`0x9557dc`）。
 
-[事实 · 已有原版离线对照] 用比例 10，摩擦片输入给 30、20、0，普通满档基值依次是 300、200、1。热状态从 0 到 1，基值 300 的门槛从 300 降到 285。设轮体门槛 240，其他条件允许时，载荷 240 不提交，241 才提交。详见[社区搏鱼对照](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md#L20)。
+[事实 · 已有原版离线对照] 用比例 10，摩擦片输入给 30、20、0，普通满档基值依次是 300、200、1。热状态从 0 到 1，基值 300 的门槛从 300 降到 285。设轮体门槛 240，其他条件允许时，载荷 240 不提交，241 才提交。详见[社区搏鱼对照](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md#L20)。
 
-[事实 · 模拟器] [摩擦片](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/reel_performance.go#L271)要区分缺值与磨到零。[轮体强度](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L769)先按已有规格乘轴承耐久；找不到规格时才逐级回退，可能用到泄力。两个数相等，可能是回退造成的。**这不能证明官服也用这个磨损公式。**
+[事实 · 模拟器] [摩擦片](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/reel_performance.go#L271)要区分缺值与磨到零。[轮体强度](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L769)先按已有规格乘轴承耐久；找不到规格时才逐级回退，可能用到泄力。两个数相等，可能是回退造成的。**这不能证明官服也用这个磨损公式。**
 
-[事实 · 模拟器] 社区[按电机类型补别名](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L1125)。表中第一列是这段代码的赋值关系。
+[事实 · 模拟器] 社区[按电机类型补别名](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L1125)。表中第一列是这段代码的赋值关系。
 
 [事实 · 客户端静态] 电机装在轮实例 f14。右两列是原版对实例值的处理。装上电机也可以手摇，电动收线还要检查模式和启动状态。
 
@@ -87,7 +87,7 @@
 
 143 条轮定义的摩擦片对象为 null。181 条成品前导都缺顶层强度键，其中 121 条同时有材料和连接件，8 条只有材料，52 条两者都为空。
 
-[事实 · 模拟器] [成品前导](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L238)先读 `mbnambppbom.kngaaefkpka`；它为正时，才比较 `lbadjgllglo.kngaaefkpka`，连接件为正且更弱才取连接件。自制前导另看[制作时选的材料](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L260)。钩先找[实际挂载的钩及耐久](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L675)，不一定是拟饵原配钩。铅芯线额外两列的来源见[社区测试](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items_leadcore_test.go#L15)：记录过手工补值，断言只查正数。
+[事实 · 模拟器] [成品前导](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L238)先读 `mbnambppbom.kngaaefkpka`；它为正时，才比较 `lbadjgllglo.kngaaefkpka`，连接件为正且更弱才取连接件。自制前导另看[制作时选的材料](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L260)。钩先找[实际挂载的钩及耐久](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L675)，不一定是拟饵原配钩。铅芯线额外两列的来源见[社区测试](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items_leadcore_test.go#L15)：记录过手工补值，断言只查正数。
 
 [事实 · 客户端静态] 要查当前承力，沿实例 `nlmnpekipjc` 找读取点：
 
@@ -102,7 +102,7 @@
 
 类别 69、70 的定义列全是零，但两个读取点都从实例取数。要判断某件装备实际能承受多少，还缺它当时绑定的值。类别 69 的结论也不能套到类别 15。
 
-[事实 · 已有原版离线对照] 见[社区版本复验](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md#L102)：成品前导 12 改 6，同版本仍读 12；版本加一才读 6。
+[事实 · 已有原版离线对照] 见[社区版本复验](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md#L102)：成品前导 12 改 6，同版本仍读 12；版本加一才读 6。
 
 <a name="e"></a>
 
@@ -112,7 +112,7 @@
 
 [事实 · 静态库] 3,178 条拟饵定义，顶层没有 `fopbhlmkcpe`。`gpoaffnjbdo[].fopbhlmkcpe` 属于子钩。2,411 条定义带 `gpoaffnjbdo` 数组，其中 2,099 条含钩对象，共 3,299 个钩。
 
-[事实 · 模拟器] [拟饵类型](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/fish_bite_environment.go#L225)读顶层 `mbemakijdeh`。下文 f5、f9 是拟饵定义类型 12025 的槽号，模拟器按键读取 JSON。[咬口](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/fish_bite_environment.go#L237)取 f5 `hkgndoipdlc`，正值限在 2 到 45，否则保留名称推算值。[资格判定](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L680)取 f9 `bbhhojphpfa`，记入挂饵快照，再传给[渔获事件](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L622)。[任务 3102、3301、3402](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L294) 都用到[长度大于 0 且不超过 4](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_classify.go#L216)这个条件。
+[事实 · 模拟器] [拟饵类型](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/fish_bite_environment.go#L225)读顶层 `mbemakijdeh`。下文 f5、f9 是拟饵定义类型 12025 的槽号，模拟器按键读取 JSON。[咬口](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/fish_bite_environment.go#L237)取 f5 `hkgndoipdlc`，正值限在 2 到 45，否则保留名称推算值。[资格判定](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L680)取 f9 `bbhhojphpfa`，记入挂饵快照，再传给[渔获事件](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L622)。[任务 3102、3301、3402](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L294) 都用到[长度大于 0 且不超过 4](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_classify.go#L216)这个条件。
 
 [事实 · 原版离线实测] 给同一个拟饵控制器绑定定义，分别调用两个取值函数。有意给 f9 零和负数，检查下限。
 
@@ -124,7 +124,7 @@
 | 20 | 0 | 0.20 | 1 |
 | 20 | −1 | 0.20 | 1 |
 
-[事实 · 客户端静态] 在 `0xffcf68` 核 f5 的除数：100。场景拟饵的 `0x85cb7e` 也用 100。社区[槽表](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L1397) 对该项写的是 1000。f9 在 `0xffd0ad` 与 1 取较大值。**这只能说明两个函数用法不同。f9 的物理含义、官服任务的判据仍待核。**
+[事实 · 客户端静态] 在 `0xffcf68` 核 f5 的除数：100。场景拟饵的 `0x85cb7e` 也用 100。社区[槽表](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go#L1397) 对该项写的是 1000。f9 在 `0xffd0ad` 与 1 取较大值。**这只能说明两个函数用法不同。f9 的物理含义、官服任务的判据仍待核。**
 
 [事实 · 静态库复算] 两列在 3,015 条定义上数值不同。分别把两列原值代入同一个长度条件，结果如下：
 
@@ -161,7 +161,7 @@
 
 [事实 · 原版离线实测] 类别 27 的控制器在 `0xf7b98e` 读实例。固定实例为 25，把定义从 10 改为 50，两次都返回 0.025。保持定义为 50，只把实例改为 40，结果变为 0.040。
 
-[事实 · 模拟器] [资格模块](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L688)则从定义取毫米数。两处是否相等，要看实例怎么填。
+[事实 · 模拟器] [资格模块](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules.go#L688)则从定义取毫米数。两处是否相等，要看实例怎么填。
 
 [事实 · 客户端静态] 以下计算都出现除以 1000，但输入不同：
 

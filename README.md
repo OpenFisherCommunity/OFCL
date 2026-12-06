@@ -6,7 +6,7 @@
 
 在自己的电脑上，体验从配竿、选饵、抛投和搏鱼，到成长、制作、任务与收藏的钓鱼生活。项目面向本地游玩、学习研究与社区协作，也支持在可信局域网中部署。
 
-[下载正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [文档中心](docs/README.md)
+[下载正式版](https://github.com/OpenFisherCommunity/OFCL/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/OFCL/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [文档中心](docs/README.md)
 
 > **项目免费、开源，持续开发中。** 维护者未收取任何费用，不售卖服务端、整合包或安装服务，也不会开放充值、捐款或赞助。请勿相信冒用项目名义的收费行为。
 >
@@ -45,12 +45,12 @@
 
 **不需要安装 Go，也不需要自行编译。**
 
-1. 前往 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，下载名称以 `windows-amd64.zip` 结尾的发布包，完整解压；不要选择 `Source code`。
+1. 前往 [Releases](https://github.com/OpenFisherCommunity/OFCL/releases/latest)，下载名称以 `windows-amd64.zip` 结尾的发布包，完整解压；不要选择 `Source code`。
 2. 准备 **4.0.25034** 客户端，按照包内的 `快速开始.txt` 完成本机证书信任与 hosts 设置。详细步骤见[发布包与客户端接入指南](docs/deploy.md#使用-windows-发布包)。
 3. 双击 `启动服务器.cmd`，或运行 `bin\launcher.exe`。打开[本地控制中心](http://127.0.0.1:9500/)，等待游戏服务就绪；首次运行会自动初始化本地数据。
 4. 在控制中心保存 `rf4_x64.exe` 的路径，然后点击「启动游戏」。角色和玩法参数可在同一控制中心的管理后台中调整。
 
-想体验最近合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中选择标记为 **Pre-release** 的 Preview。预览版更新更快，也可能包含尚待充分验证的改动。更新前请备份存档和配置，详见[数据与备份](docs/deploy.md#数据)。
+想体验最近合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/OFCL/releases)中选择标记为 **Pre-release** 的 Preview。预览版更新更快，也可能包含尚待充分验证的改动。更新前请备份存档和配置，详见[数据与备份](docs/deploy.md#数据)。
 
 ### Docker 或源码运行
 
@@ -70,7 +70,7 @@ Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配
 - **持续完善**：不同钓法和装备组合的手感、数值与兼容性，活动及其他非核心系统的覆盖，以及长时间游玩的稳定性。
 - **仍有边界**：部分规则采用本地模拟，未完整复刻原版的概率、生态、经济与全部活动；有协议响应也不代表对应玩法已经完整实现。其他客户端版本尚未验证。
 
-最新变化见 [Release 发布说明](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)，问题与讨论见 [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues)。欢迎反馈实际游玩体验，也欢迎帮助核对机制和补充测试。
+最新变化见 [Release 发布说明](https://github.com/OpenFisherCommunity/OFCL/releases)，问题与讨论见 [Issues](https://github.com/OpenFisherCommunity/OFCL/issues)。欢迎反馈实际游玩体验，也欢迎帮助核对机制和补充测试。
 
 ## 交流社区
 
@@ -82,7 +82,7 @@ Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配
 | QQ 交流群 1 | `379233540`（Release 标注已满） |
 | QQ 交流群 2 | `225460820`（Release 标注已满） |
 | QQ 交流群 3 | `1128152596`（Release 标注已满） |
-| Bug 与建议 | [GitHub Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) |
+| Bug 与建议 | [GitHub Issues](https://github.com/OpenFisherCommunity/OFCL/issues) |
 
 QQ 群信息沿用项目 Release 公布的交流群。反馈问题时，请说明发布版本、客户端版本、复现步骤，并附上已移除账号、token 和个人路径的日志或截图。
 
@@ -99,11 +99,11 @@ QQ 群信息沿用项目 Release 公布的交流群。反馈问题时，请说�
 
 如果项目对你有帮助，欢迎点一颗 Star，或把它分享给同样喜欢钓鱼与开源的朋友。
 
-<a href="https://www.star-history.com/#OpenFisherCommunity/rf4_server_simulator&amp;Date">
+<a href="https://www.star-history.com/#OpenFisherCommunity/OFCL&amp;Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" />
-    <img alt="rf4_server_simulator 的 Star 增长曲线（手绘风格）" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" width="800" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" />
+    <img alt="rf4_server_simulator 的 Star 增长曲线（手绘风格）" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" width="800" />
   </picture>
 </a>
 

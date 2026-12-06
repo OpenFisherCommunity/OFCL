@@ -1,12 +1,12 @@
 # 装备字段路径清单 + 已核社区用法 + 客户端对照
 
-RF4 Windows 4.0.25034 · 社区代码与静态库固定在 [82b99b2](https://github.com/OpenFisherCommunity/rf4_server_simulator/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b)。
+RF4 Windows 4.0.25034 · 社区代码与静态库固定在 [82b99b2](https://github.com/OpenFisherCommunity/OFCL/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b)。
 
 **78 个类别行；其中 77 个在 `item_def` 里有定义，类别 2 只有实例映射。** 本版列全了社区静态库的字段路径。要知道某条路径有没有读法，看 `reader`；要知道客户端实际取了什么值，看[客户端对照](client-comparison.md)。
 
 ## 社区已经有什么
 
-[事实] [#153 的维护者答复](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues/153#issuecomment-6651299373) 提醒，同名键可能换了含义，也可能换了单位。[静态库](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/server_data/static.sqlite3) 已有物品定义；[seed](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/seed/seed.go#L78) 负责导入；[store](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/store/repos2.go#L495) 能按物品编号、名称和类别查。社区还维护了[按传输类型分的槽表](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go)和[搏鱼与装备说明](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md)。
+[事实] [#153 的维护者答复](https://github.com/OpenFisherCommunity/OFCL/issues/153#issuecomment-6651299373) 提醒，同名键可能换了含义，也可能换了单位。[静态库](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/server_data/static.sqlite3) 已有物品定义；[seed](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/seed/seed.go#L78) 负责导入；[store](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/store/repos2.go#L495) 能按物品编号、名称和类别查。社区还维护了[按传输类型分的槽表](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/wiregen/tables.go)和[搏鱼与装备说明](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md)。
 
 这份对照补两件事：从完整 JSON 路径找到社区代码的用法；对容易混淆的读法，用客户端做对照。这里没有要导入的物品数据。
 
@@ -40,9 +40,9 @@ RF4 Windows 4.0.25034 · 社区代码与静态库固定在 [82b99b2](https://git
 
 ## 从定义转查已装装备
 
-先按类别找 `instance_type`，点 `instance_slots` 看社区槽表。链接空白表示这里没有对应的公开槽表项。查同一把竿上装了什么，先看[竿实例的线和轮引用](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/csnames.go#L22)。额定强度在物品定义里；当前强度要查已绑定的那个实例。
+先按类别找 `instance_type`，点 `instance_slots` 看社区槽表。链接空白表示这里没有对应的公开槽表项。查同一把竿上装了什么，先看[竿实例的线和轮引用](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/csnames.go#L22)。额定强度在物品定义里；当前强度要查已绑定的那个实例。
 
-社区[按实际类型查槽后填工艺和耐久](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L577)。`hjilekjlgbk` 与 `nmidlgejlcp` 分开写。恢复物品时，还会[分别处理创建标记、更新标记和状态位](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L1368)。如果数值已下发而手感没变，先核新实例是否替换了旧配置，再查公式。
+社区[按实际类型查槽后填工艺和耐久](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L577)。`hjilekjlgbk` 与 `nmidlgejlcp` 分开写。恢复物品时，还会[分别处理创建标记、更新标记和状态位](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L1368)。如果数值已下发而手感没变，先核新实例是否替换了旧配置，再查公式。
 
 ## 怎么核对
 

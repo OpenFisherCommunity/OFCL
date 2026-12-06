@@ -1,6 +1,6 @@
 # 三张表怎么读
 
-三张 CSV 都是 UTF-8，第一行是列名。统计基线为 [82b99b2](https://github.com/OpenFisherCommunity/rf4_server_simulator/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b)。`attrs.csv` 里每条路径都从 `item_def.attrs_json` 起算。**先选类别，再看完整路径。** 末级键、中文简称、槽号都不能单独当作查询键。
+三张 CSV 都是 UTF-8，第一行是列名。统计基线为 [82b99b2](https://github.com/OpenFisherCommunity/OFCL/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b)。`attrs.csv` 里每条路径都从 `item_def.attrs_json` 起算。**先选类别，再看完整路径。** 末级键、中文简称、槽号都不能单独当作查询键。
 
 ## categories.csv：一行一个类别
 
@@ -11,7 +11,7 @@
 | `top_keys`、`paths` | 顶层键数、展开后的路径数。`paths` 已含顶层键。 |
 | `simulator`、`tests_only`、`pending` | 分别统计该类 `reader` 为“模拟器”“社区测试”“待核”的路径。三列相加等于 `paths`。 |
 | `use_unknown`、`unit_unknown` | 分别数 `use`、`unit` 等于 `unknown` 的行。与前面三列重叠，不能累加。 |
-| `instance_type`、`instance_slots` | [社区显式指定的实例类型](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L27)及其槽表链接。前者空白表示没有显式映射，后者空白表示这里没有对应槽表链接。 |
+| `instance_type`、`instance_slots` | [社区显式指定的实例类型](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L27)及其槽表链接。前者空白表示没有显式映射，后者空白表示这里没有对应槽表链接。 |
 
 78 行中，77 个类别有定义。类别 2 只有实例映射，`definitions=0`、`paths=0`。因此按 `attrs.csv` 去重只会得到 77 个类别。
 

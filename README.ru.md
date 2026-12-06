@@ -6,7 +6,7 @@
 
 Играйте в рыболовную жизнь на своём компьютере: от сборки снасти, выбора приманки, заброса и вываживания рыбы до прокачки, крафта, заданий и коллекций. Проект рассчитан на локальную игру, изучение и исследование, а также на совместную работу сообщества; его можно развернуть и в доверенной локальной сети.
 
-[Скачать стабильную версию](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Попробовать превью](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Быстрый старт](#быстрый-старт) · [Сообщество](#сообщество) · [Документация](docs/README.md)
+[Скачать стабильную версию](https://github.com/OpenFisherCommunity/OFCL/releases/latest) · [Попробовать превью](https://github.com/OpenFisherCommunity/OFCL/releases) · [Быстрый старт](#быстрый-старт) · [Сообщество](#сообщество) · [Документация](docs/README.md)
 
 > **Проект бесплатный, открытый и находится в активной разработке.** Сопровождающие не берут плату за проект, не продают сервер, сборки или услуги установки и не принимают платежи, пожертвования или спонсорскую помощь. Остерегайтесь тех, кто берёт деньги под именем проекта.
 >
@@ -35,12 +35,12 @@
 
 **Устанавливать Go и собирать проект самостоятельно не нужно.**
 
-1. Откройте [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) и скачайте выпуск, имя которого заканчивается на `windows-amd64.zip`, затем полностью распакуйте его; не выбирайте `Source code`.
+1. Откройте [Releases](https://github.com/OpenFisherCommunity/OFCL/releases/latest) и скачайте выпуск, имя которого заканчивается на `windows-amd64.zip`, затем полностью распакуйте его; не выбирайте `Source code`.
 2. Подготовьте клиент **4.0.25034** и выполните указания из файла `快速开始.txt` внутри пакета, чтобы добавить локальный сертификат в доверенные и настроить hosts. Подробные шаги — в [руководстве по выпуску и подключению клиента](docs/deploy.md#使用-windows-发布包).
 3. Дважды щёлкните `启动服务器.cmd` или запустите `bin\launcher.exe`. Откройте [локальный центр управления](http://127.0.0.1:9500/) и дождитесь готовности игровых сервисов; при первом запуске локальные данные создаются автоматически.
 4. Сохраните в центре управления путь к `rf4_x64.exe` и нажмите «Запустить игру». Персонажа и параметры игры можно менять в панели управления того же центра.
 
-Чтобы попробовать недавно добавленные возможности, выберите на странице [всех выпусков](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) версию с меткой **Pre-release**. Превью обновляется чаще и может содержать изменения, которые ещё не прошли достаточную проверку. Перед обновлением сделайте резервную копию сохранений и конфигурации, подробности — в разделе [Данные](docs/deploy.md#数据).
+Чтобы попробовать недавно добавленные возможности, выберите на странице [всех выпусков](https://github.com/OpenFisherCommunity/OFCL/releases) версию с меткой **Pre-release**. Превью обновляется чаще и может содержать изменения, которые ещё не прошли достаточную проверку. Перед обновлением сделайте резервную копию сохранений и конфигурации, подробности — в разделе [Данные](docs/deploy.md#数据).
 
 ### Docker или сборка из исходников
 
@@ -60,7 +60,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 - **В работе**: ощущения, значения и совместимость разных способов ловли и сочетаний снаряжения, покрытие событий и других неосновных систем, а также стабильность при долгой игре.
 - **Известные границы**: часть правил — локальная симуляция, которая не воспроизводит полностью исходные вероятности, экосистему, экономику и все события. Наличие ответа по протоколу не означает, что соответствующая механика реализована полностью. Другие версии клиента не проверялись.
 
-Последние изменения — в [примечаниях к выпускам](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases), вопросы и обсуждения — в [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues). Мы рады отзывам о реальной игре, а также помощи в проверке механик и дополнении тестов.
+Последние изменения — в [примечаниях к выпускам](https://github.com/OpenFisherCommunity/OFCL/releases), вопросы и обсуждения — в [Issues](https://github.com/OpenFisherCommunity/OFCL/issues). Мы рады отзывам о реальной игре, а также помощи в проверке механик и дополнении тестов.
 
 ## Сообщество
 
@@ -72,7 +72,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 | Группа QQ 1 | `379233540` (в примечаниях к выпуску отмечена как заполненная) |
 | Группа QQ 2 | `225460820` (в примечаниях к выпуску отмечена как заполненная) |
 | Группа QQ 3 | `1128152596` (в примечаниях к выпуску отмечена как заполненная) |
-| Ошибки и предложения | [GitHub Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) |
+| Ошибки и предложения | [GitHub Issues](https://github.com/OpenFisherCommunity/OFCL/issues) |
 
 Информация о группах QQ взята из объявлений о выпусках проекта. Сообщая о проблеме, укажите версию выпуска, версию клиента, шаги воспроизведения и приложите журналы или снимки экрана, из которых удалены идентификаторы аккаунта, токены и личные пути.
 
@@ -91,11 +91,11 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 Если проект вам помог, поставьте ему Star или поделитесь им с теми, кто любит рыбалку и открытый код.
 
-<a href="https://www.star-history.com/#OpenFisherCommunity/rf4_server_simulator&amp;Date">
+<a href="https://www.star-history.com/#OpenFisherCommunity/OFCL&amp;Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" />
-    <img alt="График роста звёзд rf4_server_simulator в рисованном стиле" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" width="800" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" />
+    <img alt="График роста звёзд rf4_server_simulator в рисованном стиле" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" width="800" />
   </picture>
 </a>
 

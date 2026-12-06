@@ -6,7 +6,7 @@
 
 自分のパソコンの上で、ロッドの準備、エサの選択、キャスト、ファイトから、成長、クラフト、クエスト、コレクションまで、釣りの暮らしを体験できます。本プロジェクトはローカルでのプレイ、学習と研究、コミュニティでの共同作業を目的としており、信頼できる LAN 内での導入にも対応します。
 
-[正式版をダウンロード](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [プレビュー版を試す](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [クイックスタート](#クイックスタート) · [コミュニティ](#コミュニティ) · [ドキュメントセンター](docs/README.md)
+[正式版をダウンロード](https://github.com/OpenFisherCommunity/OFCL/releases/latest) · [プレビュー版を試す](https://github.com/OpenFisherCommunity/OFCL/releases) · [クイックスタート](#クイックスタート) · [コミュニティ](#コミュニティ) · [ドキュメントセンター](docs/README.md)
 
 > **本プロジェクトは無料かつオープンソースで、現在も開発を続けています。** メンテナーは一切の料金を徴収しておらず、サーバー、まとめパック、インストール作業の販売も行いません。チャージ、寄付、スポンサーも受け付けません。プロジェクト名をかたる有料の行為にはご注意ください。
 >
@@ -35,12 +35,12 @@
 
 **Go をインストールする必要はなく、自分でビルドする必要もありません。**
 
-1. [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) を開き、名前が `windows-amd64.zip` で終わる配布パッケージをダウンロードして、完全に展開します。`Source code` は選ばないでください。
+1. [Releases](https://github.com/OpenFisherCommunity/OFCL/releases/latest) を開き、名前が `windows-amd64.zip` で終わる配布パッケージをダウンロードして、完全に展開します。`Source code` は選ばないでください。
 2. **4.0.25034** のクライアントを用意し、パッケージ内の `快速开始.txt` に従って、ローカル証明書の信頼と hosts の設定を完了します。詳しい手順は[配布パッケージとクライアント接続ガイド](docs/deploy.md#使用-windows-发布包)を参照してください。
 3. `启动服务器.cmd` をダブルクリックするか、`bin\launcher.exe` を実行します。[ローカルコントロールセンター](http://127.0.0.1:9500/) を開き、ゲームサービスが準備できるまで待ちます。初回実行時にはローカルデータが自動で初期化されます。
 4. コントロールセンターで `rf4_x64.exe` のパスを保存し、「ゲームを起動」をクリックします。キャラクターとゲームプレイのパラメータは、同じコントロールセンターの管理画面で調整できます。
 
-最近マージされた機能を試したい場合は、[すべてのリリース](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) で **Pre-release** と表示されたプレビューを選んでください。プレビュー版は更新が速い反面、十分な検証が済んでいない変更を含むことがあります。更新の前にセーブデータと設定をバックアップしてください。詳細は[データとバックアップ](docs/deploy.md#数据)を参照してください。
+最近マージされた機能を試したい場合は、[すべてのリリース](https://github.com/OpenFisherCommunity/OFCL/releases) で **Pre-release** と表示されたプレビューを選んでください。プレビュー版は更新が速い反面、十分な検証が済んでいない変更を含むことがあります。更新の前にセーブデータと設定をバックアップしてください。詳細は[データとバックアップ](docs/deploy.md#数据)を参照してください。
 
 ### Docker またはソースコードでの実行
 
@@ -60,7 +60,7 @@ Docker モードの管理画面は `http://127.0.0.1:8080/` で、クライア�
 - **継続的に改善中**：釣り方や装備の組み合わせごとの手触り、数値、互換性、イベントなど非コアシステムの対応範囲、長時間プレイ時の安定性。
 - **残る制約**：一部のルールはローカルシミュレーションであり、オリジナルの確率、生態、経済、すべてのイベントを完全には再現していません。プロトコルの応答があることは、対応する遊びが完全に実装済みであることを意味しません。他のクライアントバージョンは未検証です。
 
-最新の変更は [リリースノート](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) を、問題と議論は [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) を参照してください。実際に遊んだ感想のフィードバックや、仕様の確認、テストの追加へのご協力を歓迎します。
+最新の変更は [リリースノート](https://github.com/OpenFisherCommunity/OFCL/releases) を、問題と議論は [Issues](https://github.com/OpenFisherCommunity/OFCL/issues) を参照してください。実際に遊んだ感想のフィードバックや、仕様の確認、テストの追加へのご協力を歓迎します。
 
 ## コミュニティ
 
@@ -72,7 +72,7 @@ Docker モードの管理画面は `http://127.0.0.1:8080/` で、クライア�
 | QQ 交流グループ 1 | `379233540`（リリースで満員と記載） |
 | QQ 交流グループ 2 | `225460820`（リリースで満員と記載） |
 | QQ 交流グループ 3 | `1128152596`（リリースで満員と記載） |
-| 不具合と提案 | [GitHub Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) |
+| 不具合と提案 | [GitHub Issues](https://github.com/OpenFisherCommunity/OFCL/issues) |
 
 QQ グループの情報は、プロジェクトのリリースで公表されている交流グループをそのまま使用しています。問題を報告する際は、リリースのバージョン、クライアントのバージョン、再現手順を書き、アカウント、トークン、個人のパスを削除したログやスクリーンショットを添えてください。
 
@@ -89,11 +89,11 @@ Pull Request による開発への参加、ドキュメントの改善、リグ�
 
 本プロジェクトが役に立ったら、Star を付けていただくか、釣りとオープンソースが好きな方に共有していただけるとうれしいです。
 
-<a href="https://www.star-history.com/#OpenFisherCommunity/rf4_server_simulator&amp;Date">
+<a href="https://www.star-history.com/#OpenFisherCommunity/OFCL&amp;Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" />
-    <img alt="rf4_server_simulator の Star 増加グラフ（手描きスタイル）" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" width="800" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" />
+    <img alt="rf4_server_simulator の Star 増加グラフ（手描きスタイル）" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" width="800" />
   </picture>
 </a>
 

@@ -1,6 +1,6 @@
 // 轻量 Markdown 渲染（README / 发布说明用）。所有文本先转义，只生成固定标签。
 import { esc } from './core.js';
-export const ABOUT_REPO='https://github.com/OpenFisherCommunity/rf4_server_simulator';
+export const ABOUT_REPO='https://github.com/OpenFisherCommunity/OFCL';
 export const ABOUT_BLOB=ABOUT_REPO+'/blob/main/';
 function readmeInline(text){
   const stash=[];

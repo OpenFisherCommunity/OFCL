@@ -94,7 +94,7 @@ import json, os, sys
 from datetime import datetime, timezone
 
 version, build_ts, asset_name, src, dst = sys.argv[1:6]
-base = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "OpenFisherCommunity/rf4_server_simulator")
+base = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "OpenFisherCommunity/OFCL")
 with open(src, encoding="utf-8") as f:
     data = json.load(f)
 if data.get("schema") != 1:
@@ -167,7 +167,7 @@ cat > "${RELEASE_NOTES}" <<EOF
 ## 问题反馈
 
 - 交流群：379233540、225460820、1128152596、1134665746、1135201674（1/2/3 群已满）
-- GitHub Issues：https://github.com/${GITHUB_REPOSITORY:-OpenFisherCommunity/rf4_server_simulator}/issues
+- GitHub Issues：https://github.com/${GITHUB_REPOSITORY:-OpenFisherCommunity/OFCL}/issues
 
 ## 最近提交
 

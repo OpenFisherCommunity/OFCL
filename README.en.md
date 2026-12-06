@@ -6,7 +6,7 @@
 
 Play a fishing life on your own computer, from rigging, bait selection, casting, and fighting fish to progression, crafting, quests, and collecting. The project is intended for local play, learning, research, and community collaboration, and can also run on a trusted LAN.
 
-[Download stable release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Try a preview release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Quick start](#quick-start) · [Community](#community) · [Documentation](docs/README.md)
+[Download stable release](https://github.com/OpenFisherCommunity/OFCL/releases/latest) · [Try a preview release](https://github.com/OpenFisherCommunity/OFCL/releases) · [Quick start](#quick-start) · [Community](#community) · [Documentation](docs/README.md)
 
 > **Free, open source, and under active development.** The maintainers do not charge for the project, sell the server, bundles, or installation services, or accept payments, donations, or sponsorships. Be careful of anyone charging under the project name.
 >
@@ -35,12 +35,12 @@ For detailed mechanics, switches, and supported scope, see [Fishing mechanics](d
 
 **You do not need to install Go or build the project yourself.**
 
-1. Open [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) and download the Windows x64 ZIP ending in `windows-amd64.zip`. Extract it completely; do not choose `Source code`.
+1. Open [Releases](https://github.com/OpenFisherCommunity/OFCL/releases/latest) and download the Windows x64 ZIP ending in `windows-amd64.zip`. Extract it completely; do not choose `Source code`.
 2. Prepare the **4.0.25034** client and follow the package's `快速开始.txt` for local certificate trust and hosts setup. See the [Windows release package guide](docs/deploy.md#使用-windows-发布包) for details.
 3. Double-click `启动服务器.cmd`, or run `bin\launcher.exe`. Open the [local control center](http://127.0.0.1:9500/) and wait for the game services to become ready. Local data is initialized on the first run.
 4. Save the path to `rf4_x64.exe` in the control center, then click **Start game**. The same control center provides access to the admin panel for characters and gameplay settings.
 
-To try recently merged features, choose a release marked **Pre-release** on the [all releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) page. Preview releases update faster and may include changes that have not received as much validation. Back up your save data and configuration before updating; see [Data and backups](docs/deploy.md#数据).
+To try recently merged features, choose a release marked **Pre-release** on the [all releases](https://github.com/OpenFisherCommunity/OFCL/releases) page. Preview releases update faster and may include changes that have not received as much validation. Back up your save data and configuration before updating; see [Data and backups](docs/deploy.md#数据).
 
 ### Docker or source deployment
 
@@ -60,7 +60,7 @@ For a source build, configuration, and manual startup, read the [deployment guid
 - **Being refined**: the feel, values, and compatibility of different fishing styles and equipment combinations; coverage of events and other non-core systems; and long-session stability.
 - **Known boundaries**: some rules are local simulations and do not fully reproduce the original probabilities, ecology, economy, or every event. A protocol response alone does not mean the corresponding gameplay is complete. Other client versions have not been verified.
 
-See [release notes](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) for recent changes and [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) for problems and discussions. Reports of real gameplay, mechanism checks, and regression tests are welcome.
+See [release notes](https://github.com/OpenFisherCommunity/OFCL/releases) for recent changes and [Issues](https://github.com/OpenFisherCommunity/OFCL/issues) for problems and discussions. Reports of real gameplay, mechanism checks, and regression tests are welcome.
 
 ## Community
 
@@ -72,7 +72,7 @@ See [release notes](https://github.com/OpenFisherCommunity/rf4_server_simulator/
 | QQ group 1 | `379233540` (marked full in the release notes) |
 | QQ group 2 | `225460820` (marked full in the release notes) |
 | QQ group 3 | `1128152596` (marked full in the release notes) |
-| Bugs and suggestions | [GitHub Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) |
+| Bugs and suggestions | [GitHub Issues](https://github.com/OpenFisherCommunity/OFCL/issues) |
 
 The QQ group information comes from the project release announcements. When reporting a problem, include the release version, client version, reproduction steps, and logs or screenshots with account IDs, tokens, and personal paths removed.
 
@@ -89,11 +89,11 @@ Pull requests are welcome for code, documentation, and regression coverage. Plea
 
 If this project helps you, please consider giving it a Star or sharing it with people who enjoy fishing and open source.
 
-<a href="https://www.star-history.com/#OpenFisherCommunity/rf4_server_simulator&amp;Date">
+<a href="https://www.star-history.com/#OpenFisherCommunity/OFCL&amp;Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" />
-    <img alt="Hand-drawn-style Star History chart for rf4_server_simulator" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/rf4_server_simulator&amp;type=Date&amp;theme=light" width="800" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" />
+    <img alt="Hand-drawn-style Star History chart for rf4_server_simulator" src="https://api.star-history.com/svg?repos=OpenFisherCommunity/OFCL&amp;type=Date&amp;theme=light" width="800" />
   </picture>
 </a>
 

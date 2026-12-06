@@ -6,13 +6,13 @@
 
 | 输入 | 版本或 SHA-256 |
 |---|---|
-| 社区代码 | [审核基线 82b99b2](https://github.com/OpenFisherCommunity/rf4_server_simulator/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b) |
+| 社区代码 | [审核基线 82b99b2](https://github.com/OpenFisherCommunity/OFCL/tree/82b99b2e9420a516dcf684c4035b4f0c734e344b) |
 | `server_data/static.sqlite3` | `0898804cfd0a6c21c9d1a15795eda0ede8e4cf7673cd598b60eafd4e6b535a95` |
 | RF4 Windows | 4.0.25034，Unity 2022.3.62f3，元数据 v31 |
 | `GameAssembly.dll` | `8a6d9e6c1375d03cbd215881bb2f1e92be3b4a8a34a990eb7c9f4a7379344971` |
 | `global-metadata.dat` | `c033e95baaa6da8b3a235ca78fc09b05a50c1849fbf803550592f628a37254a1` |
 
-客户端哈希与[社区搏鱼案例](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md#L7)相同。查看地址时，用工具显示的模块基址加 RVA。哈希变了，先重新找读取点。对照时只改一个输入。静态查到的除数、人工输入的返回值、真实游戏里的触发条件，各自记结果。
+客户端哈希与[社区搏鱼案例](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/docs/analysis-client-fight-equipment-evidence-2026-12-05.md#L7)相同。查看地址时，用工具显示的模块基址加 RVA。哈希变了，先重新找读取点。对照时只改一个输入。静态查到的除数、人工输入的返回值、真实游戏里的触发条件，各自记结果。
 
 ## 哪些复验实际执行了
 
@@ -53,7 +53,7 @@ WHERE p.category=3 AND e.type='object' GROUP BY 1;
 
 ## 承力
 
-这些列把单精度数的 32 位存为整数。[社区解码函数](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L109)按原来的位解释数值。下面只统计缺值、零和正的有限数，不能把存储的整数直接当千克。
+这些列把单精度数的 32 位存为整数。[社区解码函数](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/gear_physics.go#L109)按原来的位解释数值。下面只统计缺值、零和正的有限数，不能把存储的整数直接当千克。
 
 ```sql
 WITH x AS (
@@ -81,7 +81,7 @@ FROM item_def WHERE category=13 GROUP BY 1,2,3;
 
 ## 部件
 
-先核组合键是否唯一，再用子件的类别 `mgkfaekpnoj` 和物品名 `nhjofmmmngl` 找独立定义。社区在[装配子件](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/materialize.go#L46)和[装配原配钩](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/materialize.go#L153)时也读取了这些标识中的相应字段。
+先核组合键是否唯一，再用子件的类别 `mgkfaekpnoj` 和物品名 `nhjofmmmngl` 找独立定义。社区在[装配子件](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/materialize.go#L46)和[装配原配钩](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/materialize.go#L153)时也读取了这些标识中的相应字段。
 
 ```sql
 SELECT count(*) AS duplicate_pairs FROM (
@@ -123,7 +123,7 @@ FROM pairs GROUP BY parent;
 
 [事实 · 库内对照] 再把独立定义的 `attrs_json` 逐键和子对象比较。除了状态位 `hgaijieklek`，其余属性都相等。子件的 `lleaklpfafc`、`hbeoppcmhgg` 分别与独立行的 `kind`、`brand` 相等。某条路径全为空时不定含义。[parts.csv](parts.csv) 按 25 条装配路径列出这些计数。
 
-[推断] 导入或排查时，保留两份状态值和来源。**不要直接把差异位写进实例。** 例如社区[装竿部件](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L1008)取独立定义的状态，再单独处理竿坯。库内差异还不能说明各位在客户端的用途。
+[推断] 导入或排查时，保留两份状态值和来源。**不要直接把差异位写进实例。** 例如社区[装竿部件](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/items.go#L1008)取独立定义的状态，再单独处理竿坯。库内差异还不能说明各位在客户端的用途。
 
 ## 拟饵
 
@@ -153,7 +153,7 @@ FROM item_def WHERE category=17 GROUP BY 1,2 ORDER BY 1 DESC,2 DESC;
 
 预期四组计数依次为 327、2,422、1、428。这里比较原值，模拟的是给**同一个长度条件**换输入。
 
-[事实 · 社区函数对照] 在临时测试库里建类别 17 的拟饵定义及挂载项，固定类型为 5。用 `math.Float32bits` 分别写 f5、f9。按[现有挂饵测试](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules_test.go#L1113)调用 `qualificationMountedBait`，把返回的类别和长度填入事件，调用 `qLureLenAtMost(4)`；用同一物品名调用 `loadLureAttributes`。五组实际结果如下：
+[事实 · 社区函数对照] 在临时测试库里建类别 17 的拟饵定义及挂载项，固定类型为 5。用 `math.Float32bits` 分别写 f5、f9。按[现有挂饵测试](https://github.com/OpenFisherCommunity/OFCL/blob/82b99b2e9420a516dcf684c4035b4f0c734e344b/internal/gameserver/qualification_rules_test.go#L1113)调用 `qualificationMountedBait`，把返回的类别和长度填入事件，调用 `qLureLenAtMost(4)`；用同一物品名调用 `loadLureAttributes`。五组实际结果如下：
 
 | f5 | f9 | 快照 LenCM | 咬口 SizeCM | 长度条件 |
 |---:|---:|---:|---:|---|

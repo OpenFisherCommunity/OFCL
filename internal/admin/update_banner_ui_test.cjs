@@ -5,8 +5,8 @@ const {chromium}=require('playwright');
 const html=fs.readFileSync(path.join(__dirname,'web/legacy.html'),'utf8');
 // 服务端对 /api/me 与 /api/dashboard 下发同一份检测结果（同一 UpdateInfo 指针）。
 // 服务端对 /api/me 与 /api/dashboard 下发同一份检测结果（同一 UpdateInfo 指针）。
-const MIRROR='https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/v1.2.0/rf4_server_simulator-v1.2.0-windows-amd64.zip';
-const UPDATE_FIXTURE={available:true,channel:'stable',current_version:'v1.1.0',latest_version:'v1.2.0',notes_url:'https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/tag/v1.2.0',download_url:'https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest',download_mirror_url:MIRROR,preview_version:'preview-20261107T110000Z-abc1234',preview_download_mirror:'https://gh-proxy.com/https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/download/preview-20261107T110000Z-abc1234/b.zip'};
+const MIRROR='https://gh-proxy.com/https://github.com/OpenFisherCommunity/OFCL/releases/download/v1.2.0/rf4_server_simulator-v1.2.0-windows-amd64.zip';
+const UPDATE_FIXTURE={available:true,channel:'stable',current_version:'v1.1.0',latest_version:'v1.2.0',notes_url:'https://github.com/OpenFisherCommunity/OFCL/releases/tag/v1.2.0',download_url:'https://github.com/OpenFisherCommunity/OFCL/releases/latest',download_mirror_url:MIRROR,preview_version:'preview-20261107T110000Z-abc1234',preview_download_mirror:'https://gh-proxy.com/https://github.com/OpenFisherCommunity/OFCL/releases/download/preview-20261107T110000Z-abc1234/b.zip'};
 // 版本更新横幅：/api/me 携带 update 时登录后出现；无 update / available=false 不出现。
 test('update banner renders from /api/me payload and hides without update',async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.RF4_TEST_BROWSER||path.join(process.env['ProgramFiles(x86)'],'Microsoft/Edge/Application/msedge.exe')});
@@ -33,7 +33,7 @@ test('update banner renders from /api/me payload and hides without update',async
     await banner.waitFor({state:'visible',timeout:3000});
     assert.equal(await page.locator('#updateText').textContent(),'发现新版本 v1.2.0（当前 v1.1.0）');
     assert.equal(await page.locator('#updateMirror').getAttribute('href'),MIRROR,'加速下载应指向 gh-proxy 附件直链');
-    assert.equal(await page.locator('#updateDownload').getAttribute('href'),'https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest');
+    assert.equal(await page.locator('#updateDownload').getAttribute('href'),'https://github.com/OpenFisherCommunity/OFCL/releases/latest');
     assert.equal(await page.locator('#updatePreview').getAttribute('href'),UPDATE_FIXTURE.preview_download_mirror,'最新预览版应指向 preview 加速直链');
     assert.equal(await page.locator('#updatePreview').textContent(),'最新预览版 preview-20261107T110000Z-abc1234');
     assert.equal(await page.locator('#updateDismissBtn').isHidden(),false);

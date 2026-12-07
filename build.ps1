@@ -29,6 +29,9 @@ if (-not $NoJoin) {
     go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "bin/join.exe" "./cmd/join"
     if ($LASTEXITCODE -ne 0) { throw "build join failed" }
     Write-Host "build bin/join.exe ok"
+    go build -trimpath -ldflags $ldflags -o "bin/join-config-key.exe" "./tools/join-config-key"
+    if ($LASTEXITCODE -ne 0) { throw "build join-config-key failed" }
+    Write-Host "build bin/join-config-key.exe ok"
 }
 
 Write-Host "done -> bin/"

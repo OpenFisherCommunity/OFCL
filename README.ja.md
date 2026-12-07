@@ -6,6 +6,8 @@ OFCL は RF4 のクライアント入口を担当します。ローカルサー�
 
 > このリポジトリにはゲーム本体は含まれず、サーバーのソースやビルドも含みません。
 
+**通常のプレイヤーは [rf4ss Windows 完全パッケージ](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) をダウンロードしてください。** rf4ss の Release/Preview は対応する最新 OFCL ツールを自動的に同梱するため、展開後すぐに起動できます。OFCL の Release は最新のクライアントツール単体版のみを提供します。
+
 ## 構成
 
 | プログラム | 役割 |
@@ -26,11 +28,11 @@ launcher はプロセス境界を通して rf4ss を呼び出し、サーバー�
 
 ### ローカルサーバー
 
-1. rf4ss の Windows サーバーパッケージを展開します。
-2. OFCL の `bin/launcher.exe` をサーバーパッケージの `bin` に置きます。
-3. `launcher.exe` を実行し、`http://127.0.0.1:9500` を開きます。
+1. rf4ss の Windows パッケージを展開します。
+2. `启动服务器.cmd` をダブルクリックします。参加ランチャーが必要な場合は `加入服务器.cmd` を使用します。
+3. `http://127.0.0.1:9500` を開き、初回設定とゲームパスを完了します。
 
-launcher は同じフォルダーの `seed.exe` を実行した後、`gameserver.exe`、`gateway.exe`、`admin.exe` の順に起動します。管理画面は `/admin/` から開けます。
+パッケージには `bin\launcher.exe`、`bin\join.exe`、`bin\join-config-key.exe` と、ローカルサーバーを信頼する `bin\join.json` が含まれます。launcher は `seed.exe` の後、`gameserver.exe`、`gateway.exe`、`admin.exe` の順に起動します。
 
 ## 開発
 
@@ -41,13 +43,14 @@ go build ./...
 .\build.ps1
 ```
 
-成果物は `bin/launcher.exe` と `bin/join.exe` です。
+成果物は `bin/launcher.exe`、`bin/join.exe`、`bin/join-config-key.exe` です。最新のクライアントツール単体パッケージは `.\tools\package-launcher.ps1 -Zip` で作成し、rf4ss の取得や結合は行いません。
 
 ## 境界
 
 - プロトコル、サーバーアカウント、データベース、ゲームプレイ、管理画面、静的データは rf4ss に別 PR として提出します。
 - ランチャー、マルチプレイ接続、クライアント診断、サーバープロセス監督、コントロールセンターはこのリポジトリで変更します。
 - サーバー側の作業を移すときは元のコミット作者を保持します。
+- OFCL は最新のクライアントツール一式のみを公開し、完全版には rf4ss の Release/Preview が自動的に同梱します。
 
 ## ライセンス
 

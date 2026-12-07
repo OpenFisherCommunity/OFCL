@@ -52,6 +52,12 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: packaging shell syntax
+        run: |
+          for script in .github/scripts/*.sh; do
+            bash -n "$script"
+          done
+
   test:
     name: Test
     runs-on: ubuntu-latest

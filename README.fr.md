@@ -6,6 +6,8 @@ OFCL fournit les points d’entrée client de RF4 : centre de contrôle du serve
 
 > Ce dépôt ne contient pas le jeu et ne contient ni ne compile plus le serveur.
 
+**Les joueurs doivent télécharger le [paquet Windows rf4ss complet](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest).** Les builds Release et Preview de rf4ss intègrent automatiquement les derniers outils OFCL du canal correspondant ; le paquet extrait est prêt à l’emploi. Les releases OFCL ne fournissent que le bundle autonome des derniers outils client.
+
 ## Composants
 
 | Programme | Responsabilité |
@@ -26,11 +28,11 @@ La fenêtre de connexion prend en charge le chinois simplifié, l’anglais, le 
 
 ### Serveur local
 
-1. Téléchargez et extrayez le paquet serveur Windows rf4ss.
-2. Placez `bin/launcher.exe` d’OFCL dans le dossier `bin` du paquet serveur.
-3. Lancez `launcher.exe`, puis ouvrez `http://127.0.0.1:9500`.
+1. Téléchargez et extrayez le paquet Windows rf4ss.
+2. Double-cliquez sur `启动服务器.cmd` ; utilisez `加入服务器.cmd` pour le lanceur de connexion.
+3. Ouvrez `http://127.0.0.1:9500` pour la configuration initiale et le chemin du jeu.
 
-Le lanceur exécute d’abord `seed.exe`, puis démarre `gameserver.exe`, `gateway.exe` et `admin.exe` dans cet ordre. La console d’administration reste accessible via `/admin/`.
+Le paquet contient déjà `bin\launcher.exe`, `bin\join.exe`, `bin\join-config-key.exe` et un `bin\join.json` approuvé par le serveur local. Le lanceur exécute `seed.exe`, puis démarre `gameserver.exe`, `gateway.exe` et `admin.exe` dans cet ordre.
 
 ## Développement
 
@@ -41,13 +43,14 @@ go build ./...
 .\build.ps1
 ```
 
-Les artefacts sont `bin/launcher.exe` et `bin/join.exe`.
+Les artefacts sont `bin/launcher.exe`, `bin/join.exe` et `bin/join-config-key.exe`. Le bundle autonome des derniers outils client se construit avec `.\tools\package-launcher.ps1 -Zip` ; il ne télécharge ni ne combine rf4ss.
 
 ## Limites
 
 - Les modifications de protocole, comptes serveur, base de données, gameplay, administration ou données statiques doivent être proposées à rf4ss dans une PR séparée.
 - Le lanceur, la connexion multijoueur, le diagnostic client, la supervision des processus serveur et le centre de contrôle sont modifiés ici.
 - Conservez l’auteur d’origine lors du déplacement de travaux côté serveur.
+- OFCL ne publie que le bundle client le plus récent ; rf4ss l’intègre automatiquement aux paquets Release/Preview complets.
 
 ## Licence
 

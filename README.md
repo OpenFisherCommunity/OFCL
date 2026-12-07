@@ -8,6 +8,8 @@ OFCL 负责 RF4 的客户端入口：本地服务控制中心、开源版登录�
 
 > 本仓库不包含游戏本体，也不再包含或编译服务端。
 
+**普通玩家请直接下载 [rf4ss Windows 完整包](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)。** Release/Preview 打包时会自动嵌入本仓库对应通道的最新客户端工具，解压即可启动，无需再手工拼包。OFCL 自己的 Release 只提供单独更新客户端工具使用的一套最新版包。
+
 ## 组成
 
 | 程序 | 职责 |
@@ -27,12 +29,11 @@ OFCL 负责 RF4 的客户端入口：本地服务控制中心、开源版登录�
 
 ### 本地服务端
 
-1. 下载并解压 rf4ss 的 Windows 服务端发布包。
-2. 将 OFCL 的 `bin/launcher.exe` 放到服务端包的 `bin` 目录。
-3. 运行 `launcher.exe`，打开 `http://127.0.0.1:9500`。
+1. 下载并解压 rf4ss 的 Windows 发布包。
+2. 双击 `启动服务器.cmd`；需要联机客户端时双击 `加入服务器.cmd`。
+3. 打开 `http://127.0.0.1:9500` 完成首次启动和游戏路径设置。
 
-launcher 会先运行同目录的 `seed.exe`，随后按顺序启动 `gameserver.exe`、`gateway.exe`
-和 `admin.exe`。管理后台仍通过控制中心的 `/admin/` 入口访问。
+发布包内已经包含 `bin\launcher.exe`、`bin\join.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`。launcher 会先运行同目录的 `seed.exe`，随后按顺序启动 `gameserver.exe`、`gateway.exe` 和 `admin.exe`。
 
 ## 开发
 
@@ -43,7 +44,7 @@ go build ./...
 .\build.ps1
 ```
 
-产物在 `bin/launcher.exe` 和 `bin/join.exe`。
+产物在 `bin/launcher.exe`、`bin/join.exe` 和 `bin/join-config-key.exe`。本地只打客户端工具包时运行 `.\tools\package-launcher.ps1 -Zip`；该脚本不会下载或拼装 rf4ss。
 
 界面测试：
 
@@ -58,6 +59,7 @@ node --test --test-concurrency=1 cmd\launcher\*_test.cjs
 - 需要修改协议、服务端账户、数据库、玩法、管理后台或静态数据时，改 rf4ss 并提交 PR。
 - 需要修改登录器、联机连接、客户端诊断、服务端进程监督或控制中心时，改本仓库。
 - 服务端 PR 必须保留原提交作者信息，不把迁移内容改写成无来源的新实现。
+- OFCL 只发布最新一套客户端工具；完整游戏包由 rf4ss 在 Release/Preview 时自动嵌入 OFCL 产物。
 
 ## 许可
 

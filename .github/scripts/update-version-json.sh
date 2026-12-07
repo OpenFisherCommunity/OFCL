@@ -54,7 +54,7 @@ if git diff --cached --quiet; then
   echo "version.json 无变化，跳过提交"
 else
   git commit -m "chore(release): ${CHANNEL} ${VERSION}"
-  git push "${WRITE_REMOTE}" "HEAD:refs/heads/${WRITE_BRANCH}"
+  git push --force-with-lease "${WRITE_REMOTE}" "HEAD:refs/heads/${WRITE_BRANCH}"
 
   existing="$(
     gh pr list \

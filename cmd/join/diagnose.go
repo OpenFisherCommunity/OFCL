@@ -326,6 +326,15 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 		add("info", "地址是本机回环（%s）：这是本地模式，只有这台电脑上跑着服务端时才连得上", cfg.Host)
 	}
 	var plan connectionPlan
+	var owner443 port443Owner
+	var owner443Checked bool
+	getOwner443 := func(targetIP string) port443Owner {
+		if !owner443Checked {
+			owner443 = probePort443Owner(targetIP)
+			owner443Checked = true
+		}
+		return owner443
+	}
 	if lanAddrMissing {
 		add("info", "尚未填写局域网服务器地址，已跳过服务端连通性探测")
 	} else if hostErr := validateLocalOrLANHost(cfg.Host); hostErr != nil {
@@ -361,26 +370,46 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 				serverTitle = "局域网服务端"
 				failHint = fmt.Sprintf("无法连接局域网服务端 %s（请确认房主服务端已启动且房主防火墙放行端口）", addr)
 			}
-			started := time.Now()
-			conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
-			if err != nil {
-				add("fail", "连接 %s 失败: %v（请检查本机或局域网防火墙是否放行 %d）", addr, err, cfg.Port)
-				checks = append(checks, diagCheck{
-					Key: "server", Title: serverTitle, Level: "fail",
-					Detail: failHint,
-				})
-			} else {
-				conn.Close()
-				ms := time.Since(started).Milliseconds()
-				okHint := fmt.Sprintf("已连通本地服务端 %s（延迟 %d ms）", addr, ms)
-				if diagMode == connModeLAN {
-					okHint = fmt.Sprintf("已连通局域网服务端 %s（延迟 %d ms）", addr, ms)
+			occupiedByOther := false
+			if !plan.UseProxy && plan.Local && cfg.Port == 443 {
+				o := getOwner443(plan.IP)
+				if o.Listening && !o.IsServer {
+					occupiedByOther = true
+					var detail string
+					if o.PID == 4 {
+						detail = fmt.Sprintf("%s 当前被系统进程 System (PID 4，常见为 IIS/HTTP.sys) 占用，并非服务端 gateway.exe；请先停止相关系统服务后再启动服务端重试", addr)
+					} else {
+						detail = fmt.Sprintf("%s 当前被 %s (PID %d) 占用，并非服务端 gateway.exe；请先杀掉该进程（taskkill /F /PID %d）后再启动服务端重试", addr, o.ProcName, o.PID, o.PID)
+					}
+					add("fail", "%s", detail)
+					checks = append(checks, diagCheck{
+						Key: "server", Title: serverTitle, Level: "fail",
+						Detail: detail,
+					})
 				}
-				add("ok", "连接 %s 成功（%d ms）", addr, ms)
-				checks = append(checks, diagCheck{
-					Key: "server", Title: serverTitle, Level: "ok",
-					Detail: okHint,
-				})
+			}
+			if !occupiedByOther {
+				started := time.Now()
+				conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+				if err != nil {
+					add("fail", "连接 %s 失败: %v（请检查本机或局域网防火墙是否放行 %d）", addr, err, cfg.Port)
+					checks = append(checks, diagCheck{
+						Key: "server", Title: serverTitle, Level: "fail",
+						Detail: failHint,
+					})
+				} else {
+					conn.Close()
+					ms := time.Since(started).Milliseconds()
+					okHint := fmt.Sprintf("已连通本地服务端 %s（延迟 %d ms）", addr, ms)
+					if diagMode == connModeLAN {
+						okHint = fmt.Sprintf("已连通局域网服务端 %s（延迟 %d ms）", addr, ms)
+					}
+					add("ok", "连接 %s 成功（%d ms）", addr, ms)
+					checks = append(checks, diagCheck{
+						Key: "server", Title: serverTitle, Level: "ok",
+						Detail: okHint,
+					})
+				}
 			}
 		}
 	}
@@ -390,6 +419,12 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 		checks = append(checks, diagCheck{
 			Key: "hosts", Title: "Hosts 域名映射", Level: "ok",
 			Detail: "填写局域网服务器地址后，启动游戏时将自动配置",
+		})
+	} else if diagMode == connModeLAN && plan.HostsIP == "127.0.0.1" {
+		add("info", "局域网反代模式（目标 %s:%d），启动游戏时将自动配置本地代理映射", cfg.Host, cfg.Port)
+		checks = append(checks, diagCheck{
+			Key: "hosts", Title: "Hosts 域名映射", Level: "ok",
+			Detail: "局域网反代模式，启动游戏时将自动配置本地代理映射",
 		})
 	} else if plan.IP == "" {
 		add("warn", "服务器地址解析失败，暂无法核对 hosts 映射")
@@ -508,25 +543,42 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 		case lanAddrMissing:
 			// 局域网尚未填写目标地址时不需要检测本机 443 端口
 		case plan.IP != "" && plan.UseProxy:
-			switch port443State(certThumb) {
-			case "ours":
-				add("ok", "本机登录代理正在运行（127.0.0.1:443 → %s:%d）", plan.ProxyHost, cfg.Port)
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 代理", Level: "ok",
-					Detail: fmt.Sprintf("本机登录代理正在运行（→ %s:%d）", plan.ProxyHost, cfg.Port),
-				})
-			case "other":
-				add("fail", "本机 443 被其他程序占用，登录代理无法启动（关掉占用 443 的程序后重试）")
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 代理", Level: "fail",
-					Detail: "本机 443 被其他程序占用，请先关闭占用程序",
-				})
-			default:
-				add("warn", "本机 443 当前没有监听：点「启动游戏加入服务器」后启动器才会起代理；如果点了启动还是连不上，请把日志一并发回")
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 代理", Level: "ok",
-					Detail: "443 端口空闲，启动游戏时将自动开启本机代理",
-				})
+			o := getOwner443(plan.HostsIP)
+			if o.Listening {
+				if o.IsProxy || probePort443TLS(certThumb) == "ours" {
+					add("ok", "本机登录代理正在运行（127.0.0.1:443 → %s:%d，PID %d）", plan.ProxyHost, cfg.Port, o.PID)
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 代理", Level: "ok",
+						Detail: fmt.Sprintf("本机登录代理正在运行（→ %s:%d）", plan.ProxyHost, cfg.Port),
+					})
+				} else {
+					add("fail", "%s", formatPort443ConflictReport(o, true))
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 代理", Level: "fail",
+						Detail: formatPort443ConflictDetail(o, true),
+					})
+				}
+			} else {
+				switch probePort443TLS(certThumb) {
+				case "ours":
+					add("ok", "本机登录代理正在运行（127.0.0.1:443 → %s:%d）", plan.ProxyHost, cfg.Port)
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 代理", Level: "ok",
+						Detail: fmt.Sprintf("本机登录代理正在运行（→ %s:%d）", plan.ProxyHost, cfg.Port),
+					})
+				case "other":
+					add("fail", "本机 443 被其他未知程序占用，登录代理无法启动；请在任务管理器排查并杀掉占用 443 的进程后重试")
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 代理", Level: "fail",
+						Detail: "本机 443 被其他未知程序占用，登录代理无法启动；请在任务管理器排查并杀掉占用 443 的进程后重试",
+					})
+				default:
+					add("warn", "本机 443 当前没有监听：点「启动游戏加入服务器」后启动器才会起代理；如果点了启动还是连不上，请把日志一并发回")
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 代理", Level: "ok",
+						Detail: "443 端口空闲，启动游戏时将自动开启本机代理",
+					})
+				}
 			}
 		case plan.IP != "":
 			add("info", "局域网模式直连目标 443（%s），无需检测本机 443 端口", plan.IP)
@@ -540,25 +592,42 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 				Detail: "服务器地址未解析，暂未检测 443 端口状态",
 			})
 		case plan.UseProxy:
-			switch port443State(certThumb) {
-			case "ours":
-				add("ok", "本机登录代理正在运行（127.0.0.1:443 → %s:%d）", plan.ProxyHost, cfg.Port)
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 端口", Level: "ok",
-					Detail: fmt.Sprintf("本机登录代理正在运行（→ %s:%d）", plan.ProxyHost, cfg.Port),
-				})
-			case "other":
-				add("fail", "本机 443 被其他程序占用，登录代理无法启动（关掉占用 443 的程序后重试）")
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 端口", Level: "fail",
-					Detail: "本机 443 被其他程序占用，请先关闭占用程序",
-				})
-			default:
-				add("warn", "本机 443 当前没有监听：点「启动游戏加入服务器」后启动器才会起代理；如果点了启动还是连不上，请把日志一并发回")
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 端口", Level: "ok",
-					Detail: "443 端口空闲，启动游戏时将自动开启本机代理",
-				})
+			o := getOwner443(plan.HostsIP)
+			if o.Listening {
+				if o.IsProxy || probePort443TLS(certThumb) == "ours" {
+					add("ok", "本机登录代理正在运行（127.0.0.1:443 → %s:%d，PID %d）", plan.ProxyHost, cfg.Port, o.PID)
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 端口", Level: "ok",
+						Detail: fmt.Sprintf("本机登录代理正在运行（→ %s:%d）", plan.ProxyHost, cfg.Port),
+					})
+				} else {
+					add("fail", "%s", formatPort443ConflictReport(o, true))
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 端口", Level: "fail",
+						Detail: formatPort443ConflictDetail(o, true),
+					})
+				}
+			} else {
+				switch probePort443TLS(certThumb) {
+				case "ours":
+					add("ok", "本机登录代理正在运行（127.0.0.1:443 → %s:%d）", plan.ProxyHost, cfg.Port)
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 端口", Level: "ok",
+						Detail: fmt.Sprintf("本机登录代理正在运行（→ %s:%d）", plan.ProxyHost, cfg.Port),
+					})
+				case "other":
+					add("fail", "本机 443 被其他未知程序占用，登录代理无法启动；请在任务管理器排查并杀掉占用 443 的进程后重试")
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 端口", Level: "fail",
+						Detail: "本机 443 被其他未知程序占用，登录代理无法启动；请在任务管理器排查并杀掉占用 443 的进程后重试",
+					})
+				default:
+					add("warn", "本机 443 当前没有监听：点「启动游戏加入服务器」后启动器才会起代理；如果点了启动还是连不上，请把日志一并发回")
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 端口", Level: "ok",
+						Detail: "443 端口空闲，启动游戏时将自动开启本机代理",
+					})
+				}
 			}
 		case !plan.Local:
 			add("ok", "目标是远端 443，客户端直连 %s，无需占用本机 443", plan.IP)
@@ -568,19 +637,48 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 			})
 		default:
 			addr := net.JoinHostPort(plan.IP, "443")
-			if conn, err := net.DialTimeout("tcp", addr, 800*time.Millisecond); err != nil {
-				add("fail", "本机网关地址 %s 无法连接：请确认服务端正在监听", addr)
-				checks = append(checks, diagCheck{
-					Key: "port443", Title: "本机 443 端口", Level: "fail",
-					Detail: fmt.Sprintf("本机网关 %s 未监听，请先启动服务端", addr),
-				})
-			} else {
-				conn.Close()
-				add("ok", "本机网关 %s 正在监听，无需启动 443 反代", addr)
+			o := getOwner443(plan.IP)
+			switch {
+			case o.Listening && o.IsServer:
+				detail := fmt.Sprintf("本机 443 已由服务端 %s (PID %d) 正常监听", o.ProcName, o.PID)
+				if o.ExePath != "" {
+					add("ok", "%s（%s）", detail, o.ExePath)
+				} else {
+					add("ok", "%s", detail)
+				}
 				checks = append(checks, diagCheck{
 					Key: "port443", Title: "本机 443 端口", Level: "ok",
-					Detail: fmt.Sprintf("本机网关 %s 监听正常", addr),
+					Detail: detail,
 				})
+			case o.Listening:
+				add("fail", "%s", formatPort443ConflictReport(o, false))
+				checks = append(checks, diagCheck{
+					Key: "port443", Title: "本机 443 端口", Level: "fail",
+					Detail: formatPort443ConflictDetail(o, false),
+				})
+			default:
+				if conn, err := net.DialTimeout("tcp", addr, 800*time.Millisecond); err != nil {
+					add("fail", "本机 443 未监听（%s 无法连接）：请先在「服务器管理」启动服务端 gateway.exe", addr)
+					checks = append(checks, diagCheck{
+						Key: "port443", Title: "本机 443 端口", Level: "fail",
+						Detail: fmt.Sprintf("本机 443 未监听，请先在「服务器管理」启动服务端（gateway.exe）"),
+					})
+				} else {
+					conn.Close()
+					if probePort443TLS(certThumb) == "ours" {
+						add("ok", "本机网关 %s 正在监听，无需启动 443 反代", addr)
+						checks = append(checks, diagCheck{
+							Key: "port443", Title: "本机 443 端口", Level: "ok",
+							Detail: fmt.Sprintf("本机网关 %s 监听正常", addr),
+						})
+					} else {
+						add("fail", "本机 443 正被其他未知程序占用，并非服务端 gateway.exe；请在任务管理器排查并杀掉占用 443 的进程后重试")
+						checks = append(checks, diagCheck{
+							Key: "port443", Title: "本机 443 端口", Level: "fail",
+							Detail: "本机 443 正被其他未知程序占用，并非服务端 gateway.exe；请杀掉占用 443 的进程后重试",
+						})
+					}
+				}
 			}
 		}
 	}
@@ -847,11 +945,17 @@ func port443State(certThumb string) string {
 		return "other"
 	}
 	peers := tconn.ConnectionState().PeerCertificates
-	if len(peers) == 0 || certThumb == "" {
+	if len(peers) == 0 {
 		return "other"
 	}
-	if strings.EqualFold(certSHA1(peers[0]), certThumb) {
+	gotThumb := certSHA1(peers[0])
+	if certThumb != "" && strings.EqualFold(gotThumb, certThumb) {
 		return "ours"
+	}
+	if crtPath, _, err := proxyCertPaths(); err == nil {
+		if proxyCert, err := readCertificate(crtPath); err == nil && strings.EqualFold(gotThumb, certSHA1(proxyCert)) {
+			return "ours"
+		}
 	}
 	return "other"
 }

@@ -86,3 +86,34 @@ func TestOverviewReportsProviderIdentity(t *testing.T) {
 		t.Fatal("未启动 admin 时应报 ready=false")
 	}
 }
+
+func TestHandleAdminAllowsExternalManagedMode(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/users" {
+			t.Fatalf("unexpected backend path=%q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer backend.Close()
+	target, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := launchercfg.Defaults()
+	cfg.Admin.HTTPAddr = target.Host
+	proxy, err := newAdminProxy(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{
+		cfg:             cfg,
+		admin:           proxy,
+		sup:             supervisor.New(t.TempDir(), "config.yaml", ""),
+		externalManaged: true,
+	}
+	rr := httptest.NewRecorder()
+	a.handleAdmin(rr, httptest.NewRequest(http.MethodGet, "/admin/users", nil))
+	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != `{"ok":true}` {
+		t.Fatalf("externalManaged handleAdmin code=%d body=%q", rr.Code, rr.Body.String())
+	}
+}

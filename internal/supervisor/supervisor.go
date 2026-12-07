@@ -122,8 +122,10 @@ type proc struct {
 // Supervisor 全组监督器。
 type Supervisor struct {
 	mu       sync.Mutex
-	dir      string // 可执行文件所在目录
-	config   string // 传给子进程的 -config 值
+	dir      string   // 可执行文件所在目录
+	workDir  string   // 子进程工作目录（空=继承当前进程工作目录）
+	extraEnv []string // 附加环境变量（KEY=VALUE）
+	config   string   // 传给子进程的 -config 值
 	procs    map[string]*proc
 	order    []string // 启动顺序
 	stopping bool
@@ -162,6 +164,26 @@ func New(binDir, configPath, logDir string) *Supervisor {
 	return s
 }
 
+// SetWorkDir sets the working directory for child processes (RunOnce and launch).
+// When empty, child processes inherit the current process working directory.
+func (s *Supervisor) SetWorkDir(dir string) {
+	s.mu.Lock()
+	s.workDir = dir
+	s.mu.Unlock()
+}
+
+// SetEnv sets additional environment variables (KEY=VALUE) passed to child processes
+// started by RunOnce and launch.
+func (s *Supervisor) SetEnv(env []string) {
+	var copied []string
+	if len(env) > 0 {
+		copied = append([]string(nil), env...)
+	}
+	s.mu.Lock()
+	s.extraEnv = copied
+	s.mu.Unlock()
+}
+
 // RunOnce 运行同目录下的一次性服务端工具（当前用于 seed.exe），返回合并输出。
 // 工具进程不进入监督组，不会在退出后自动重启。
 func (s *Supervisor) RunOnce(name string, args ...string) ([]byte, error) {
@@ -169,7 +191,17 @@ func (s *Supervisor) RunOnce(name string, args ...string) ([]byte, error) {
 	if _, err := os.Stat(exe); err != nil {
 		return nil, fmt.Errorf("找不到 %s（请确认服务端发布包已解压到 launcher 同目录）", name)
 	}
+	s.mu.Lock()
+	workDir := s.workDir
+	extraEnv := append([]string(nil), s.extraEnv...)
+	s.mu.Unlock()
 	cmd := exec.Command(exe, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.SysProcAttr = childSysProcAttr()
 	return cmd.CombinedOutput()
 }
@@ -319,7 +351,17 @@ func (s *Supervisor) launch(p *proc) error {
 		return fmt.Errorf("找不到 %s（请确认与 launcher 同目录）", p.spec.ExeName)
 	}
 	s.openLogFile(p)
+	s.mu.Lock()
+	workDir := s.workDir
+	extraEnv := append([]string(nil), s.extraEnv...)
+	s.mu.Unlock()
 	cmd := exec.Command(exe, p.spec.Args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.SysProcAttr = childSysProcAttr() // Windows: 隐藏子进程控制台黑框
 	// 子进程工作目录与 launcher 相同，使 config、server_data、data 等
 	// 相对路径保持一致；launcher 启动时已切换到仓库根目录。

@@ -20,6 +20,18 @@ func writeFakeServer(t *testing.T, dir string, include []string) {
 	}
 }
 
+func writeFakeStaticDB(t *testing.T, baseDir string) string {
+	t.Helper()
+	staticPath := filepath.Join(baseDir, "server_data", "static.sqlite3")
+	if err := os.MkdirAll(filepath.Dir(staticPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staticPath, []byte("sqlite-stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return staticPath
+}
+
 // TestServerManagerUnavailableWithoutBinaries 钉住「不是完整服务端包」时的判定。
 // 用户把 join.exe 单独拿出来连别人的服务器时，不能因此报致命错误。
 func TestServerManagerUnavailableWithoutBinaries(t *testing.T) {
@@ -80,6 +92,7 @@ func TestServerManagerRequiresConfig(t *testing.T) {
 func TestServerManagerAvailableWithCompletePackage(t *testing.T) {
 	dir := t.TempDir()
 	writeFakeServer(t, dir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe"})
+	writeFakeStaticDB(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("env: dev\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -122,5 +135,146 @@ func TestTailLines(t *testing.T) {
 	}
 	if got := tailLines("", 3); got != "" {
 		t.Fatalf("空输入应返回空串，实际=%q", got)
+	}
+}
+
+func TestResolveServerBinDirFindsBinSubdir(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeServer(t, binDir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe", "launcher.exe"})
+	if got := resolveServerBinDir(root); got != binDir {
+		t.Fatalf("resolveServerBinDir(%q) = %q, want %q", root, got, binDir)
+	}
+}
+
+func TestAllComponentStatusIncludesFiveExesAndConfigSummary(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeServer(t, binDir, []string{"seed.exe", "gameserver.exe", "gateway.exe", "admin.exe", "launcher.exe"})
+	writeFakeStaticDB(t, root)
+	cfgPath := filepath.Join(root, "config.yaml")
+	yamlBody := `
+gateway:
+  login_addr: ":443"
+  realtime_addr: ":9341"
+  login_account: "player"
+  login_password: "custom-secret-password"
+  player_register_enabled: false
+admin:
+  http_addr: "127.0.0.1:8080"
+  username: "admin"
+`
+	if err := os.WriteFile(cfgPath, []byte(yamlBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newServerManager(binDir, cfgPath)
+	ok, reason := m.Available()
+	if !ok {
+		t.Fatalf("Available() = false, reason=%q", reason)
+	}
+	all := m.AllComponentStatus()
+	wantNames := []string{"seed", "gameserver", "gateway", "admin", "launcher"}
+	if len(all) != len(wantNames) {
+		t.Fatalf("AllComponentStatus len=%d, want %d", len(all), len(wantNames))
+	}
+	for i, w := range wantNames {
+		if all[i].Name != w || !all[i].Exists {
+			t.Fatalf("item %d = %+v, want Name=%q Exists=true", i, all[i], w)
+		}
+	}
+
+	sum := m.ConfigSummary()
+	if !sum.Loaded || sum.LoginAccount != "player" || !sum.HasLoginPassword || sum.HasDefaultLoginPass {
+		t.Fatalf("ConfigSummary unexpected: %+v", sum)
+	}
+	if sum.AdminUsername != "admin" || sum.AdminURL != "http://127.0.0.1:8080" {
+		t.Fatalf("ConfigSummary admin unexpected: %+v", sum)
+	}
+}
+
+func TestServerManagerReportsMissingStaticDB(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeServer(t, dir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe"})
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("sqlite:\n  static_path: server_data/static.sqlite3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newServerManager(dir, cfgPath)
+	ok, reason := m.Available()
+	if ok {
+		t.Fatal("缺少 static.sqlite3 时不应报告可用")
+	}
+	if !strings.Contains(reason, "static.sqlite3") {
+		t.Fatalf("原因应指出缺少 static.sqlite3，实际=%q", reason)
+	}
+	runOK, runMsg := m.RunSeed()
+	if runOK || !strings.Contains(runMsg, "static.sqlite3") {
+		t.Fatalf("缺少 static.sqlite3 时 RunSeed 应直接给出明确错误: ok=%v msg=%q", runOK, runMsg)
+	}
+}
+
+func TestServerManagerFindsDistServerBundleAndOverridesStaticDB(t *testing.T) {
+	root := t.TempDir()
+	// 根 bin/ 仅有可执行文件但缺少 static.sqlite3（OFCL + 手工放置 bin 场景）
+	partialBin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(partialBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeServer(t, partialBin, []string{"seed.exe", "gameserver.exe", "gateway.exe", "admin.exe", "launcher.exe"})
+
+	// dist/server-20261206 与 dist/server-20261207 都包含完整服务端包 + static.sqlite3，应优先选最新
+	oldDist := filepath.Join(root, "dist", "server-20261206000000")
+	newDist := filepath.Join(root, "dist", "server-20261207211504")
+	for _, d := range []string{oldDist, newDist} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFakeServer(t, d, []string{"seed.exe", "gameserver.exe", "gateway.exe", "admin.exe"})
+		writeFakeStaticDB(t, d)
+	}
+
+	gotBin := resolveServerBinDir(root)
+	if gotBin != newDist {
+		t.Fatalf("resolveServerBinDir(%q) = %q, want %q", root, gotBin, newDist)
+	}
+
+	cfgPath := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("sqlite:\n  path: data/rf4server.db\n  static_path: server_data/static.sqlite3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newServerManager(gotBin, cfgPath)
+	ok, reason := m.Available()
+	if !ok {
+		t.Fatalf("应识别 dist 完整包并就绪，实际 reason=%q", reason)
+	}
+	if !m.staticDBOverride || m.staticDBPath != filepath.Join(newDist, "server_data", "static.sqlite3") {
+		t.Fatalf("静态库覆盖路径不符: override=%v path=%q", m.staticDBOverride, m.staticDBPath)
+	}
+	m.mu.Lock()
+	seedArgs := m.seedArgsLocked()
+	m.mu.Unlock()
+	joined := strings.Join(seedArgs, " ")
+	if !strings.Contains(joined, "-static-db") || !strings.Contains(joined, m.staticDBPath) {
+		t.Fatalf("seedArgsLocked 应透传 -static-db 参数，实际=%v", seedArgs)
+	}
+}
+
+func TestBuildLauncherArgsAttachedAndStandalone(t *testing.T) {
+	attached := strings.Join(buildLauncherArgs(`E:\srv\config.yaml`, `E:\srv\dist\server-1`, true, true), " ")
+	for _, want := range []string{"-config", "-bin-dir", "-no-autostart", "-no-browser"} {
+		if !strings.Contains(attached, want) {
+			t.Fatalf("attached launcher args 缺少 %q: %q", want, attached)
+		}
+	}
+	standalone := strings.Join(buildLauncherArgs(`E:\srv\config.yaml`, `E:\srv\bin`, false, false), " ")
+	if strings.Contains(standalone, "-no-autostart") || strings.Contains(standalone, "-no-browser") {
+		t.Fatalf("standalone launcher args 不应带 -no-autostart/-no-browser: %q", standalone)
 	}
 }

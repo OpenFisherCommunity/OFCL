@@ -131,7 +131,7 @@ FR_BY_ZH = {
     "本地服务器": "Serveur local",
     "本地服务器在运行": "Le serveur local est en cours d'exécution",
     "本地构建": "Build local",
-    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：379233540、225460820、1128152596、1134665746、1135201674": "Ce projet est libre et open source ; l'auteur ne perçoit aucun frais. Méfiez-vous des arnaques. Cinq groupes QQ : 379233540, 225460820, 1128152596, 1134665746, 1135201674.",
+    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：379233540、225460820、1128152596、1134665746、1135201674": "Ce projet est libre et open source ; l'auteur ne perçoit aucun frais. Méfiez-vous des arnaques. Discord : https://discord.com/invite/qaEQEG3TS",
     "构建": "Build",
     "构建：": "Build : ",
     "查看日志": "Voir les journaux",

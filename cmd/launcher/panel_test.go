@@ -27,3 +27,16 @@ func TestPanelVersionCardIsBelowLogsAndLinksReleases(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelNonChineseOpenSourceNoticeUsesDiscord(t *testing.T) {
+	html := string(panelHTML)
+	const discordNotice = "Discord: https://discord.com/invite/qaEQEG3TS"
+	const frDiscordNotice = "Discord : https://discord.com/invite/qaEQEG3TS"
+	if !strings.Contains(html, discordNotice) || !strings.Contains(html, frDiscordNotice) {
+		t.Fatalf("面板多语言字典应展示 Discord 链接")
+	}
+	if strings.Contains(html, "Five QQ groups") || strings.Contains(html, "QQ 交流グループ") ||
+		strings.Contains(html, "Cinq groupes QQ") || strings.Contains(html, "Пять QQ-групп") {
+		t.Fatalf("非中文语言面板字典不应再出现 QQ 群翻译")
+	}
+}

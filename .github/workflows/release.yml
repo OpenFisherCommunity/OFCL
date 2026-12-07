@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release-${{ github.event.release.tag_name || github.ref_name }}
@@ -77,11 +78,13 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" --clobber
 
-      # 回写 version.json（stable 通道）供客户端更新检测；[skip ci] 防回环。
+      # 回写 version.json（stable 通道）供客户端更新检测；通过 PR 更新 main。
       - name: Write back version.json (stable)
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_WRITEBACK_DEPLOY_KEY: ${{ secrets.VERSION_WRITEBACK_DEPLOY_KEY }}
           VERSION_WRITEBACK_REMOTE: git@ssh.github.com:${{ github.repository }}.git
+          VERSION_WRITEBACK_BRANCH: release-writeback-stable-${{ steps.package.outputs.version }}
         run: |
           key_file="$RUNNER_TEMP/rf4-version-writeback"
           printf '%s\n' "$VERSION_WRITEBACK_DEPLOY_KEY" > "$key_file"

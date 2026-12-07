@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# 把刚发布的版本合并进仓库根 version.json 并提交回 main。
+# 把刚发布的版本写进仓库根 version.json，并通过 PR 更新 main。
 # 用法: update-version-json.sh <preview|stable> <version> <build_ts> <asset_name>
-# commit message 带 [skip ci]，防止回写提交再次触发推送构建。
 set -euo pipefail
 
 CHANNEL="${1:?usage: update-version-json.sh <preview|stable> <version> <build_ts> <asset_name>}"
@@ -15,8 +14,9 @@ git config user.email "rf4-bot@users.noreply.github.com"
 # 回写基于远端 main 最新：tag/workflow checkout 可能是 detached 或落后于 main。
 # 本地/普通发布可用 origin；版本回写 workflow 会传入专用 SSH deploy key 的 URL。
 WRITE_REMOTE="${VERSION_WRITEBACK_REMOTE:-origin}"
+WRITE_BRANCH="${VERSION_WRITEBACK_BRANCH:-release-writeback-${CHANNEL}-${VERSION}}"
 git fetch "${WRITE_REMOTE}" main
-git checkout -B write-back FETCH_HEAD
+git checkout -B "${WRITE_BRANCH}" FETCH_HEAD
 
 python3 - "${CHANNEL}" "${VERSION}" "${BUILD_TS}" "${RELEASED_AT}" "${ASSET_NAME}" <<'PY'
 import json, os, sys
@@ -53,7 +53,27 @@ git add version.json
 if git diff --cached --quiet; then
   echo "version.json 无变化，跳过提交"
 else
-  git commit -m "chore(release): ${CHANNEL} ${VERSION} [skip ci]"
-  git push "${WRITE_REMOTE}" HEAD:main
+  git commit -m "chore(release): ${CHANNEL} ${VERSION}"
+  git push "${WRITE_REMOTE}" "HEAD:refs/heads/${WRITE_BRANCH}"
+
+  existing="$(
+    gh pr list \
+      --repo "${GITHUB_REPOSITORY}" \
+      --base main \
+      --head "${WRITE_BRANCH}" \
+      --state open \
+      --json url \
+      --jq '.[0].url // empty'
+  )"
+  if [[ -n "${existing}" ]]; then
+    echo "version.json 更新 PR 已存在: ${existing}"
+  else
+    gh pr create \
+      --repo "${GITHUB_REPOSITORY}" \
+      --base main \
+      --head "${WRITE_BRANCH}" \
+      --title "chore(release): ${CHANNEL} ${VERSION}" \
+      --body "自动回写 ${CHANNEL} 版本元数据。产物：\`${ASSET_NAME}\`"
+  fi
 fi
 echo "version.json 已回写: ${CHANNEL}=${VERSION} build_ts=${BUILD_TS} asset=${ASSET_NAME}"

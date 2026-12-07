@@ -99,6 +99,22 @@ func TestFormattedText(t *testing.T) {
 	}
 }
 
+func TestOpenSourceNoticeUsesDiscordForNonChinese(t *testing.T) {
+	const src = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
+	const discordURL = "https://discord.com/invite/qaEQEG3TS"
+
+	zh := Text("zh", src)
+	if !strings.Contains(zh, "QQ") || !strings.Contains(zh, "1128152596") || strings.Contains(zh, "discord.com") {
+		t.Fatalf("zh notice unexpected: %q", zh)
+	}
+	for _, lang := range []string{"en", "ja", "fr", "ru"} {
+		got := Text(lang, src)
+		if !strings.Contains(got, discordURL) || strings.Contains(got, "QQ") || strings.Contains(got, "1128152596") {
+			t.Fatalf("lang=%s notice should show Discord without QQ groups: %q", lang, got)
+		}
+	}
+}
+
 func hasHan(s string) bool {
 	for _, r := range s {
 		if unicode.Is(unicode.Han, r) {

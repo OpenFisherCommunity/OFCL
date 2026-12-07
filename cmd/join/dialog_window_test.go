@@ -46,45 +46,170 @@ func TestLauncherBrandingAndOpenSourceNotice(t *testing.T) {
 }
 
 func TestDialogLayoutIncludesOpenSourceBanner(t *testing.T) {
+	if dialogWidth < 1120 || dialogHeight < 740 {
+		t.Fatalf("窗口尺寸过小 (%dx%d), 期望至少 1120x740", dialogWidth, dialogHeight)
+	}
+	assertInside := func(t *testing.T, scale float32, name string, inner, outer rectF) {
+		t.Helper()
+		if inner.X < outer.X-0.5 || inner.Y < outer.Y-0.5 ||
+			inner.X+inner.W > outer.X+outer.W+0.5 || inner.Y+inner.H > outer.Y+outer.H+0.5 {
+			t.Fatalf("scale=%.2f %s 超出容器边界: inner=%+v outer=%+v", scale, name, inner, outer)
+		}
+	}
+	assertDisjoint := func(t *testing.T, scale float32, nameA string, a rectF, nameB string, b rectF) {
+		t.Helper()
+		if a.X < b.X+b.W-0.5 && a.X+a.W > b.X+0.5 && a.Y < b.Y+b.H-0.5 && a.Y+a.H > b.Y+0.5 {
+			t.Fatalf("scale=%.2f %s(%+v) 与 %s(%+v) 重叠", scale, nameA, a, nameB, b)
+		}
+	}
+
 	for _, scale := range []float32{1.0, 1.25} {
 		d := &joinDialog{scale: scale}
 		w := d.dip(dialogWidth)
 		h := d.dip(dialogHeight)
 		l := d.layout(w, h)
+		footerTop := h - d.dip(footerHeight)
 
-		if l.serverLabel.X+l.serverLabel.W >= l.modeSwitch.X {
-			t.Fatalf("scale=%.2f serverLabel overlaps modeSwitch: labelEnd=%.2f switchX=%.2f",
-				scale, l.serverLabel.X+l.serverLabel.W, l.modeSwitch.X)
+		// 左侧边栏与顶部栏边界
+		if l.sidebar.X+l.sidebar.W > l.topBar.X+0.5 {
+			t.Fatalf("scale=%.2f sidebar overlaps topBar", scale)
 		}
-		if l.modeSwitch.Y+l.modeSwitch.H >= l.serverField.Y {
-			t.Fatalf("scale=%.2f modeSwitch overlaps serverField: switchBottom=%.2f fieldY=%.2f",
-				scale, l.modeSwitch.Y+l.modeSwitch.H, l.serverField.Y)
+		if l.modeLocal.X+l.modeLocal.W > l.modeLAN.X || l.modeLAN.X+l.modeLAN.W > l.topStatusArea.X {
+			t.Fatalf("scale=%.2f top modeSwitch overlaps statusArea", scale)
 		}
-		if l.modeLocal.X+l.modeLocal.W > l.modeLAN.X || l.modeLAN.X+l.modeLAN.W > l.serverField.X+l.serverField.W+0.5 {
-			t.Fatalf("scale=%.2f mode toggle segments misaligned: local=%+v lan=%+v field=%+v",
-				scale, l.modeLocal, l.modeLAN, l.serverField)
+		if l.topStatusArea.X+l.topStatusArea.W > l.language.X || l.language.X+l.language.W > l.close.X {
+			t.Fatalf("scale=%.2f topBar items overlap or overflow", scale)
+		}
+		for i := 0; i < 6; i++ {
+			assertInside(t, scale, fmt.Sprintf("tab[%d]", i), l.tabs[i], l.sidebar)
+			if i > 0 && l.tabs[i].Y <= l.tabs[i-1].Y+l.tabs[i-1].H {
+				t.Fatalf("scale=%.2f tab[%d] overlaps tab[%d]", scale, i, i-1)
+			}
+		}
+		if l.tabs[5].Y+l.tabs[5].H >= l.sidebarMode.Y {
+			t.Fatalf("scale=%.2f tabs overlap sidebarMode", scale)
 		}
 
-		noteBottom := l.note.Y + l.note.H
+		// 语言弹出菜单（在工作区内不越界、选项不重叠）
+		assertInside(t, scale, "langMenu", l.langMenu, rectF{0, 0, w, h})
+		for i := 0; i < 5; i++ {
+			assertInside(t, scale, fmt.Sprintf("langOption[%d]", i), l.langOptions[i], l.langMenu)
+			if i > 0 && l.langOptions[i].Y <= l.langOptions[i-1].Y+l.langOptions[i-1].H {
+				t.Fatalf("scale=%.2f langOption[%d] overlaps previous", scale, i)
+			}
+		}
+
+		// Tab 0: 启动台（已移除账号来源说明框和页脚诊断/还原按钮）
+		assertInside(t, scale, "start", l.start, l.heroCard)
+		for i := 0; i < 3; i++ {
+			assertInside(t, scale, fmt.Sprintf("stepCircle[%d]", i), l.stepCircles[i], l.heroCard)
+			assertInside(t, scale, fmt.Sprintf("stepLabel[%d]", i), l.stepLabels[i], l.heroCard)
+		}
+		assertInside(t, scale, "serverField", l.serverField, l.formCard)
+		assertInside(t, scale, "accountField", l.accountField, l.formCard)
+		assertInside(t, scale, "passwordField", l.passwordField, l.formCard)
+		assertInside(t, scale, "gameField", l.gameField, l.formCard)
+		assertInside(t, scale, "auto", l.auto, l.formCard)
+		assertInside(t, scale, "note", l.note, l.formCard)
+		assertDisjoint(t, scale, "passwordField", l.passwordField, "gameLabel", l.gameLabel)
+		assertDisjoint(t, scale, "gameField", l.gameField, "note", l.note)
+		assertDisjoint(t, scale, "formCard", l.formCard, "statusCard", l.statusCard)
+		assertInside(t, scale, "goServer", l.goServer, l.statusCard)
+
+		noteBottom := l.formCard.Y + l.formCard.H
 		statusBottom := l.statusCard.Y + l.statusCard.H
-		footerTop := h - d.dip(74)
 		bannerBottom := l.openSource.Y + l.openSource.H
-
 		if l.openSource.Y <= noteBottom || l.openSource.Y <= statusBottom {
-			t.Fatalf("scale=%.2f openSource banner overlaps body: bannerY=%.2f noteBottom=%.2f statusBottom=%.2f",
+			t.Fatalf("scale=%.2f openSource banner overlaps body: bannerY=%.2f formBottom=%.2f statusBottom=%.2f",
 				scale, l.openSource.Y, noteBottom, statusBottom)
 		}
 		if bannerBottom >= footerTop {
 			t.Fatalf("scale=%.2f openSource banner overlaps footer: bannerBottom=%.2f footerTop=%.2f",
 				scale, bannerBottom, footerTop)
 		}
-		if l.openSource.X < 0 || l.openSource.X+l.openSource.W > w {
-			t.Fatalf("scale=%.2f openSource banner out of horizontal bounds: X=%.2f W=%.2f w=%.2f",
-				scale, l.openSource.X, l.openSource.W, w)
+		if l.login.Y < footerTop || l.login.X+l.login.W > w {
+			t.Fatalf("scale=%.2f launch footer login button out of bounds: %+v", scale, l.login)
 		}
-		if l.diagnose.X <= l.restore.X+l.restore.W || l.diagnose.X+l.diagnose.W >= l.login.X {
-			t.Fatalf("scale=%.2f diagnose button overlaps footer neighbors: restoreEnd=%.2f diag=[%.2f..%.2f] loginX=%.2f",
-				scale, l.restore.X+l.restore.W, l.diagnose.X, l.diagnose.X+l.diagnose.W, l.login.X)
+
+		// Tab 1: 服务器管理（5 个组件卡片）
+		for name, r := range map[string]rectF{
+			"serverStart": l.serverStart, "serverStop": l.serverStop, "serverRestart": l.serverRestart,
+		} {
+			assertInside(t, scale, name, r, l.serverHeaderCard)
+		}
+		assertDisjoint(t, scale, "serverStart", l.serverStart, "serverStop", l.serverStop)
+		assertDisjoint(t, scale, "serverStop", l.serverStop, "serverRestart", l.serverRestart)
+		for i := 0; i < 5; i++ {
+			if i > 0 && l.compCards[i].Y <= l.compCards[i-1].Y+l.compCards[i-1].H {
+				t.Fatalf("scale=%.2f compCards[%d] overlaps compCards[%d]", scale, i, i-1)
+			}
+			assertInside(t, scale, fmt.Sprintf("compPrimary[%d]", i), l.compPrimary[i], l.compCards[i])
+			if i >= 1 && i <= 3 {
+				assertInside(t, scale, fmt.Sprintf("compRestart[%d]", i), l.compRestart[i], l.compCards[i])
+				assertDisjoint(t, scale, fmt.Sprintf("compPrimary[%d]", i), l.compPrimary[i], fmt.Sprintf("compRestart[%d]", i), l.compRestart[i])
+			}
+		}
+		assertInside(t, scale, "openAdmin", l.openAdmin, l.compCards[3])
+		assertDisjoint(t, scale, "openAdmin", l.openAdmin, "compPrimary[3]", l.compPrimary[3])
+		assertInside(t, scale, "openLauncher", l.openLauncher, l.compCards[4])
+		assertDisjoint(t, scale, "openLauncher", l.openLauncher, "compPrimary[4]", l.compPrimary[4])
+		if l.serverNoteRect.Y <= l.compCards[4].Y+l.compCards[4].H || l.serverNoteRect.Y+l.serverNoteRect.H >= footerTop {
+			t.Fatalf("scale=%.2f serverNoteRect out of bounds: %+v", scale, l.serverNoteRect)
+		}
+		if l.serverRefresh.X+l.serverRefresh.W >= l.serverLogs.X || l.serverLogs.X+l.serverLogs.W >= l.serverToDiag.X {
+			t.Fatalf("scale=%.2f server footer buttons overlap", scale)
+		}
+
+		// Tab 3: 一键还原官方配置
+		for i := 0; i < 3; i++ {
+			if i > 0 && l.restoreCards[i].Y <= l.restoreCards[i-1].Y+l.restoreCards[i-1].H {
+				t.Fatalf("scale=%.2f restoreCards[%d] overlaps previous", scale, i)
+			}
+		}
+		if l.restoreCards[2].Y+l.restoreCards[2].H >= footerTop {
+			t.Fatalf("scale=%.2f restoreCards[2] overlaps footer", scale)
+		}
+		if l.restoreToDiag.X+l.restoreToDiag.W >= l.restoreGoLaunch.X ||
+			l.restoreGoLaunch.X+l.restoreGoLaunch.W >= l.restoreActionBtn.X ||
+			l.restoreActionBtn.X+l.restoreActionBtn.W > w {
+			t.Fatalf("scale=%.2f restore footer buttons overlap or overflow", scale)
+		}
+
+		// Tab 4: 主题设置
+		for i := 0; i < 6; i++ {
+			assertInside(t, scale, fmt.Sprintf("themePreset[%d]", i), l.themePresets[i], l.themeHeaderCard)
+			for j := i + 1; j < 6; j++ {
+				assertDisjoint(t, scale, fmt.Sprintf("themePreset[%d]", i), l.themePresets[i], fmt.Sprintf("themePreset[%d]", j), l.themePresets[j])
+			}
+		}
+		assertDisjoint(t, scale, "themeHeaderCard", l.themeHeaderCard, "themeAccentCard", l.themeAccentCard)
+		for i := 0; i < 8; i++ {
+			assertInside(t, scale, fmt.Sprintf("accentSwatch[%d]", i), l.accentSwatches[i], l.themeAccentCard)
+			if i > 0 {
+				assertDisjoint(t, scale, fmt.Sprintf("accentSwatch[%d]", i-1), l.accentSwatches[i-1], fmt.Sprintf("accentSwatch[%d]", i), l.accentSwatches[i])
+			}
+			assertDisjoint(t, scale, fmt.Sprintf("accentSwatch[%d]", i), l.accentSwatches[i], "accentCustomBtn", l.accentCustomBtn)
+		}
+		assertInside(t, scale, "accentCustomBtn", l.accentCustomBtn, l.themeAccentCard)
+		assertDisjoint(t, scale, "themeAccentCard", l.themeAccentCard, "themePreviewCard", l.themePreviewCard)
+		if l.themePreviewCard.Y+l.themePreviewCard.H >= footerTop {
+			t.Fatalf("scale=%.2f themePreviewCard overlaps footer", scale)
+		}
+		if l.themeResetBtn.X+l.themeResetBtn.W >= l.themeGoLaunch.X || l.themeGoLaunch.X+l.themeGoLaunch.W > w {
+			t.Fatalf("scale=%.2f theme footer buttons overlap or overflow", scale)
+		}
+
+		// Tab 5: 账号与说明
+		for i := 0; i < 4; i++ {
+			if i > 0 && l.accountCards[i].Y <= l.accountCards[i-1].Y+l.accountCards[i-1].H {
+				t.Fatalf("scale=%.2f accountCards[%d] overlaps previous", scale, i)
+			}
+		}
+		if l.accountCards[3].Y+l.accountCards[3].H >= footerTop {
+			t.Fatalf("scale=%.2f accountCards[3] overlaps footer", scale)
+		}
+		if l.accountAdmin.X+l.accountAdmin.W >= l.accountGoLaunch.X || l.accountGoLaunch.X+l.accountGoLaunch.W > w {
+			t.Fatalf("scale=%.2f account footer buttons overlap", scale)
 		}
 	}
 }
@@ -137,15 +262,15 @@ func TestDiagnoseViewLayoutNoOverlap(t *testing.T) {
 		for _, scale := range []float32{1.0, 1.25} {
 			d := &joinDialog{
 				scale:       scale,
-				diagView:    true,
+				activeTab:   tabDiagnose,
 				diagSummary: &diagnoseSummary{Checks: checks},
 			}
 			w := d.dip(dialogWidth)
 			h := d.dip(dialogHeight)
 			l := d.layout(w, h)
 
-			if l.diagSummaryCard.Y <= l.subtitle.Y+l.subtitle.H {
-				t.Fatalf("rows=%d scale=%.2f summary card overlaps header", rowCount, scale)
+			if l.diagSummaryCard.Y <= l.topBar.Y+l.topBar.H {
+				t.Fatalf("rows=%d scale=%.2f summary card overlaps topBar", rowCount, scale)
 			}
 			if l.diagRows[0].Y <= l.diagSummaryCard.Y+l.diagSummaryCard.H {
 				t.Fatalf("rows=%d scale=%.2f first diag row overlaps summary card", rowCount, scale)
@@ -155,19 +280,77 @@ func TestDiagnoseViewLayoutNoOverlap(t *testing.T) {
 					t.Fatalf("rows=%d scale=%.2f diag row %d overlaps row %d", rowCount, scale, i, i-1)
 				}
 			}
-			footerTop := h - d.dip(74)
+			footerTop := h - d.dip(footerHeight)
 			lastBottom := l.diagRows[rowCount-1].Y + l.diagRows[rowCount-1].H
 			if lastBottom >= footerTop {
 				t.Fatalf("rows=%d scale=%.2f last diag row overlaps footer: lastBottom=%.2f footerTop=%.2f",
 					rowCount, scale, lastBottom, footerTop)
 			}
-			if l.diagBack.X+l.diagBack.W >= l.diagRerun.X ||
-				l.diagRerun.X+l.diagRerun.W >= l.diagReport.X ||
+			if l.diagRerun.X+l.diagRerun.W >= l.diagReport.X ||
 				l.diagReport.X+l.diagReport.W >= l.diagFix.X ||
 				l.diagFix.X+l.diagFix.W > w {
 				t.Fatalf("rows=%d scale=%.2f diagnose footer buttons overlap or overflow", rowCount, scale)
 			}
 		}
+	}
+}
+
+func TestCredentialHintMatchesRealBusinessLogic(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeServer(t, binDir, []string{"seed.exe", "gameserver.exe", "gateway.exe", "admin.exe", "launcher.exe"})
+	writeFakeStaticDB(t, root)
+	cfgPath := filepath.Join(root, "config.yaml")
+	writeCfg := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeCfg("gateway:\n  login_account: player\n  login_password: player123\n  player_register_enabled: false\nadmin:\n  username: admin\n")
+	mgr := newServerManager(binDir, cfgPath)
+	d := newDialogStateForTest(t)
+	d.server = mgr
+	d.connMode = connModeLocal
+
+	// 1) admin 账号绝不能登录游戏，必须警告
+	d.fields[targetAccount] = newInputField("admin", 128)
+	hint, tone := d.credentialHint()
+	if tone != colWarn || !strings.Contains(hint, "不能直接登录游戏") {
+		t.Fatalf("admin hint should warn that admin cannot sign in to game: tone=%#x hint=%q", tone, hint)
+	}
+
+	// 2) 默认配置单账号 player/player123
+	d.fields[targetAccount] = newInputField("player", 128)
+	hint, tone = d.credentialHint()
+	if tone != colInfo || !strings.Contains(hint, "gateway.login_account") || !strings.Contains(hint, "player123") {
+		t.Fatalf("player default hint unexpected: tone=%#x hint=%q", tone, hint)
+	}
+
+	// 3) 自定义配置密码时不泄露原文
+	writeCfg("gateway:\n  login_account: player\n  login_password: my-real-secret-value\n  player_register_enabled: true\nadmin:\n  username: admin\n")
+	d.server = newServerManager(binDir, cfgPath)
+	hint, _ = d.credentialHint()
+	if strings.Contains(hint, "my-real-secret-value") || !strings.Contains(hint, "config.yaml") {
+		t.Fatalf("custom password must not be leaked in hint: %q", hint)
+	}
+
+	// 4) 普通玩家账号提示管理员「玩家账号」页与自助注册开关
+	d.fields[targetAccount] = newInputField("angler_01", 128)
+	hint, _ = d.credentialHint()
+	if !strings.Contains(hint, "玩家账号") || !strings.Contains(hint, "/portal/") {
+		t.Fatalf("player account hint should mention admin player-accounts page and /portal/: %q", hint)
+	}
+
+	// 5) 局域网/远端模式提示由服主创建提供，且 admin 不能登录游戏
+	d.connMode = connModeLAN
+	hint, _ = d.credentialHint()
+	if !strings.Contains(hint, "服主") || !strings.Contains(hint, "admin") {
+		t.Fatalf("LAN hint unexpected: %q", hint)
 	}
 }
 
@@ -292,9 +475,14 @@ func TestDialogModeSwitchLocalAndLAN(t *testing.T) {
 		t.Fatalf("初始回环地址应识别为本地模式: got=%d", d.connMode)
 	}
 
+	d.diagSummary = &diagnoseSummary{Mode: connModeLocal}
+	d.fixStatus = "stale"
 	d.setConnMode(connModeLAN)
 	if d.connMode != connModeLAN || d.fields[targetServer].value() != "" {
 		t.Fatalf("切到局域网模式应清空回环地址并等待输入局域网 IP: mode=%d val=%q", d.connMode, d.fields[targetServer].value())
+	}
+	if d.diagSummary != nil || d.fixStatus != "" {
+		t.Fatalf("切换连接模式后应清除旧诊断缓存: summary=%v fixStatus=%q", d.diagSummary, d.fixStatus)
 	}
 	if !strings.Contains(d.fieldPlaceholder(targetServer), "192.168.") {
 		t.Fatalf("局域网模式占位提示应提示内网 IP: %q", d.fieldPlaceholder(targetServer))
@@ -322,22 +510,30 @@ func TestDialogModeSwitchLocalAndLAN(t *testing.T) {
 	}
 }
 
-func TestRejectsPublicHostsInLauncher(t *testing.T) {
-	for _, bad := range []string{"8.8.8.8", "47.92.1.1", "play.example.com", "0.0.0.0"} {
-		if err := validateLocalOrLANHost(bad); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("validateLocalOrLANHost(%q) 应拒绝公网地址: err=%v", bad, err)
+// TestAcceptsPublicHostsInLauncher 钉住「已移除公网地址门禁」。
+// 历史上这里会拒绝公网 IP 与域名（禁止连接公网地址）；现在地址只要求非空，
+// 能否连通由实际解析与连接结果反馈。空地址仍然必须被拦下。
+func TestAcceptsPublicHostsInLauncher(t *testing.T) {
+	for _, anyHost := range []string{"8.8.8.8", "47.92.1.1", "play.example.com", "0.0.0.0"} {
+		if err := validateLocalOrLANHost(anyHost); err != nil {
+			t.Fatalf("validateLocalOrLANHost(%q) 不应再被公网门禁拒绝: err=%v", anyHost, err)
 		}
-		if _, field, err := collectConfigFrom(config{Port: 443}, true, false, bad+":443", "angler", "", false); err == nil || field != targetServer || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("collectConfigFrom(%q) 应拦截公网地址: field=%d err=%v", bad, field, err)
+		if _, field, err := collectConfigFrom(config{Port: 443}, true, false, anyHost+":443", "angler", "", false); err != nil {
+			t.Fatalf("collectConfigFrom(%q) 不应拦截: field=%d err=%v", anyHost, field, err)
 		}
-		if _, err := planConnection(bad, 443); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("planConnection(%q) 应拦截公网地址: err=%v", bad, err)
+		// planConnection 会做真实 DNS 解析：公网门禁已摘除，但解析不到的域名
+		// 仍应报「解析失败」——那是网络事实，不是策略拒绝，两者不能混为一谈。
+		if _, err := planConnection(anyHost, 443); err != nil &&
+			strings.Contains(err.Error(), "禁止连接公网") {
+			t.Fatalf("planConnection(%q) 不应再被公网门禁拦截: err=%v", anyHost, err)
 		}
-		if _, err := requestJoinLogin(config{Host: bad, Port: 443}, "angler", "secret"); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("requestJoinLogin(%q) 应拦截公网地址: err=%v", bad, err)
-		}
-		if _, err := (runtimeResolver{}).fetch("https://" + bad + "/.well-known/rf4-join.json"); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("runtimeResolver.fetch(%q) 应拦截公网地址: err=%v", bad, err)
+	}
+
+	// 空地址是唯一的硬性拒绝项：没有主机就无从连接。
+	// collectConfigFrom 会把空串按「未修改」处理，因此直接测校验函数。
+	for _, empty := range []string{"", "   ", " [] "} {
+		if err := validateLocalOrLANHost(empty); err == nil {
+			t.Fatalf("validateLocalOrLANHost(%q) 应拒绝空地址", empty)
 		}
 	}
 
@@ -371,6 +567,15 @@ func TestDiagnoseDistinguishesLocalAndLANMode(t *testing.T) {
 	}
 	if chk, ok := hasCheck(lanEmpty.Checks, "port443"); ok {
 		t.Fatalf("局域网模式不应检查本机 443 端口: %+v", chk)
+	}
+	if chk, ok := hasCheck(lanEmpty.Checks, "hosts"); !ok || chk.Level != "ok" || strings.Contains(chk.Detail, "127.0.0.1") {
+		t.Fatalf("局域网未填地址时不应提示 hosts 非 127.0.0.1: ok=%v chk=%+v", ok, chk)
+	}
+
+	// 2) 局域网模式非 443 端口时，hosts 检查也不应提示「应为 127.0.0.1」警告
+	lanProxy := collectDiagnose(diagOptions{Mode: connModeLAN, ModeExplicit: true, ServerOverride: "192.168.250.250:8443"})
+	if chk, ok := hasCheck(lanProxy.Checks, "hosts"); !ok || chk.Level != "ok" || strings.Contains(chk.Detail, "127.0.0.1") {
+		t.Fatalf("局域网反代模式不应警告 hosts 非 127.0.0.1: ok=%v chk=%+v", ok, chk)
 	}
 
 	// 2) 局域网模式已填写 443 端口内网 IP 时，应检查「局域网服务端」且不出现「本机 443 端口」
@@ -672,4 +877,81 @@ func TestLoginRejectDoesNotFallbackToCacheAndInitRevokedClearsSession(t *testing
 	if _, err := os.Stat(loginCachePath()); !os.IsNotExist(err) {
 		t.Fatalf("启动校验发现会话失效后应删除登录缓存: err=%v", err)
 	}
+}
+
+func TestDialogDrawAllTabsSmoke(t *testing.T) {
+	if err := initGdiplus(); err != nil {
+		t.Fatalf("initGdiplus failed: %v", err)
+	}
+	screenDC, _, _ := procGetDC.Call(0)
+	if screenDC == 0 {
+		t.Fatal("GetDC(0) returned 0")
+	}
+	defer procReleaseDC.Call(0, screenDC)
+	memDC, _, _ := procCreateCompatibleDC.Call(screenDC)
+	if memDC == 0 {
+		t.Fatal("CreateCompatibleDC returned 0")
+	}
+	defer procDeleteDC.Call(memDC)
+	bmp, _, _ := procCreateCompatibleBitmap.Call(screenDC, uintptr(dialogWidth), uintptr(dialogHeight))
+	if bmp == 0 {
+		t.Fatal("CreateCompatibleBitmap returned 0")
+	}
+	defer procDeleteObject.Call(bmp)
+	old, _, _ := procSelectObject.Call(memDC, bmp)
+	if old != 0 {
+		defer procSelectObject.Call(memDC, old)
+	}
+	g, err := newGraphics(memDC)
+	if err != nil {
+		t.Fatalf("newGraphics failed: %v", err)
+	}
+	defer g.free()
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeServer(t, binDir, []string{"seed.exe", "gameserver.exe", "gateway.exe", "admin.exe", "launcher.exe"})
+	writeFakeStaticDB(t, root)
+	cfgPath := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("gateway:\n  login_account: player\n  login_password: player123\nadmin:\n  http_addr: 127.0.0.1:8080\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := newDialogStateForTest(t)
+	d.scale = 1.0
+	d.corner = d.dip(8)
+	d.server = newServerManager(binDir, cfgPath)
+	d.lastRestoreSummary = []string{"hosts 已恢复官方解析", "已卸载本地根证书"}
+	d.diagSummary = &diagnoseSummary{
+		Mode:       connModeLocal,
+		ServerAddr: "127.0.0.1:443",
+		Checks: []diagCheck{
+			{Key: "server", Title: "本地服务端", Level: "fail", Detail: "127.0.0.1:443 当前被 nginx.exe (PID 8899) 占用"},
+			{Key: "port443", Title: "本机 443 端口", Level: "fail", Detail: "本机 443 不是服务端占用，正被 nginx.exe (PID 8899) 占用；请先在任务管理器或执行 taskkill /F /PID 8899 杀掉该进程后重试"},
+			{Key: "hosts", Title: "Hosts 域名映射", Level: "ok", Detail: "api.rf4game.ru / .com -> 127.0.0.1"},
+		},
+		CheckFails: 2,
+		CheckOKs:   1,
+	}
+
+	fs := d.ensureFonts()
+	defer d.freeFonts()
+	t.Cleanup(func() { applyTheme(defaultThemeID, "") })
+	for _, tab := range []int{tabLaunch, tabServer, tabDiagnose, tabRestore, tabTheme, tabAccount} {
+		d.activeTab = tab
+		d.draw(g, fs, dialogWidth, dialogHeight)
+	}
+	// 同时渲染浅色主题和展开的五语言国旗弹出菜单，覆盖多主题绘制分支
+	applyTheme("light", "#38BDF8")
+	d.themeID = "light"
+	d.accentColor = "#38BDF8"
+	d.activeTab = tabTheme
+	d.draw(g, fs, dialogWidth, dialogHeight)
+
+	d.activeTab = tabLaunch
+	d.langMenuOpen = true
+	d.draw(g, fs, dialogWidth, dialogHeight)
 }

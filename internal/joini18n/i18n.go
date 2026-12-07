@@ -441,4 +441,58 @@ var textRules = []textRule{
 			Ru: "Локальный join.json содержит ошибку (${1}); его можно автоматически сбросить",
 		},
 	},
+	{
+		pattern: regexp.MustCompile(`^本机 443 已由服务端 (.*) \(PID ([0-9]+)\) 正常监听$`),
+		text: translation{
+			En: "Local port 443 is actively listened by server ${1} (PID ${2})",
+			Ja: "ローカル 443 はサーバー ${1} (PID ${2}) により正常に待ち受け中です",
+			Fr: "Le port local 443 est bien écouté par le serveur ${1} (PID ${2})",
+			Ru: "Локальный порт 443 прослушивается сервером ${1} (PID ${2})",
+		},
+	},
+	{
+		pattern: regexp.MustCompile(`^本机 443 不是服务端占用，正被 (.*) \(PID ([0-9]+)\) 占用；请先在任务管理器或执行 taskkill /F /PID ([0-9]+) 杀掉该进程后重试$`),
+		text: translation{
+			En: "Local port 443 is NOT used by the server; it is occupied by ${1} (PID ${2}). Kill it in Task Manager or run taskkill /F /PID ${3} and retry.",
+			Ja: "ローカル 443 はサーバーではなく ${1} (PID ${2}) に占有されています。タスクマネージャーまたは taskkill /F /PID ${3} で終了して再試行してください。",
+			Fr: "Le port local 443 n’est PAS utilisé par le serveur mais par ${1} (PID ${2}). Terminez-le via le Gestionnaire des tâches ou taskkill /F /PID ${3} et réessayez.",
+			Ru: "Локальный порт 443 занят НЕ сервером, а процессом ${1} (PID ${2}). Завершите его в Диспетчере задач или через taskkill /F /PID ${3} и повторите.",
+		},
+	},
+	{
+		pattern: regexp.MustCompile(`^本机 443 被 (.*) \(PID ([0-9]+)\) 占用，登录代理无法启动；请先在任务管理器或执行 taskkill /F /PID ([0-9]+) 杀掉该进程后重试$`),
+		text: translation{
+			En: "Local port 443 is occupied by ${1} (PID ${2}), blocking the login proxy. Kill it in Task Manager or run taskkill /F /PID ${3} and retry.",
+			Ja: "ローカル 443 が ${1} (PID ${2}) に占有されプロキシを起動できません。タスクマネージャーまたは taskkill /F /PID ${3} で終了して再試行してください。",
+			Fr: "Le port local 443 est occupé par ${1} (PID ${2}), bloquant le proxy. Terminez-le via le Gestionnaire des tâches ou taskkill /F /PID ${3} et réessayez.",
+			Ru: "Локальный порт 443 занят процессом ${1} (PID ${2}); прокси входа не может запуститься. Завершите его или выполните taskkill /F /PID ${3} и повторите.",
+		},
+	},
+	{
+		pattern: regexp.MustCompile(`^本机 443 被本地服务端 (.*) \(PID ([0-9]+)\) 占用，无法启动 443 代理；请先停止本地服务端或执行 taskkill /F /PID ([0-9]+) 后重试$`),
+		text: translation{
+			En: "Local port 443 is occupied by local server ${1} (PID ${2}), blocking the proxy. Stop the local server or run taskkill /F /PID ${3} and retry.",
+			Ja: "ローカル 443 がローカルサーバー ${1} (PID ${2}) に占有されプロキシを起動できません。ローカルサーバーを停止するか taskkill /F /PID ${3} を実行して再試行してください。",
+			Fr: "Le port local 443 est occupé par le serveur local ${1} (PID ${2}), bloquant le proxy. Arrêtez-le ou exécutez taskkill /F /PID ${3} et réessayez.",
+			Ru: "Локальный порт 443 занят локальным сервером ${1} (PID ${2}); прокси не может запуститься. Остановите сервер или выполните taskkill /F /PID ${3} и повторите.",
+		},
+	},
+	{
+		pattern: regexp.MustCompile(`^(.*) 当前被 (.*) \(PID ([0-9]+)\) 占用，并非服务端 gateway\.exe；请先杀掉该进程（taskkill /F /PID ([0-9]+)）后再启动服务端重试$`),
+		text: translation{
+			En: "${1} is occupied by ${2} (PID ${3}) instead of gateway.exe. Kill it (taskkill /F /PID ${4}), then start the server and retry.",
+			Ja: "${1} は gateway.exe ではなく ${2} (PID ${3}) に占有されています。プロセスを終了（taskkill /F /PID ${4}）してからサーバーを起動し再試行してください。",
+			Fr: "${1} est occupé par ${2} (PID ${3}) au lieu de gateway.exe. Terminez ce processus (taskkill /F /PID ${4}) puis relancez le serveur.",
+			Ru: "Адрес ${1} занят процессом ${2} (PID ${3}), а не gateway.exe. Завершите процесс (taskkill /F /PID ${4}) и запустите сервер снова.",
+		},
+	},
+	{
+		pattern: regexp.MustCompile(`^(.*) 当前被系统进程 System \(PID 4，常见为 IIS/HTTP\.sys\) 占用，并非服务端 gateway\.exe；请先停止相关系统服务后再启动服务端重试$`),
+		text: translation{
+			En: "${1} is occupied by System (PID 4, often IIS/HTTP.sys) instead of gateway.exe. Stop that system service, then start the server and retry.",
+			Ja: "${1} は gateway.exe ではなく System (PID 4、IIS/HTTP.sys 等) に占有されています。関連サービスを停止してからサーバーを起動し再試行してください。",
+			Fr: "${1} est occupé par System (PID 4, souvent IIS/HTTP.sys) au lieu de gateway.exe. Arrêtez ce service puis relancez le serveur.",
+			Ru: "Адрес ${1} занят системным процессом System (PID 4, обычно IIS/HTTP.sys), а не gateway.exe. Остановите службу и запустите сервер снова.",
+		},
+	},
 }

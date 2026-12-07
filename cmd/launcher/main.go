@@ -42,8 +42,9 @@ type app struct {
 	panelURL string
 	admin    http.Handler
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx             context.Context
+	cancel          context.CancelFunc
+	externalManaged bool
 
 	runErrMu sync.RWMutex
 	runErr   string
@@ -71,6 +72,9 @@ type logger interface {
 func main() {
 	configPath := flag.String("config", "config.yaml", "配置文件路径")
 	panelAddr := flag.String("panel-addr", "127.0.0.1:9500", "控制面板监听地址（仅本机）")
+	binDirFlag := flag.String("bin-dir", "", "服务端可执行文件目录（留空则使用 launcher 同目录）")
+	noAutostart := flag.Bool("no-autostart", false, "启动时不自动拉起服务端进程（由外部管理器托管时使用）")
+	noBrowser := flag.Bool("no-browser", false, "启动时不自动打开浏览器面板")
 	flag.Parse()
 
 	if workDir := resolveWorkDir(*configPath); workDir != "" {
@@ -93,7 +97,8 @@ func main() {
 	a := &app{
 		cfg: cfg, cfgPath: *configPath, log: panelLogger{f: launcherLog},
 		ctx: appCtx, cancel: appCancel,
-		trayColor: 3, trayTip: "RF4 本地服务控制中心",
+		externalManaged: *noAutostart,
+		trayColor:       3, trayTip: "RF4 本地服务控制中心",
 		updates: updatecheck.New(updatecheck.DefaultSources, updateStateFile),
 	}
 	a.admin, err = newAdminProxy(cfg)
@@ -144,9 +149,14 @@ func main() {
 	a.panelURL = "http://" + normalizeLocal(ln.Addr().String())
 	go func() { _ = http.Serve(ln, mux) }()
 	go a.runUpdateChecks()
-	openBrowser(a.panelURL)
+	if !*noBrowser {
+		openBrowser(a.panelURL)
+	}
 
-	binDir := filepath.Dir(mustExePath())
+	binDir := strings.TrimSpace(*binDirFlag)
+	if binDir == "" {
+		binDir = filepath.Dir(mustExePath())
+	}
 	a.sup = newSupervisor(binDir, *configPath, "logs", launcherLog)
 	a.sup.SetStateCallback(func() {
 		defer func() {
@@ -156,17 +166,21 @@ func main() {
 		}()
 		updateTrayIcon(a)
 	})
-	if err := hostsRestore(hostsFilePath()); err != nil {
-		a.log.Warn("清理上次 hosts 遗留状态失败: " + err.Error())
+	if !*noAutostart {
+		if err := hostsRestore(hostsFilePath()); err != nil {
+			a.log.Warn("清理上次 hosts 遗留状态失败: " + err.Error())
+		}
 	}
 	go a.trackBuildIdentity()
-	go a.startAll()
+	if !*noAutostart {
+		go a.startAll()
+	}
 
 	systray.Run(a.onTrayReady, func() {
 		a.sup.StopAll()
 		defer a.sup.Close()
 		a.cancel()
-		if a.cfg.Launcher.HostsSwitch {
+		if !a.externalManaged && a.cfg.Launcher.HostsSwitch {
 			if err := hostsRestore(hostsFilePath()); err != nil {
 				a.log.Error("hosts 还原失败: " + err.Error())
 			} else {
@@ -350,7 +364,7 @@ func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
 			lastErr = a.sup.LastError()
 		}
 	}
-	adminReady := processRunning(procs, "admin")
+	adminReady := processRunning(procs, "admin") || a.externalManaged
 	gamePath, gameRegion := a.gameState()
 	var update *updatecheck.Result
 	if a.updates != nil {
@@ -405,7 +419,7 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"admin": "/admin/", "admin_user": adminUser, "host": r.Host,
-		"ready": processRunning(procs, "admin"),
+		"ready": processRunning(procs, "admin") || a.externalManaged,
 	})
 }
 
@@ -487,7 +501,7 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 }
 
 func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request) {
-	if a.sup == nil || !processRunning(a.sup.Status(), "admin") {
+	if !a.externalManaged && (a.sup == nil || !processRunning(a.sup.Status(), "admin")) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>管理后台未就绪</title><style>body{background:#09111d;color:#e8f0f8;font:15px/1.7 "Segoe UI",sans-serif;padding:48px}</style><h2>管理后台尚未就绪</h2><p>请返回“运行控制”查看 admin.exe 的状态并重试。</p>`)

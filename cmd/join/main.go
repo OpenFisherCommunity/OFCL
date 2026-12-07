@@ -33,16 +33,18 @@ import (
 
 type config struct {
 	// Host/Port 只来自本次运行时解析，不写入 join.json；旧文件中的同名字段继续忽略。
-	Host      string `json:"-"`
-	Port      int    `json:"-"`
-	Server    string `json:"server,omitempty"`
-	Account   string `json:"account,omitempty"`
-	ConfigURL string `json:"config_url,omitempty"`
-	ConfigKey string `json:"config_key,omitempty"`
-	Cert      string `json:"cert"`
-	GamePath  string `json:"game_path"`
-	Region    string `json:"region"`
-	Language  string `json:"language,omitempty"`
+	Host        string `json:"-"`
+	Port        int    `json:"-"`
+	Server      string `json:"server,omitempty"`
+	Account     string `json:"account,omitempty"`
+	ConfigURL   string `json:"config_url,omitempty"`
+	ConfigKey   string `json:"config_key,omitempty"`
+	Cert        string `json:"cert"`
+	GamePath    string `json:"game_path"`
+	Region      string `json:"region"`
+	Language    string `json:"language,omitempty"`
+	Theme       string `json:"theme,omitempty"`
+	AccentColor string `json:"accent_color,omitempty"`
 
 	// 以下字段仅用于区分本地持久化值与本次远程/命令行结果，不参与 JSON 序列化。
 	certPEM            []byte
@@ -128,6 +130,8 @@ func loadConfigAt(path, exe string) (config, string) {
 				cfg.Cert, cfg.localCert, cfg.certFromLocal = raw.Cert, raw.Cert, true
 			}
 			cfg.Language = joini18n.Normalize(raw.Language)
+			cfg.Theme = normalizeThemeID(raw.Theme)
+			cfg.AccentColor = normalizeHexColor(raw.AccentColor)
 		}
 	}
 	if !filepath.IsAbs(cfg.Cert) {
@@ -918,6 +922,12 @@ func main() {
 		logf("配置: 游戏=%q 区域=%s 证书=%s", cfg.GamePath, cfg.Region, cfg.Cert)
 	}
 	var session launcherSession
+	var localServer *serverManager
+	defer func() {
+		if localServer != nil {
+			localServer.Close()
+		}
+	}()
 	if !dryRun {
 		started := time.Now()
 		dialog, ok := promptConfig(resolved, localCfg, overrides)
@@ -925,7 +935,7 @@ func main() {
 			logf("用户关闭配置窗口，退出（窗口存活 %dms）", time.Since(started).Milliseconds())
 			return
 		}
-		resolved, cfg, cfgPath, session = dialog.Resolved, dialog.Resolved.Config, dialog.Resolved.Path, dialog.Session
+		resolved, cfg, cfgPath, session, localServer = dialog.Resolved, dialog.Resolved.Config, dialog.Resolved.Path, dialog.Session, dialog.Server
 		logf("用户确认登录与配置: 服务器=%s 账号=%s 游戏=%q（窗口存活 %dms）", cfg.Host, cfg.Account, cfg.GamePath, time.Since(started).Milliseconds())
 	}
 	host, port := cfg.Host, cfg.Port
@@ -1171,11 +1181,12 @@ func main() {
 		waitCh <- cmd.Wait()
 	}()
 	exited, exitCode, handoff := monitorGameStartup(cmd, waitCh, 3*time.Second, gameRunning)
+	keepAlive := loginProxy != nil || (localServer != nil && localServer.HasManagedRunning())
 	switch {
 	case exited && handoff:
 		logf("原游戏进程 pid=%d 已由新进程接管运行（exit=%d）", cmd.Process.Pid, exitCode)
-		if loginProxy != nil {
-			logf("等待接管后的游戏进程退出（保持登录代理存活）")
+		if keepAlive {
+			logf("等待接管后的游戏进程退出（保持本机服务端与登录代理存活）")
 			for gameRunning() {
 				time.Sleep(time.Second)
 			}
@@ -1189,9 +1200,9 @@ func main() {
 		return
 	default:
 		logf("游戏进程运行正常（pid=%d，3 秒内未退出）", cmd.Process.Pid)
-		if loginProxy != nil {
-			// 代理需要存活到游戏退出。
-			logf("等待游戏退出（保持登录代理存活）")
+		if keepAlive {
+			// 代理或本地受管服务端需要存活到游戏退出。
+			logf("等待游戏退出（保持本机服务端与登录代理存活）")
 			waitErr := <-waitCh
 			logf("游戏退出: %v", waitErr)
 		} else {

@@ -75,3 +75,53 @@ func TestDialogLanguageButtonFitsHeader(t *testing.T) {
 		t.Fatalf("title overlaps language button: title=%+v language=%+v", l.title, l.language)
 	}
 }
+
+func TestDialogLanguageDropdownSelectPersists(t *testing.T) {
+	old := currentJoinLanguage()
+	t.Cleanup(func() { setJoinLanguage(old) })
+	setJoinLanguage("zh")
+
+	dir := t.TempDir()
+	d := &joinDialog{
+		path:   filepath.Join(dir, "join.json"),
+		base:   config{Cert: "server.crt", Region: "CN", Language: "zh"},
+		local:  config{Cert: "server.crt", Region: "CN", Language: "zh"},
+		result: runtimeConfig{Config: config{Cert: "server.crt", Region: "CN", Language: "zh"}},
+		lang:   "zh",
+		scale:  1.0,
+	}
+
+	d.selectLanguage("ja")
+	if d.lang != "ja" || currentJoinLanguage() != "ja" {
+		t.Fatalf("after selectLanguage(ja): dialog=%q global=%q", d.lang, currentJoinLanguage())
+	}
+	loaded, _ := loadConfigAt(d.path, dir)
+	if loaded.Language != "ja" {
+		t.Fatalf("persisted language=%q, want ja", loaded.Language)
+	}
+
+	d.selectLanguage("fr")
+	if d.lang != "fr" || currentJoinLanguage() != "fr" {
+		t.Fatalf("after selectLanguage(fr): dialog=%q global=%q", d.lang, currentJoinLanguage())
+	}
+	loaded, _ = loadConfigAt(d.path, dir)
+	if loaded.Language != "fr" {
+		t.Fatalf("persisted language=%q, want fr", loaded.Language)
+	}
+
+	// 验证展开下拉菜单后 layout 选项与非空区域无误
+	l := d.layout(dialogWidth, dialogHeight)
+	if l.langMenu.W <= 0 || l.langMenu.H <= 0 || len(l.langOptions) != 5 {
+		t.Fatalf("invalid language dropdown geometry: menu=%+v opts=%d", l.langMenu, len(l.langOptions))
+	}
+
+	// 验证启动台底部常驻提示文案在非中文语言下已正确翻译
+	const noteSrc = "服务器地址可填本机、局域网或公网；密码只用于本次登录，不落盘。"
+	for _, lang := range []string{"en", "ja", "fr", "ru"} {
+		setJoinLanguage(lang)
+		got := joinText(noteSrc)
+		if got == "" || got == noteSrc {
+			t.Fatalf("lang=%s 未翻译提示文案: %q", lang, got)
+		}
+	}
+}

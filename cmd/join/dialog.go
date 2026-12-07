@@ -52,6 +52,8 @@ const (
 	wmAppPasteDone    = 0x8006 // WM_APP+6：后台读取剪贴板完成
 	wmAppDiagnoseDone = 0x8007 // WM_APP+7：后台连接诊断完成
 	wmAppFixDone      = 0x8008 // WM_APP+8：后台一键修复完成
+	wmAppServerDone   = 0x8009 // WM_APP+9：后台服务端组件操作完成
+	wmAppStatusTick   = 0x800A // WM_APP+10：后台进程快照刷新完成
 	wmKeyDown         = 0x0100
 	wmKeyUp           = 0x0101
 	wmChar            = 0x0102
@@ -83,7 +85,8 @@ const (
 	idtimerAnim  = 1
 	idtimerCaret = 2
 	// idtimerSave 是输入防抖保存：用户停手约 1 秒后把服务器/账号/目录写回 join.json。
-	idtimerSave = 3
+	idtimerSave   = 3
+	idtimerStatus = 4
 
 	tmeLeave = 0x00000002
 
@@ -121,19 +124,84 @@ const (
 	targetRestore    = 7
 	targetStart      = 8
 	targetDiagnose   = 9
-	targetDiagBack   = 10
-	targetDiagRerun  = 11
-	targetDiagReport = 12
-	targetDiagFix    = 13
-	targetModeLocal  = 14
-	targetModeLAN    = 15
-	targetLanguage   = 16
+	targetDiagRerun  = 10
+	targetDiagReport = 11
+	targetDiagFix    = 12
+	targetModeLocal  = 13
+	targetModeLAN    = 14
+	targetLanguage   = 15
+
+	// 左侧 Tab 菜单与顶部状态栏跳转。
+	targetTabLaunch   = 16
+	targetTabServer   = 17
+	targetTabDiagnose = 18
+	targetTabAccount  = 19
+	targetTopStatus   = 20
+	targetGoServer    = 21
+
+	// 服务端管理页操作（全局 + 5 个组件）。
+	targetServerStart   = 22
+	targetServerStop    = 23
+	targetServerRestart = 24
+	targetServerRefresh = 25
+	targetServerLogs    = 26
+	targetOpenAdmin     = 27
+	targetOpenLauncher  = 28
+	targetCompPrimary0  = 29 // seed.exe 初始化
+	targetCompPrimary1  = 30 // gameserver.exe 启动/停止
+	targetCompPrimary2  = 31 // gateway.exe 启动/停止
+	targetCompPrimary3  = 32 // admin.exe 启动/停止
+	targetCompPrimary4  = 33 // launcher.exe 启动/停止
+	targetCompRestart1  = 34 // gameserver.exe 重启
+	targetCompRestart2  = 35 // gateway.exe 重启
+	targetCompRestart3  = 36 // admin.exe 重启
+
+	// 账号说明页返回启动台 & 一键还原页 & 语言下拉选项 & 主题设置。
+	targetAccountGoLaunch = 37
+	targetAccountAdmin    = 38
+	targetTabRestore      = 39
+	targetLangOpt0        = 40
+	targetLangOpt1        = 41
+	targetLangOpt2        = 42
+	targetLangOpt3        = 43
+	targetLangOpt4        = 44
+	targetTabTheme        = 45
+	targetThemePreset0    = 46
+	targetThemePreset1    = 47
+	targetThemePreset2    = 48
+	targetThemePreset3    = 49
+	targetThemePreset4    = 50
+	targetThemePreset5    = 51
+	targetAccentSwatch0   = 52
+	targetAccentSwatch1   = 53
+	targetAccentSwatch2   = 54
+	targetAccentSwatch3   = 55
+	targetAccentSwatch4   = 56
+	targetAccentSwatch5   = 57
+	targetAccentSwatch6   = 58
+	targetAccentSwatch7   = 59
+	targetAccentCustom    = 60
+	targetThemeReset      = 61
+
+	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
+	targetCount = 62
+
+	tabLaunch   = 0
+	tabServer   = 1
+	tabDiagnose = 2
+	tabRestore  = 3
+	tabTheme    = 4
+	tabAccount  = 5
 
 	connModeLocal = 0
 	connModeLAN   = 1
 
-	dialogWidth  = 880
-	dialogHeight = 556
+	dialogWidth  = 1120
+	dialogHeight = 740
+
+	sidebarWidth = 224
+	topBarHeight = 58
+	footerHeight = 66
 
 	openSourceNotice = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
 
@@ -143,39 +211,52 @@ const (
 	pixelOffsetHighQuality = 2
 )
 
-// 配色（ARGB）：对齐 Windows 11 Fluent 深色的中性层级 + 单一强调色。
-// 层级靠"色阶"而不是投影表达——界面里没有一处 CSS 式阴影。
-const (
-	colBgTop      = 0xFF212227 // 窗口底：比卡片略亮，保证层次从上到下递减
-	colBgBottom   = 0xFF18191C
-	colBorder     = 0xFF34363C // 窗口外描边（1px）
-	colCardBg     = 0xFF202126 // 状态面板
-	colCardBorder = 0xFF303238
-	colDivider    = 0xFF2C2E33
+// preferredHeight 返回窗口高度（DIP 逻辑值）。Tab 布局下四页共用同一尺寸，切换标签不跳动。
+func (d *joinDialog) preferredHeight() int32 {
+	return dialogHeight
+}
 
-	colAccent   = 0xFF5CC8FF // 强调色：Windows 深色主题的高亮蓝
-	colAccentHi = 0xFF86D8FF
-	colAccentLo = 0xFF45B4EA
-	colOnAccent = 0xFF06151E // 强调色上的文字/图标：深色而非白色
+// 配色（ARGB）：默认采用深邃翡翠暗色主题，运行时可通过 applyTheme 切换。
+var (
+	colSidebarBg  uint32 = 0xFF0C1118
+	colTopBarBg   uint32 = 0xFF0E141D
+	colBgTop      uint32 = 0xFF0F141D
+	colBgBottom   uint32 = 0xFF0B0F17
+	colBorder     uint32 = 0xFF1E2633
+	colCardBg     uint32 = 0xFF141B25
+	colCardBorder uint32 = 0xFF222C3B
+	colDivider    uint32 = 0xFF1D2533
+	colMenuBg     uint32 = 0xFF151E2A
 
-	colText      = 0xFFF2F3F5
-	colTextMuted = 0xFFA0A6AE
-	colHint      = 0xFF767C86
+	colAccent   uint32 = 0xFF2FD48A
+	colAccentHi uint32 = 0xFF5FE5AC
+	colAccentLo uint32 = 0xFF22B573
+	colOnAccent uint32 = 0xFF04150D
 
-	colInputBg     = 0xFF26272B // 比窗口底色亮一档，读作"可输入"
-	colFieldBorder = 0xFF3A3C42
-	colPlaceholder = 0xFF676D76
+	colText      uint32 = 0xFFE7ECF2
+	colTextMuted uint32 = 0xFF96A2B2
+	colHint      uint32 = 0xFF6C7A8C
 
-	colSecText   = 0xFFE9EAEC
-	colSecBorder = 0xFF3A3C42
-	colSecHover  = 0xFF2B2D31
+	colInputBg     uint32 = 0xFF0E141B
+	colFieldBorder uint32 = 0xFF2A3542
+	colPlaceholder uint32 = 0xFF5F6D7E
 
-	colError        = 0xFFFF99A4 // Fluent 深色错误色，避免刺眼的正红
-	colWarn         = 0xFFFFC857
-	colOk           = 0xFF6CCB5F
-	colInfo         = colAccent
-	colDisabledFill = 0xFF2E3035
-	colDisabledText = 0xFF71767E
+	colSecText   uint32 = 0xFFE7ECF2
+	colSecBorder uint32 = 0xFF2A3542
+	colSecHover  uint32 = 0xFF1A222C
+
+	colHoverBase  uint32 = 0xFFFFFFFF
+	colChipBg     uint32 = 0x1FFFFFFF
+	colCloseHover uint32 = 0xFF3A3C42
+	colClosePress uint32 = 0xFF45484F
+	colFlagBorder uint32 = 0x48FFFFFF
+
+	colError        uint32 = 0xFFFF6E7A
+	colWarn         uint32 = 0xFFE0A743
+	colOk           uint32 = 0xFF2FD48A
+	colInfo         uint32 = 0xFF4CB3D4
+	colDisabledFill uint32 = 0xFF1A222C
+	colDisabledText uint32 = 0xFF5F6D7E
 )
 
 // 按钮形态。
@@ -809,43 +890,93 @@ func (f *inputField) ensureGlyphs(g *gfx, font uintptr, scale float32) {
 // ---------------------------------------------------------------------------
 
 type dialogLayout struct {
-	badge, title, subtitle, close rectF
-	language                      rectF
+	// 左侧边栏
+	sidebar                  rectF
+	badge, title, subtitle   rectF
+	tabs                     [6]rectF
+	sidebarMode, sidebarPerm rectF
 
+	// 顶部栏
+	topBar        rectF
+	modeSwitch    rectF
+	modeLocal     rectF
+	modeLAN       rectF
+	topStatusArea rectF
+	language      rectF
+	langMenu      rectF
+	langOptions   [5]rectF
+	close         rectF
+
+	// 启动台 Tab
+	heroCard                     rectF
+	stepCircles                  [3]rectF
+	stepLabels                   [3]rectF
+	start                        rectF
+	formCard                     rectF
 	serverLabel, serverField     rectF
-	modeSwitch                   rectF
-	modeLocal, modeLAN           rectF
 	accountLabel, accountField   rectF
 	passwordLabel, passwordField rectF
 	gameLabel, gameField         rectF
 	auto                         rectF
 	note                         rectF
+	statusCard                   rectF
+	statusTitle                  rectF
+	statusRow                    rectF
+	statusDivider                rectF
+	statusLabels                 [3]rectF
+	statusValues                 [3]rectF
+	statusDivider2               rectF
+	statusServices               [4]rectF
+	goServer                     rectF
+	openSource                   rectF
+	login                        rectF
 
-	statusCard     rectF
-	statusTitle    rectF
-	statusRow      rectF
-	statusDivider  rectF
-	statusLabels   [3]rectF
-	statusValues   [3]rectF
-	statusDivider2 rectF
-	stepCircles    [3]rectF
-	stepLabels     [3]rectF
+	// 服务器管理 Tab
+	serverHeaderCard                       rectF
+	serverStart, serverStop, serverRestart rectF
+	compCards                              [5]rectF
+	compPrimary                            [5]rectF // seed/gameserver/gateway/admin/launcher 主按钮（初始化 或 启动/停止）
+	compRestart                            [5]rectF // 1..3 (gameserver/gateway/admin) 重启按钮
+	openAdmin                              rectF    // admin 卡片「打开后台」
+	openLauncher                           rectF    // launcher 卡片「打开面板」
+	serverNoteRect                         rectF
+	serverRefresh                          rectF
+	serverLogs                             rectF
+	serverToDiag                           rectF
 
-	openSource rectF
-
-	restore, diagnose, login, start rectF
-
+	// 连接诊断 Tab
 	diagSummaryCard rectF
 	diagRows        [7]rectF
-	diagBack        rectF
 	diagRerun       rectF
 	diagReport      rectF
 	diagFix         rectF
+
+	// 一键还原官方配置 Tab
+	restoreCards     [3]rectF
+	restoreToDiag    rectF
+	restoreGoLaunch  rectF
+	restoreActionBtn rectF
+
+	// 主题设置 Tab
+	themeHeaderCard  rectF
+	themePresets     [6]rectF
+	themeAccentCard  rectF
+	accentSwatches   [8]rectF
+	accentCustomBtn  rectF
+	themePreviewCard rectF
+	themeResetBtn    rectF
+	themeGoLaunch    rectF
+
+	// 账号与说明 Tab
+	accountCards    [4]rectF
+	accountAdmin    rectF
+	accountGoLaunch rectF
 }
 
 type dialogResult struct {
 	Resolved runtimeConfig
 	Session  launcherSession
+	Server   *serverManager
 }
 
 type loginTaskResult struct {
@@ -900,12 +1031,15 @@ type joinDialog struct {
 	errField int
 	infoText string
 
-	hover     [17]float32 // 按 target 索引
+	hover     [targetCount]float32 // 按 target 索引
 	focusAnim [4]float32
 
-	hoverTarget [17]bool
-	pressBtn    int
-	lang        string
+	hoverTarget  [targetCount]bool
+	pressBtn     int
+	lang         string
+	langMenuOpen bool
+	themeID      string
+	accentColor  string
 
 	caretOn bool
 
@@ -945,7 +1079,10 @@ type joinDialog struct {
 	pasting     bool
 	diagnosing  bool
 	fixing      bool
-	diagView    bool
+	activeTab   int
+	elevated    bool
+	statusTimer bool
+	statusBusy  bool
 	initPending bool
 
 	// 后台任务结果（goroutine 写，UI 线程在对应 WM_APP 消息里读）。
@@ -969,10 +1106,12 @@ type joinDialog struct {
 	brandBitmap uintptr
 
 	// 一键还原需要提权（UAC）和写 hosts，放到后台执行，避免阻塞窗口消息循环。
-	restoring   bool
-	restoreMu   sync.Mutex
-	restoreInfo []string
-	restoreErr  string
+	restoring          bool
+	restoreMu          sync.Mutex
+	restoreInfo        []string
+	restoreErr         string
+	lastRestoreSummary []string
+	lastRestoreErr     string
 
 	// 用户输入自动保存：防抖写回 join.json（只写服务器/账号/游戏目录）。
 	saveTimer     bool
@@ -983,7 +1122,27 @@ type joinDialog struct {
 	noteCacheText  string
 	noteCacheWidth float32
 	noteCacheLines []string
+
+	// server 管理同目录下的 rf4ss 服务端组件（seed/gameserver/gateway/admin）。
+	// 目标服务器是本机时，登录前用它做「服务器启动前置」。为 nil 表示不管理
+	// 服务端（例如测试或非完整包场景）。
+	server *serverManager
+
+	// serverBusy 表示正在做启动/停止/重启，避免用户连点导致重复拉起。
+	// serverMu 保护 serverBusy 与 serverNote/serverErr：后台 goroutine 写、
+	// UI 线程读，不能只靠 serverBusy 的裸读写。
+	serverMu   sync.Mutex
+	serverBusy bool
+	serverNote string // 组件操作的结果提示
+	serverErr  bool   // serverNote 是否为错误
 }
+
+// 服务端组件卡片上的操作种类。
+const (
+	serverActionStart = iota
+	serverActionStop
+	serverActionRestart
+)
 
 func (d *joinDialog) dip(v float32) float32 { return v * d.scale }
 
@@ -1005,88 +1164,215 @@ func (d *joinDialog) freeFonts() {
 	}
 }
 
-// layout 用 DIP 计算全部命中区域。整窗固定尺寸，分三段：
-// 标题栏（品牌标 + 标题 + 关闭）、主体（左侧单列连接表单 / 右侧状态面板）、页脚（操作）。
+// layout 用 DIP 计算全部命中区域：左侧固定 Tab 导航栏 + 顶部状态条 + 当前 Tab 主体 + 页脚。
 func (d *joinDialog) layout(w, h float32) dialogLayout {
 	var l dialogLayout
-	margin := d.dip(28)
+	sbW := d.dip(sidebarWidth)
+	topH := d.dip(topBarHeight)
+	footH := d.dip(footerHeight)
 
-	l.badge = rectF{margin, d.dip(14), d.dip(40), d.dip(40)}
-	l.title = rectF{margin + d.dip(54), d.dip(11), w - margin - d.dip(286), d.dip(30)}
-	l.subtitle = rectF{margin + d.dip(54), d.dip(42), w - margin - d.dip(286), d.dip(18)}
-	l.language = rectF{w - margin - d.dip(172), d.dip(10), d.dip(122), d.dip(32)}
-	l.close = rectF{w - d.dip(50), d.dip(10), d.dip(40), d.dip(32)}
+	// 左侧导航栏
+	l.sidebar = rectF{0, 0, sbW, h}
+	l.badge = rectF{d.dip(18), d.dip(13), d.dip(36), d.dip(36)}
+	l.title = rectF{d.dip(62), d.dip(12), sbW - d.dip(72), d.dip(20)}
+	l.subtitle = rectF{d.dip(62), d.dip(34), sbW - d.dip(72), d.dip(16)}
 
-	bodyTop := d.dip(96)
-	statusW := d.dip(268)
-	leftW := w - margin*2 - statusW - d.dip(24)
+	tabY := d.dip(78)
+	tabH := d.dip(54)
+	tabGap := d.dip(8)
+	for i := 0; i < len(l.tabs); i++ {
+		l.tabs[i] = rectF{d.dip(12), tabY + float32(i)*(tabH+tabGap), sbW - d.dip(24), tabH}
+	}
+	l.sidebarMode = rectF{d.dip(16), h - d.dip(76), sbW - d.dip(32), d.dip(22)}
+	l.sidebarPerm = rectF{d.dip(16), h - d.dip(46), sbW - d.dip(32), d.dip(22)}
 
-	// 左侧：服务器独占一行，账号/密码并排，游戏目录带"浏览…"。
-	modeW, modeH := d.dip(148), d.dip(22)
-	l.serverLabel = rectF{margin, bodyTop, leftW - modeW - d.dip(12), d.dip(16)}
-	l.modeSwitch = rectF{margin + leftW - modeW, bodyTop - d.dip(6), modeW, modeH}
-	halfMode := modeW / 2
-	l.modeLocal = rectF{l.modeSwitch.X, l.modeSwitch.Y, halfMode, modeH}
-	l.modeLAN = rectF{l.modeSwitch.X + halfMode, l.modeSwitch.Y, modeW - halfMode, modeH}
-	l.serverField = rectF{margin, bodyTop + d.dip(20), leftW, d.dip(46)}
+	// 顶部栏
+	contentX := sbW + d.dip(24)
+	contentW := w - contentX - d.dip(24)
+	l.topBar = rectF{sbW, 0, w - sbW, topH}
+	l.modeSwitch = rectF{contentX, d.dip(14), d.dip(144), d.dip(30)}
+	halfMode := l.modeSwitch.W / 2
+	l.modeLocal = rectF{l.modeSwitch.X, l.modeSwitch.Y, halfMode, l.modeSwitch.H}
+	l.modeLAN = rectF{l.modeSwitch.X + halfMode, l.modeSwitch.Y, l.modeSwitch.W - halfMode, l.modeSwitch.H}
 
-	half := (leftW - d.dip(16)) / 2
-	l.accountLabel = rectF{margin, bodyTop + d.dip(92), half, d.dip(16)}
-	l.accountField = rectF{margin, bodyTop + d.dip(112), half, d.dip(46)}
-	l.passwordLabel = rectF{margin + half + d.dip(16), bodyTop + d.dip(92), half, d.dip(16)}
-	l.passwordField = rectF{margin + half + d.dip(16), bodyTop + d.dip(112), half, d.dip(46)}
+	l.close = rectF{w - d.dip(50), d.dip(14), d.dip(38), d.dip(30)}
+	l.language = rectF{l.close.X - d.dip(10) - d.dip(142), d.dip(14), d.dip(142), d.dip(30)}
+	menuW := d.dip(172)
+	menuItemH := d.dip(36)
+	l.langMenu = rectF{l.language.X + l.language.W - menuW, l.language.Y + l.language.H + d.dip(6), menuW, d.dip(12) + float32(len(l.langOptions))*menuItemH}
+	for i := 0; i < len(l.langOptions); i++ {
+		l.langOptions[i] = rectF{l.langMenu.X + d.dip(6), l.langMenu.Y + d.dip(6) + float32(i)*menuItemH, l.langMenu.W - d.dip(12), menuItemH - d.dip(2)}
+	}
+	statusX := l.modeSwitch.X + l.modeSwitch.W + d.dip(14)
+	statusW := l.language.X - d.dip(12) - statusX
+	if statusW < 0 {
+		statusW = 0
+	}
+	l.topStatusArea = rectF{statusX, d.dip(14), statusW, d.dip(30)}
 
-	browseW := d.dip(112)
-	l.gameLabel = rectF{margin, bodyTop + d.dip(178), leftW, d.dip(16)}
-	l.gameField = rectF{margin, bodyTop + d.dip(198), leftW - browseW - d.dip(12), d.dip(46)}
-	l.auto = rectF{margin + leftW - browseW, bodyTop + d.dip(198), browseW, d.dip(46)}
+	bodyTop := topH + d.dip(16)
+	footerBtn := h - footH + d.dip(14)
+	btnH := d.dip(38)
 
-	// 提示/错误槽位：始终占位，出现文案时布局不跳动。
-	l.note = rectF{margin, bodyTop + d.dip(268), leftW, d.dip(52)}
+	// ---- Tab 0: 启动台 ----
+	l.heroCard = rectF{contentX, bodyTop, contentW, d.dip(84)}
+	startW := d.dip(228)
+	l.start = rectF{l.heroCard.X + l.heroCard.W - d.dip(18) - startW, l.heroCard.Y + d.dip(21), startW, d.dip(42)}
+	stepX := l.heroCard.X + d.dip(20)
+	stepSpan := (l.start.X - d.dip(20) - stepX) / 3
+	if stepSpan < d.dip(140) {
+		stepSpan = d.dip(140)
+	}
+	for i := 0; i < 3; i++ {
+		sx := stepX + float32(i)*stepSpan
+		l.stepCircles[i] = rectF{sx, l.heroCard.Y + d.dip(49), d.dip(18), d.dip(18)}
+		l.stepLabels[i] = rectF{sx + d.dip(24), l.heroCard.Y + d.dip(48), stepSpan - d.dip(30), d.dip(20)}
+	}
 
-	// 右侧状态面板：与左侧提示槽底部对齐。
-	l.statusCard = rectF{w - margin - statusW, bodyTop, statusW, d.dip(320)}
+	row2Y := l.heroCard.Y + l.heroCard.H + d.dip(16)
+	statusWCard := d.dip(292)
+	formW := contentW - statusWCard - d.dip(16)
+	cardH := d.dip(424)
+	l.formCard = rectF{contentX, row2Y, formW, cardH}
+
+	fx := l.formCard.X + d.dip(22)
+	fw := l.formCard.W - d.dip(44)
+	l.serverLabel = rectF{fx, row2Y + d.dip(20), fw, d.dip(16)}
+	l.serverField = rectF{fx, row2Y + d.dip(42), fw, d.dip(42)}
+
+	half := (fw - d.dip(16)) / 2
+	l.accountLabel = rectF{fx, row2Y + d.dip(104), half, d.dip(16)}
+	l.accountField = rectF{fx, row2Y + d.dip(126), half, d.dip(42)}
+	l.passwordLabel = rectF{fx + half + d.dip(16), row2Y + d.dip(104), half, d.dip(16)}
+	l.passwordField = rectF{fx + half + d.dip(16), row2Y + d.dip(126), half, d.dip(42)}
+
+	browseW := d.dip(108)
+	l.gameLabel = rectF{fx, row2Y + d.dip(188), fw, d.dip(16)}
+	l.gameField = rectF{fx, row2Y + d.dip(210), fw - browseW - d.dip(12), d.dip(42)}
+	l.auto = rectF{fx + fw - browseW, row2Y + d.dip(210), browseW, d.dip(42)}
+
+	l.note = rectF{fx, row2Y + d.dip(274), fw, d.dip(126)}
+
+	l.statusCard = rectF{contentX + formW + d.dip(16), row2Y, statusWCard, cardH}
 	cx := l.statusCard.X + d.dip(20)
 	innerW := l.statusCard.W - d.dip(40)
-	cy := l.statusCard.Y
-	l.statusTitle = rectF{cx, cy + d.dip(18), innerW, d.dip(18)}
-	l.statusRow = rectF{cx, cy + d.dip(46), innerW, d.dip(22)}
-	l.statusDivider = rectF{cx, cy + d.dip(80), innerW, d.scale}
+	l.statusTitle = rectF{cx, row2Y + d.dip(18), innerW, d.dip(20)}
+	l.statusRow = rectF{cx, row2Y + d.dip(46), innerW, d.dip(20)}
+	l.statusDivider = rectF{cx, row2Y + d.dip(78), innerW, d.scale}
 	for i := 0; i < 3; i++ {
-		l.statusLabels[i] = rectF{cx, cy + d.dip(90) + float32(i)*d.dip(44), innerW, d.dip(14)}
-		l.statusValues[i] = rectF{cx, cy + d.dip(106) + float32(i)*d.dip(44), innerW, d.dip(22)}
+		l.statusLabels[i] = rectF{cx, row2Y + d.dip(90) + float32(i)*d.dip(48), innerW, d.dip(14)}
+		l.statusValues[i] = rectF{cx, row2Y + d.dip(108) + float32(i)*d.dip(48), innerW, d.dip(20)}
 	}
-	l.statusDivider2 = rectF{cx, cy + d.dip(226), innerW, d.scale}
-	for i := 0; i < 3; i++ {
-		l.stepCircles[i] = rectF{cx, cy + d.dip(240) + float32(i)*d.dip(24), d.dip(16), d.dip(16)}
-		l.stepLabels[i] = rectF{cx + d.dip(26), cy + d.dip(238) + float32(i)*d.dip(24), innerW - d.dip(26), d.dip(20)}
+	l.statusDivider2 = rectF{cx, row2Y + d.dip(238), innerW, d.scale}
+	for i := 0; i < 4; i++ {
+		l.statusServices[i] = rectF{cx, row2Y + d.dip(250) + float32(i)*d.dip(26), innerW, d.dip(22)}
 	}
+	l.goServer = rectF{cx, row2Y + cardH - d.dip(50), innerW, d.dip(34)}
 
-	l.openSource = rectF{margin, bodyTop + d.dip(334), w - margin*2, d.dip(36)}
+	l.openSource = rectF{contentX, row2Y + cardH + d.dip(16), contentW, d.dip(42)}
 
-	footerBtn := h - d.dip(57)
-	l.restore = rectF{margin, footerBtn, d.dip(190), d.dip(40)}
-	l.diagnose = rectF{l.restore.X + l.restore.W + d.dip(10), footerBtn, d.dip(108), d.dip(40)}
-	l.start = rectF{w - margin - d.dip(216), footerBtn, d.dip(216), d.dip(40)}
-	l.login = rectF{l.start.X - d.dip(12) - d.dip(104), footerBtn, d.dip(104), d.dip(40)}
+	l.login = rectF{contentX + contentW - d.dip(148), footerBtn, d.dip(148), btnH}
 
-	l.diagSummaryCard = rectF{margin, d.dip(86), w - margin*2, d.dip(72)}
+	// ---- Tab 1: 服务器管理（5 组件） ----
+	l.serverHeaderCard = rectF{contentX, bodyTop, contentW, d.dip(76)}
+	shBtnH := d.dip(34)
+	shBtnY := l.serverHeaderCard.Y + (l.serverHeaderCard.H-shBtnH)/2
+	shRight := l.serverHeaderCard.X + l.serverHeaderCard.W - d.dip(18)
+	l.serverRestart = rectF{shRight - d.dip(92), shBtnY, d.dip(92), shBtnH}
+	l.serverStop = rectF{l.serverRestart.X - d.dip(10) - d.dip(92), shBtnY, d.dip(92), shBtnH}
+	l.serverStart = rectF{l.serverStop.X - d.dip(10) - d.dip(124), shBtnY, d.dip(124), shBtnH}
+
+	compY := l.serverHeaderCard.Y + l.serverHeaderCard.H + d.dip(14)
+	compH := d.dip(76)
+	compGap := d.dip(10)
+	compBtnH := d.dip(32)
+	for i := 0; i < 5; i++ {
+		r := rectF{contentX, compY + float32(i)*(compH+compGap), contentW, compH}
+		l.compCards[i] = r
+		by := r.Y + (r.H-compBtnH)/2
+		right := r.X + r.W - d.dip(16)
+		switch i {
+		case 0: // seed.exe
+			l.compPrimary[0] = rectF{right - d.dip(116), by, d.dip(116), compBtnH}
+		case 1, 2: // gameserver.exe, gateway.exe
+			l.compRestart[i] = rectF{right - d.dip(76), by, d.dip(76), compBtnH}
+			l.compPrimary[i] = rectF{l.compRestart[i].X - d.dip(8) - d.dip(82), by, d.dip(82), compBtnH}
+		case 3: // admin.exe
+			l.compRestart[3] = rectF{right - d.dip(76), by, d.dip(76), compBtnH}
+			l.compPrimary[3] = rectF{l.compRestart[3].X - d.dip(8) - d.dip(82), by, d.dip(82), compBtnH}
+			l.openAdmin = rectF{l.compPrimary[3].X - d.dip(8) - d.dip(96), by, d.dip(96), compBtnH}
+		case 4: // launcher.exe
+			l.compPrimary[4] = rectF{right - d.dip(82), by, d.dip(82), compBtnH}
+			l.openLauncher = rectF{l.compPrimary[4].X - d.dip(8) - d.dip(96), by, d.dip(96), compBtnH}
+		}
+	}
+	l.serverNoteRect = rectF{contentX, compY + 5*compH + 4*compGap + d.dip(14), contentW, d.dip(60)}
+	l.serverRefresh = rectF{contentX, footerBtn, d.dip(124), btnH}
+	l.serverLogs = rectF{l.serverRefresh.X + l.serverRefresh.W + d.dip(12), footerBtn, d.dip(140), btnH}
+	l.serverToDiag = rectF{contentX + contentW - d.dip(160), footerBtn, d.dip(160), btnH}
+
+	// ---- Tab 2: 连接诊断 ----
+	l.diagSummaryCard = rectF{contentX, bodyTop, contentW, d.dip(76)}
 	diagRowCount := 6
 	if d.diagSummary != nil && len(d.diagSummary.Checks) > 6 {
 		diagRowCount = 7
 	}
-	rowH, rowGap := d.dip(44), d.dip(6)
+	rowH, rowGap := d.dip(72), d.dip(10)
 	if diagRowCount > 6 {
-		rowH, rowGap = d.dip(38), d.dip(5)
+		rowH, rowGap = d.dip(62), d.dip(8)
 	}
-	rowY := d.dip(170)
+	rowY := l.diagSummaryCard.Y + l.diagSummaryCard.H + d.dip(14)
 	for i := 0; i < len(l.diagRows); i++ {
-		l.diagRows[i] = rectF{margin, rowY + float32(i)*(rowH+rowGap), w - margin*2, rowH}
+		l.diagRows[i] = rectF{contentX, rowY + float32(i)*(rowH+rowGap), contentW, rowH}
 	}
-	l.diagBack = rectF{margin, footerBtn, d.dip(92), d.dip(40)}
-	l.diagRerun = rectF{l.diagBack.X + l.diagBack.W + d.dip(10), footerBtn, d.dip(108), d.dip(40)}
-	l.diagReport = rectF{l.diagRerun.X + l.diagRerun.W + d.dip(10), footerBtn, d.dip(108), d.dip(40)}
-	l.diagFix = rectF{w - margin - d.dip(216), footerBtn, d.dip(216), d.dip(40)}
+	l.diagRerun = rectF{contentX, footerBtn, d.dip(128), btnH}
+	l.diagReport = rectF{l.diagRerun.X + l.diagRerun.W + d.dip(12), footerBtn, d.dip(128), btnH}
+	l.diagFix = rectF{contentX + contentW - d.dip(216), footerBtn, d.dip(216), btnH}
+
+	// ---- Tab 3: 一键还原官方配置 ----
+	l.restoreCards[0] = rectF{contentX, bodyTop, contentW, d.dip(96)}
+	l.restoreCards[1] = rectF{contentX, bodyTop + d.dip(112), contentW, d.dip(220)}
+	l.restoreCards[2] = rectF{contentX, bodyTop + d.dip(348), contentW, d.dip(180)}
+	l.restoreToDiag = rectF{contentX, footerBtn, d.dip(156), btnH}
+	l.restoreActionBtn = rectF{contentX + contentW - d.dip(186), footerBtn, d.dip(186), btnH}
+	l.restoreGoLaunch = rectF{l.restoreActionBtn.X - d.dip(12) - d.dip(144), footerBtn, d.dip(144), btnH}
+
+	// ---- Tab 4: 主题设置 ----
+	l.themeHeaderCard = rectF{contentX, bodyTop, contentW, d.dip(266)}
+	gx := contentX + d.dip(18)
+	gw := contentW - d.dip(36)
+	gapX := d.dip(12)
+	gapY := d.dip(12)
+	pCardW := (gw - 2*gapX) / 3
+	pCardH := d.dip(92)
+	gridY := bodyTop + d.dip(54)
+	for i := 0; i < 6; i++ {
+		col := float32(i % 3)
+		row := float32(i / 3)
+		l.themePresets[i] = rectF{gx + col*(pCardW+gapX), gridY + row*(pCardH+gapY), pCardW, pCardH}
+	}
+	l.themeAccentCard = rectF{contentX, bodyTop + d.dip(280), contentW, d.dip(140)}
+	swSize := d.dip(38)
+	swGap := d.dip(14)
+	swX := l.themeAccentCard.X + d.dip(20)
+	swY := l.themeAccentCard.Y + d.dip(74)
+	for i := 0; i < len(l.accentSwatches); i++ {
+		l.accentSwatches[i] = rectF{swX + float32(i)*(swSize+swGap), swY, swSize, swSize}
+	}
+	l.accentCustomBtn = rectF{l.themeAccentCard.X + l.themeAccentCard.W - d.dip(20) - d.dip(148), swY, d.dip(148), swSize}
+	l.themePreviewCard = rectF{contentX, bodyTop + d.dip(434), contentW, d.dip(144)}
+	l.themeResetBtn = rectF{contentX, footerBtn, d.dip(148), btnH}
+	l.themeGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
+
+	// ---- Tab 5: 账号与说明 ----
+	ay := bodyTop
+	l.accountCards[0] = rectF{contentX, ay, contentW, d.dip(148)}
+	l.accountCards[1] = rectF{contentX, ay + d.dip(160), contentW, d.dip(144)}
+	l.accountCards[2] = rectF{contentX, ay + d.dip(316), contentW, d.dip(144)}
+	l.accountCards[3] = rectF{contentX, ay + d.dip(472), contentW, d.dip(108)}
+	l.accountGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
+	l.accountAdmin = rectF{l.accountGoLaunch.X - d.dip(12) - d.dip(146), footerBtn, d.dip(146), btnH}
+
 	return l
 }
 
@@ -1100,14 +1386,83 @@ func (d *joinDialog) currentLayout() dialogLayout {
 
 func (d *joinDialog) hitTarget(x, y float32) int {
 	l := d.currentLayout()
-	if d.diagView {
-		switch {
-		case l.close.contains(x, y):
-			return targetClose
-		case l.language.contains(x, y):
+	// 语言弹出菜单展开时优先截取点击，防止穿透到下层控件。
+	if d.langMenuOpen {
+		for i := 0; i < len(l.langOptions); i++ {
+			if l.langOptions[i].contains(x, y) {
+				return targetLangOpt0 + i
+			}
+		}
+		if l.language.contains(x, y) {
 			return targetLanguage
-		case l.diagBack.contains(x, y):
-			return targetDiagBack
+		}
+		return targetNone
+	}
+
+	// 共享导航与顶部栏
+	switch {
+	case l.close.contains(x, y):
+		return targetClose
+	case l.language.contains(x, y):
+		return targetLanguage
+	case l.modeLocal.contains(x, y):
+		return targetModeLocal
+	case l.modeLAN.contains(x, y):
+		return targetModeLAN
+	case l.topStatusArea.contains(x, y):
+		return targetTopStatus
+	case l.tabs[tabLaunch].contains(x, y):
+		return targetTabLaunch
+	case l.tabs[tabServer].contains(x, y):
+		return targetTabServer
+	case l.tabs[tabDiagnose].contains(x, y):
+		return targetTabDiagnose
+	case l.tabs[tabRestore].contains(x, y):
+		return targetTabRestore
+	case l.tabs[tabTheme].contains(x, y):
+		return targetTabTheme
+	case l.tabs[tabAccount].contains(x, y):
+		return targetTabAccount
+	}
+
+	switch d.activeTab {
+	case tabServer:
+		switch {
+		case l.serverStart.contains(x, y):
+			return targetServerStart
+		case l.serverStop.contains(x, y):
+			return targetServerStop
+		case l.serverRestart.contains(x, y):
+			return targetServerRestart
+		case l.compPrimary[0].contains(x, y):
+			return targetCompPrimary0
+		case l.compPrimary[1].contains(x, y):
+			return targetCompPrimary1
+		case l.compRestart[1].contains(x, y):
+			return targetCompRestart1
+		case l.compPrimary[2].contains(x, y):
+			return targetCompPrimary2
+		case l.compRestart[2].contains(x, y):
+			return targetCompRestart2
+		case l.openAdmin.contains(x, y):
+			return targetOpenAdmin
+		case l.compPrimary[3].contains(x, y):
+			return targetCompPrimary3
+		case l.compRestart[3].contains(x, y):
+			return targetCompRestart3
+		case l.openLauncher.contains(x, y):
+			return targetOpenLauncher
+		case l.compPrimary[4].contains(x, y):
+			return targetCompPrimary4
+		case l.serverRefresh.contains(x, y):
+			return targetServerRefresh
+		case l.serverLogs.contains(x, y):
+			return targetServerLogs
+		case l.serverToDiag.contains(x, y):
+			return targetDiagnose
+		}
+	case tabDiagnose:
+		switch {
 		case l.diagRerun.contains(x, y):
 			return targetDiagRerun
 		case l.diagReport.contains(x, y):
@@ -1115,35 +1470,60 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		case l.diagFix.contains(x, y):
 			return targetDiagFix
 		}
-		return targetNone
-	}
-	switch {
-	case l.close.contains(x, y):
-		return targetClose
-	case l.language.contains(x, y):
-		return targetLanguage
-	case l.login.contains(x, y):
-		return targetLogin
-	case l.auto.contains(x, y):
-		return targetAuto
-	case l.restore.contains(x, y):
-		return targetRestore
-	case l.diagnose.contains(x, y):
-		return targetDiagnose
-	case l.start.contains(x, y):
-		return targetStart
-	case l.modeLocal.contains(x, y):
-		return targetModeLocal
-	case l.modeLAN.contains(x, y):
-		return targetModeLAN
-	case l.serverField.contains(x, y):
-		return targetServer
-	case l.accountField.contains(x, y):
-		return targetAccount
-	case l.passwordField.contains(x, y):
-		return targetPassword
-	case l.gameField.contains(x, y):
-		return targetGame
+	case tabRestore:
+		switch {
+		case l.restoreToDiag.contains(x, y):
+			return targetTabDiagnose
+		case l.restoreGoLaunch.contains(x, y):
+			return targetAccountGoLaunch
+		case l.restoreActionBtn.contains(x, y):
+			return targetRestore
+		}
+	case tabTheme:
+		for i := 0; i < len(l.themePresets); i++ {
+			if l.themePresets[i].contains(x, y) {
+				return targetThemePreset0 + i
+			}
+		}
+		for i := 0; i < len(l.accentSwatches); i++ {
+			if l.accentSwatches[i].contains(x, y) {
+				return targetAccentSwatch0 + i
+			}
+		}
+		switch {
+		case l.accentCustomBtn.contains(x, y):
+			return targetAccentCustom
+		case l.themeResetBtn.contains(x, y):
+			return targetThemeReset
+		case l.themeGoLaunch.contains(x, y):
+			return targetAccountGoLaunch
+		}
+	case tabAccount:
+		switch {
+		case l.accountAdmin.contains(x, y):
+			return targetAccountAdmin
+		case l.accountGoLaunch.contains(x, y):
+			return targetAccountGoLaunch
+		}
+	default: // tabLaunch
+		switch {
+		case l.start.contains(x, y):
+			return targetStart
+		case l.login.contains(x, y):
+			return targetLogin
+		case l.auto.contains(x, y):
+			return targetAuto
+		case l.goServer.contains(x, y):
+			return targetGoServer
+		case l.serverField.contains(x, y):
+			return targetServer
+		case l.accountField.contains(x, y):
+			return targetAccount
+		case l.passwordField.contains(x, y):
+			return targetPassword
+		case l.gameField.contains(x, y):
+			return targetGame
+		}
 	}
 	return targetNone
 }
@@ -1263,13 +1643,21 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		return dialogResult{}, false
 	}
 
+	binDir := resolveServerBinDir(exeDir())
+	srvCfg := pickServerConfigPathFor(initial.Path, binDir)
 	d := &joinDialog{
 		focus: targetAccount, errField: -1, pressBtn: -1, dragField: -1, caretOn: true,
 		initial: initial, base: base, path: initial.Path, local: local, overrides: overrides, result: initial,
 		serverLocked: strings.TrimSpace(overrides.Server) != "" || strings.TrimSpace(runtimeOverridesFromEnv().Server) != "",
 		initPending:  true,
 		lang:         currentJoinLanguage(),
+		themeID:      normalizeThemeID(base.Theme),
+		accentColor:  normalizeHexColor(base.AccentColor),
+		elevated:     isElevated(),
+		server:       newServerManager(binDir, srvCfg),
 	}
+	applyTheme(d.themeID, d.accentColor)
+	d.server.RefreshExternalProcesses()
 	if d.path == "" {
 		d.path = configPath()
 	}
@@ -1336,12 +1724,13 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	}
 
 	title, _ := windows.UTF16PtrFromString(joinText(appTitle))
+	prefH := float32(d.preferredHeight())
 	h, _, createErr := procCreateWindowExW.Call(
 		dialogExStyle,
 		uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(title)),
 		wsPopup,
-		0, 0, dialogWidth, dialogHeight,
+		0, 0, uintptr(dialogWidth), uintptr(prefH),
 		0, 0, inst, 0,
 	)
 	if h == 0 {
@@ -1364,7 +1753,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 
 	// 居中到工作区
 	w := int32(d.dip(dialogWidth))
-	hh := int32(d.dip(dialogHeight))
+	hh := int32(d.dip(prefH))
 	var work winRect
 	procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&work)), 0)
 	if work.Right <= work.Left || work.Bottom <= work.Top {
@@ -1389,6 +1778,8 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	procSetFocus.Call(h)
 	procSetTimer.Call(h, idtimerCaret, 530, 0)
 	d.caretTimer = true
+	procSetTimer.Call(h, idtimerStatus, 2500, 0)
+	d.statusTimer = true
 	d.uiThreadID, _, _ = procCurrentThreadID.Call()
 	logfAsync("窗口已显示: dpi缩放=%.2f 尺寸=%dx%d 前置=%v 线程=%d", d.scale, w, hh, fg != 0, d.uiThreadID)
 
@@ -1408,9 +1799,12 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	logfAsync("配置窗口关闭: 用户确认=%v", d.ok)
 
 	if !d.ok || d.session == nil {
+		if d.server != nil {
+			d.server.Close()
+		}
 		return dialogResult{}, false
 	}
-	return dialogResult{Resolved: d.result, Session: *d.session}, true
+	return dialogResult{Resolved: d.result, Session: *d.session, Server: d.server}, true
 }
 
 // collect 从窗口读取当前输入；requireGame=false 时只收集登录所需字段，不校验游戏目录。
@@ -1524,18 +1918,23 @@ func (d *joinDialog) refreshStartReady() {
 }
 
 func (d *joinDialog) targetEnabled(target int) bool {
-	switch target {
-	case targetClose:
+	if (target >= targetThemePreset0 && target <= targetThemePreset5) ||
+		(target >= targetAccentSwatch0 && target <= targetAccentSwatch7) ||
+		target == targetAccentCustom || target == targetThemeReset {
 		return true
-	case targetLanguage:
+	}
+	switch target {
+	case targetClose, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
+		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
+		targetTopStatus, targetGoServer, targetAccountGoLaunch:
 		return true
 	case targetServer, targetAccount, targetPassword, targetGame:
-		return d.fieldEditable(target)
+		return d.activeTab == tabLaunch && d.fieldEditable(target)
 	case targetLogin:
 		return d.canLogin()
 	case targetStart:
 		return d.startReady
-	case targetAuto, targetRestore, targetDiagnose, targetDiagBack, targetDiagRerun:
+	case targetAuto, targetRestore, targetDiagnose, targetDiagRerun:
 		return !d.busy()
 	case targetModeLocal, targetModeLAN:
 		return !d.busy() && !d.serverLocked
@@ -1543,6 +1942,55 @@ func (d *joinDialog) targetEnabled(target int) bool {
 		return !d.busy() && d.diagSummary != nil && d.diagSummary.ReportPath != ""
 	case targetDiagFix:
 		return !d.busy() && d.diagSummary != nil && d.diagSummary.FixPlan.Count() > 0
+	case targetServerStart, targetServerStop, targetServerRestart:
+		return !d.busy() && !d.isServerBusy() && d.localServerManaged()
+	case targetServerRefresh, targetServerLogs:
+		return d.server != nil
+	case targetOpenAdmin, targetOpenLauncher, targetAccountAdmin:
+		return d.server != nil
+	case targetCompPrimary0, targetCompPrimary1, targetCompPrimary2, targetCompPrimary3, targetCompPrimary4,
+		targetCompRestart1, targetCompRestart2, targetCompRestart3:
+		return d.compTargetEnabled(target)
+	default:
+		return false
+	}
+}
+
+func (d *joinDialog) isServerBusy() bool {
+	if d == nil {
+		return false
+	}
+	d.serverMu.Lock()
+	busy := d.serverBusy
+	d.serverMu.Unlock()
+	return busy
+}
+
+func (d *joinDialog) compTargetEnabled(target int) bool {
+	if d.server == nil || d.busy() || d.isServerBusy() {
+		return false
+	}
+	all := d.server.AllComponentStatus()
+	if len(all) < 5 {
+		return false
+	}
+	switch target {
+	case targetCompPrimary0:
+		return all[0].Exists
+	case targetCompPrimary1:
+		return all[1].Exists
+	case targetCompPrimary2:
+		return all[2].Exists
+	case targetCompPrimary3:
+		return all[3].Exists
+	case targetCompPrimary4:
+		return all[4].Exists
+	case targetCompRestart1:
+		return all[1].Exists
+	case targetCompRestart2:
+		return all[2].Exists
+	case targetCompRestart3:
+		return all[3].Exists
 	default:
 		return false
 	}
@@ -1598,6 +2046,7 @@ func (d *joinDialog) setConnMode(mode int) {
 	if d.busy() || d.serverLocked {
 		return
 	}
+	prevMode := d.connMode
 	cur := strings.TrimSpace(d.fields[targetServer].value())
 	port := currentServerPort(cur, d.base.Port)
 	if mode == connModeLocal {
@@ -1619,6 +2068,15 @@ func (d *joinDialog) setConnMode(mode int) {
 		}
 		d.clearError()
 	}
+	if prevMode != d.connMode {
+		d.diagSummary = nil
+		d.fixStatus = ""
+		d.fixStatusErr = false
+		if d.activeTab == tabDiagnose && d.hwnd != 0 && !d.busy() {
+			d.diagnoseAction()
+			return
+		}
+	}
 	if d.hwnd != 0 {
 		procInvalidateRect.Call(d.hwnd, 0, 0)
 	}
@@ -1627,7 +2085,13 @@ func (d *joinDialog) setConnMode(mode int) {
 func (d *joinDialog) markFieldChanged(idx int) {
 	if idx == targetServer && !d.serverLocked {
 		d.serverDirty = strings.TrimSpace(d.fields[targetServer].value()) != d.initialServer
+		prevMode := d.connMode
 		d.syncConnModeFromServer()
+		if d.connMode != prevMode {
+			d.diagSummary = nil
+			d.fixStatus = ""
+			d.fixStatusErr = false
+		}
 	}
 	if idx == targetServer || idx == targetAccount {
 		d.invalidateLogin()
@@ -1681,8 +2145,12 @@ func (d *joinDialog) scheduleUserSave() {
 	d.saveTimer = true
 }
 
-func (d *joinDialog) cycleLanguage() {
-	d.lang = joini18n.Next(d.lang)
+func (d *joinDialog) selectLanguage(code string) {
+	code = joini18n.Normalize(code)
+	if !joini18n.IsSupported(code) {
+		code = joini18n.Default
+	}
+	d.lang = code
 	setJoinLanguage(d.lang)
 
 	cfg := d.base
@@ -1702,6 +2170,44 @@ func (d *joinDialog) cycleLanguage() {
 		title, _ := windows.UTF16PtrFromString(joinText(appTitle))
 		procSetWindowTextW.Call(d.hwnd, uintptr(unsafe.Pointer(title)))
 		procInvalidateRect.Call(d.hwnd, 0, 0)
+	}
+}
+
+func (d *joinDialog) cycleLanguage() {
+	d.selectLanguage(joini18n.Next(d.lang))
+}
+
+func (d *joinDialog) applyAndSaveTheme(themeID, accentHex string) {
+	themeID = normalizeThemeID(themeID)
+	accentHex = normalizeHexColor(accentHex)
+	applyTheme(themeID, accentHex)
+	d.themeID = themeID
+	d.accentColor = accentHex
+
+	cfg := d.base
+	cfg.Theme = themeID
+	cfg.AccentColor = accentHex
+	if err := saveConfig(d.path, cfg); err != nil {
+		logfAsync("保存主题设置失败: %v", err)
+		d.setError("保存配置失败: "+err.Error(), targetNone)
+	} else {
+		d.base.Theme = themeID
+		d.base.AccentColor = accentHex
+		d.local.Theme = themeID
+		d.local.AccentColor = accentHex
+		d.result.Config.Theme = themeID
+		d.result.Config.AccentColor = accentHex
+		d.saveHint = "已保存"
+		d.clearError()
+	}
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 1)
+	}
+}
+
+func (d *joinDialog) customAccentAction() {
+	if picked, ok := pickAccentColor(d.hwnd, colAccent); ok {
+		d.applyAndSaveTheme(d.themeID, formatHexColor(picked))
 	}
 }
 
@@ -1817,6 +2323,10 @@ func (d *joinDialog) applyInitResult() {
 	}
 	resolved := res.Resolved
 	d.base = resolved.Config
+	d.base.Theme = d.themeID
+	d.base.AccentColor = d.accentColor
+	resolved.Config.Theme = d.themeID
+	resolved.Config.AccentColor = d.accentColor
 	d.initial = resolved
 	if canonical := canonicalServer(resolved.Config.Host, resolved.Config.Port); canonical != "" &&
 		!d.serverDirty && d.fields[targetServer].value() == d.initialServer {
@@ -1830,7 +2340,8 @@ func (d *joinDialog) applyInitResult() {
 	if res.AutoGameDir != "" {
 		curGame := strings.TrimSpace(d.fields[targetGame].value())
 		if curGame == "" || strings.EqualFold(curGame, filepath.Dir(d.base.GamePath)) || strings.EqualFold(curGame, d.base.GamePath) {
-			d.setFieldText(targetGame, res.AutoGameDir)
+			d.fields[targetGame] = newInputField(res.AutoGameDir, 260)
+			d.markFieldChanged(targetGame)
 			d.base.GamePath = res.AutoGameExe
 			resolved.Config.GamePath = res.AutoGameExe
 			d.initial.Config.GamePath = res.AutoGameExe
@@ -1934,6 +2445,7 @@ func (d *joinDialog) restoreAction() {
 	}
 	logfAsync("点击「一键还原官方配置」")
 	d.restoring = true
+	d.lastRestoreErr = ""
 	d.refreshStartReady()
 	d.setInfo("正在还原官方配置，请稍候…")
 	hwnd := d.hwnd
@@ -1992,7 +2504,7 @@ func (d *joinDialog) finishDiagnose() {
 		return
 	}
 	d.diagSummary = res
-	d.diagView = true
+	d.activeTab = tabDiagnose
 	d.fixStatus = ""
 	d.fixStatusErr = false
 	status := res.SummaryHeadline()
@@ -2103,11 +2615,24 @@ func (d *joinDialog) loginAction() {
 	d.refreshStartReady()
 	d.setInfo("正在登录服务器并验证证书，请稍候…")
 	hwnd := d.hwnd
+	targetIsLocal := isLoopbackHost(cfg.Host)
+	serverMgr := d.server
 	go func() {
 		started := time.Now()
 		result := loginTaskResult{
 			Resolved:  runtimeConfig{Config: cfg, Path: path, Sources: sources},
 			Canonical: canonical, Field: targetNone,
+		}
+		// 服务器启动前置：目标就是本机时，先把本地服务端拉起来。
+		// 连别人开好的服务器（非回环地址）不碰本机进程。
+		if targetIsLocal && serverMgr != nil {
+			ready, reason := serverMgr.EnsureStarted(75 * time.Second)
+			logf("服务器启动前置：ready=%v reason=%q（用时 %dms）", ready, reason, time.Since(started).Milliseconds())
+			if !ready && reason != "" {
+				// 不可用（不是完整服务端包）时继续尝试登录：用户可能已经
+				// 在别处启动了服务，或者服务端就在同机但由 launcher 管理。
+				logf("服务器启动前置未就绪，继续尝试登录: %s", reason)
+			}
 		}
 		resolved, resolveErr := newRuntimeResolver().resolve(input, overrides, true)
 		result = completeLoginAttempt(result, cfg, account, password, resolved, resolveErr, loginToGateway, verifyJoinSession)
@@ -2345,7 +2870,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		var pt struct{ X, Y int32 }
 		pt.X, pt.Y = x, y
 		procScreenToClient.Call(d.hwnd, uintptr(unsafe.Pointer(&pt)))
-		if d.hitTarget(float32(pt.X), float32(pt.Y)) != targetNone {
+		if d.langMenuOpen || d.hitTarget(float32(pt.X), float32(pt.Y)) != targetNone {
 			return htClient
 		}
 		return htCaption
@@ -2384,6 +2909,10 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			procKillTimer.Call(d.hwnd, idtimerSave)
 			d.saveTimer = false
 		}
+		if d.statusTimer {
+			procKillTimer.Call(d.hwnd, idtimerStatus)
+			d.statusTimer = false
+		}
 		if tid, _, _ := procCurrentThreadID.Call(); d.uiThreadID != 0 && tid != d.uiThreadID {
 			logfAsync("警告: 窗口消息线程已变化（%d → %d），消息循环可能已失去窗口", d.uiThreadID, tid)
 		}
@@ -2405,7 +2934,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			procInvalidateRect.Call(d.hwnd, 0, 0)
 			return 0
 		case idtimerCaret:
-			if d.focus >= 0 && d.fieldEditable(d.focus) && !d.fields[d.focus].hasSel() {
+			if d.activeTab == tabLaunch && d.focus >= 0 && d.fieldEditable(d.focus) && !d.fields[d.focus].hasSel() {
 				d.caretOn = !d.caretOn
 				procInvalidateRect.Call(d.hwnd, 0, 0)
 			}
@@ -2414,6 +2943,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			procKillTimer.Call(d.hwnd, idtimerSave)
 			d.saveTimer = false
 			d.persistUserInput()
+			return 0
+		case idtimerStatus:
+			d.refreshServerSnapshotAsync()
 			return 0
 		}
 		return 0
@@ -2434,7 +2966,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 
 	case wmChar:
 		ch := rune(wparam & 0xFFFF)
-		if ch >= 0x20 && ch != 0x7F && d.focus >= 0 && d.fieldEditable(d.focus) && d.acceptRune(ch) {
+		if d.activeTab == tabLaunch && ch >= 0x20 && ch != 0x7F && d.focus >= 0 && d.fieldEditable(d.focus) && d.acceptRune(ch) {
 			d.fields[d.focus].insert(string(ch))
 			d.caretOn = true
 			d.markFieldChanged(d.focus)
@@ -2476,8 +3008,14 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		x := float32(int16(lparam & 0xFFFF))
 		y := float32(int16((lparam >> 16) & 0xFFFF))
 		d.mouseX, d.mouseY = x, y
-		procSetCapture.Call(d.hwnd)
 		tr := d.hitTarget(x, y)
+		if d.langMenuOpen && tr != targetLanguage && (tr < targetLangOpt0 || tr > targetLangOpt4) {
+			d.langMenuOpen = false
+			d.pressBtn = -1
+			procInvalidateRect.Call(d.hwnd, 0, 0)
+			return 0
+		}
+		procSetCapture.Call(d.hwnd)
 		switch tr {
 		case targetClose:
 			procDestroyWindow.Call(d.hwnd)
@@ -2486,7 +3024,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 				d.pressBtn = tr
 				procInvalidateRect.Call(d.hwnd, 0, 0)
 			}
-			if tr >= targetServer && tr <= targetGame && d.fieldEditable(tr) {
+			if d.activeTab == tabLaunch && tr >= targetServer && tr <= targetGame && d.fieldEditable(tr) {
 				d.setFocus(tr)
 				d.caretFromMouse(tr, x)
 				d.dragField = tr
@@ -2508,21 +3046,46 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			if btn == target {
 				switch btn {
 				case targetLanguage:
-					d.cycleLanguage()
+					d.langMenuOpen = !d.langMenuOpen
+				case targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4:
+					langs := joini18n.Supported()
+					idx := btn - targetLangOpt0
+					if idx >= 0 && idx < len(langs) {
+						d.selectLanguage(langs[idx].Code)
+					}
+					d.langMenuOpen = false
+				case targetTabLaunch, targetAccountGoLaunch:
+					d.switchTab(tabLaunch)
+				case targetTabServer, targetTopStatus, targetGoServer:
+					d.switchTab(tabServer)
+				case targetTabDiagnose:
+					d.switchTab(tabDiagnose)
+				case targetTabRestore:
+					d.switchTab(tabRestore)
+				case targetTabTheme:
+					d.switchTab(tabTheme)
+				case targetTabAccount:
+					d.switchTab(tabAccount)
+				case targetThemePreset0, targetThemePreset1, targetThemePreset2, targetThemePreset3, targetThemePreset4, targetThemePreset5:
+					idx := btn - targetThemePreset0
+					if idx >= 0 && idx < len(builtinThemes) {
+						d.applyAndSaveTheme(builtinThemes[idx].ID, "")
+					}
+				case targetAccentSwatch0, targetAccentSwatch1, targetAccentSwatch2, targetAccentSwatch3,
+					targetAccentSwatch4, targetAccentSwatch5, targetAccentSwatch6, targetAccentSwatch7:
+					idx := btn - targetAccentSwatch0
+					if idx >= 0 && idx < len(accentSwatches) {
+						d.applyAndSaveTheme(d.themeID, accentSwatches[idx].Hex)
+					}
+				case targetAccentCustom:
+					d.customAccentAction()
+				case targetThemeReset:
+					d.applyAndSaveTheme(defaultThemeID, "")
 				case targetAuto:
 					d.autoDetectAction()
 				case targetRestore:
 					d.restoreAction()
-				case targetDiagnose:
-					d.diagnoseAction()
-				case targetDiagBack:
-					if !d.busy() {
-						d.diagView = false
-						d.fixStatus = ""
-						d.fixStatusErr = false
-						procInvalidateRect.Call(d.hwnd, 0, 1)
-					}
-				case targetDiagRerun:
+				case targetDiagnose, targetDiagRerun:
 					d.diagnoseAction()
 				case targetDiagReport:
 					if d.diagSummary != nil && d.diagSummary.ReportPath != "" {
@@ -2534,6 +3097,36 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					d.loginAction()
 				case targetStart:
 					d.startAction()
+				case targetServerStart:
+					d.serverAction(serverActionStart)
+				case targetServerStop:
+					d.serverAction(serverActionStop)
+				case targetServerRestart:
+					d.serverAction(serverActionRestart)
+				case targetServerRefresh:
+					d.refreshServerSnapshotAsync()
+				case targetServerLogs:
+					d.openLogsAction()
+				case targetOpenAdmin, targetAccountAdmin:
+					d.openAdminAction()
+				case targetOpenLauncher:
+					d.openLauncherAction()
+				case targetCompPrimary0:
+					d.componentAction("seed", "seed")
+				case targetCompPrimary1:
+					d.toggleDaemonAction("gameserver")
+				case targetCompPrimary2:
+					d.toggleDaemonAction("gateway")
+				case targetCompPrimary3:
+					d.toggleDaemonAction("admin")
+				case targetCompPrimary4:
+					d.toggleDaemonAction("launcher")
+				case targetCompRestart1:
+					d.componentAction("gameserver", "restart")
+				case targetCompRestart2:
+					d.componentAction("gateway", "restart")
+				case targetCompRestart3:
+					d.componentAction("admin", "restart")
 				case targetModeLocal:
 					d.setConnMode(connModeLocal)
 				case targetModeLAN:
@@ -2554,9 +3147,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		if (wparam & 0xFFFF) == htClient {
 			cursor, _, _ := procLoadCursorW.Call(0, 32512) // 默认箭头
 			target := d.hitTarget(d.mouseX, d.mouseY)
-			if target >= targetServer && target <= targetGame && d.fieldEditable(target) {
+			if d.activeTab == tabLaunch && target >= targetServer && target <= targetGame && d.fieldEditable(target) {
 				cursor, _, _ = procLoadCursorW.Call(0, 32513) // IDC_IBEAM
-			} else if target == targetClose || target == targetLanguage || target == targetAuto || target == targetRestore || target == targetDiagnose || target == targetDiagBack || target == targetDiagRerun || target == targetDiagReport || target == targetDiagFix || target == targetLogin || target == targetStart || ((target == targetModeLocal || target == targetModeLAN) && d.targetEnabled(target)) {
+			} else if target >= 0 && d.targetEnabled(target) {
 				cursor, _, _ = procLoadCursorW.Call(0, 32649) // IDC_HAND
 			}
 			procSetCursor.Call(cursor)
@@ -2593,6 +3186,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		summary, errText := d.restoreInfo, d.restoreErr
 		d.restoreInfo, d.restoreErr = nil, ""
 		d.restoreMu.Unlock()
+		d.lastRestoreSummary = summary
+		d.lastRestoreErr = errText
 		d.refreshStartReady()
 		if errText != "" {
 			d.setError(errText, targetNone)
@@ -2607,6 +3202,15 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 
 	case wmAppFixDone:
 		d.finishFix()
+		return 0
+
+	case wmAppServerDone:
+		d.finishServerAction()
+		return 0
+
+	case wmAppStatusTick:
+		d.statusBusy = false
+		procInvalidateRect.Call(d.hwnd, 0, 0)
 		return 0
 
 	case wmDpiChanged:
@@ -2694,9 +3298,14 @@ func (d *joinDialog) handleKey(vk uint32) bool {
 
 	switch vk {
 	case vkEscape:
-		if d.diagView {
+		if d.langMenuOpen {
+			d.langMenuOpen = false
+			procInvalidateRect.Call(d.hwnd, 0, 0)
+			return true
+		}
+		if d.activeTab != tabLaunch {
 			if !d.busy() {
-				d.diagView = false
+				d.activeTab = tabLaunch
 				d.fixStatus = ""
 				d.fixStatusErr = false
 				procInvalidateRect.Call(d.hwnd, 0, 1)
@@ -2706,7 +3315,7 @@ func (d *joinDialog) handleKey(vk uint32) bool {
 		procDestroyWindow.Call(d.hwnd)
 		return true
 	case vkReturn:
-		if d.diagView {
+		if d.activeTab != tabLaunch {
 			return true
 		}
 		switch d.focus {
@@ -2718,7 +3327,7 @@ func (d *joinDialog) handleKey(vk uint32) bool {
 		}
 		return true
 	case vkTab:
-		if d.diagView {
+		if d.activeTab != tabLaunch {
 			return true
 		}
 		step := 1
@@ -2730,7 +3339,7 @@ func (d *joinDialog) handleKey(vk uint32) bool {
 		return true
 	}
 
-	if d.diagView {
+	if d.activeTab != tabLaunch {
 		return true
 	}
 
@@ -2855,19 +3464,12 @@ func (d *joinDialog) stepAnim() bool {
 		*cur += delta * 0.28
 		active = true
 	}
-	move(&d.hover[targetClose], boolT(d.hoverTarget[targetClose]))
-	move(&d.hover[targetLanguage], boolT(d.hoverTarget[targetLanguage]))
-	move(&d.hover[targetAuto], boolT(d.hoverTarget[targetAuto]))
-	move(&d.hover[targetRestore], boolT(d.hoverTarget[targetRestore]))
-	move(&d.hover[targetDiagnose], boolT(d.hoverTarget[targetDiagnose]))
-	move(&d.hover[targetDiagBack], boolT(d.hoverTarget[targetDiagBack]))
-	move(&d.hover[targetDiagRerun], boolT(d.hoverTarget[targetDiagRerun]))
-	move(&d.hover[targetDiagReport], boolT(d.hoverTarget[targetDiagReport]))
-	move(&d.hover[targetDiagFix], boolT(d.hoverTarget[targetDiagFix]))
-	move(&d.hover[targetLogin], boolT(d.hoverTarget[targetLogin]))
-	move(&d.hover[targetStart], boolT(d.hoverTarget[targetStart]))
-	move(&d.hover[targetModeLocal], boolT(d.hoverTarget[targetModeLocal]))
-	move(&d.hover[targetModeLAN], boolT(d.hoverTarget[targetModeLAN]))
+	for i := 0; i < targetCount; i++ {
+		if i >= targetServer && i <= targetGame {
+			continue
+		}
+		move(&d.hover[i], boolT(d.hoverTarget[i]))
+	}
 	for i := targetServer; i <= targetGame; i++ {
 		move(&d.focusAnim[i], boolT(d.focus == i))
 	}
@@ -2917,40 +3519,707 @@ func (d *joinDialog) paint(hdc uintptr) {
 func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 	l := d.layout(w, h)
 
-	// 窗口底：上下一点点色阶差，层次完全由明度表达，没有投影也没有渐变按钮。
+	// 主背景 + 1px 外描边
 	g.fillRoundGrad(rectF{0, 0, w, h}, d.corner, colBgTop, colBgBottom, true)
-	g.strokeRound(rectF{0.5 * d.scale, 0.5 * d.scale, w - d.scale, h - d.scale}, d.corner, colBorder, d.scale)
 
-	d.drawHeader(g, fs, l)
-	if d.diagView && d.diagSummary != nil {
-		d.drawDiagnoseView(g, fs, l, w, h)
+	// 左侧导航栏 + 顶部状态栏
+	d.drawSidebar(g, fs, l, h)
+	d.drawTopBar(g, fs, l, w)
+
+	switch d.activeTab {
+	case tabServer:
+		d.drawServerTab(g, fs, l, w, h)
+	case tabDiagnose:
+		d.drawDiagnoseTab(g, fs, l, w, h)
+	case tabRestore:
+		d.drawRestoreTab(g, fs, l, w, h)
+	case tabTheme:
+		d.drawThemeTab(g, fs, l, w, h)
+	case tabAccount:
+		d.drawAccountTab(g, fs, l, w, h)
+	default:
+		d.drawLaunchTab(g, fs, l, w, h)
+	}
+
+	if d.langMenuOpen {
+		d.drawLanguageMenu(g, fs, l)
+	}
+
+	g.strokeRound(rectF{0.5 * d.scale, 0.5 * d.scale, w - d.scale, h - d.scale}, d.corner, colBorder, d.scale)
+}
+
+func (d *joinDialog) switchTab(tab int) {
+	if tab < tabLaunch || tab > tabAccount {
 		return
 	}
+	d.langMenuOpen = false
+	d.activeTab = tab
+	if tab == tabDiagnose && d.diagSummary == nil && !d.busy() {
+		d.diagnoseAction()
+		return
+	}
+	if tab == tabServer {
+		d.refreshServerSnapshotAsync()
+	}
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 1)
+	}
+}
+
+func (d *joinDialog) drawTabIcon(g *gfx, idx int, cx, cy float32, color uint32) {
+	w := d.dip(1.5)
+	switch idx {
+	case tabLaunch: // 播放三角
+		d2 := d.dip(4.6)
+		g.fillPoly([][2]float32{
+			{cx - d.dip(3), cy - d2},
+			{cx + d.dip(5), cy},
+			{cx - d.dip(3), cy + d2},
+		}, color)
+	case tabServer: // 三层服务端节点
+		for row := -1; row <= 1; row++ {
+			y := cy + float32(row)*d.dip(4.4)
+			g.line(cx-d.dip(5.5), y, cx+d.dip(5.5), y, color, w)
+		}
+	case tabDiagnose: // 诊断折线
+		g.line(cx-d.dip(6.5), cy+d.dip(1), cx-d.dip(2.5), cy+d.dip(1), color, w)
+		g.line(cx-d.dip(2.5), cy+d.dip(1), cx, cy-d.dip(4.5), color, w)
+		g.line(cx, cy-d.dip(4.5), cx+d.dip(2.5), cy+d.dip(4.5), color, w)
+		g.line(cx+d.dip(2.5), cy+d.dip(4.5), cx+d.dip(4.5), cy, color, w)
+		g.line(cx+d.dip(4.5), cy, cx+d.dip(6.5), cy, color, w)
+	case tabRestore: // 还原官方配置（回退箭头 + 盾牌弧线）
+		g.line(cx-d.dip(5), cy-d.dip(1.5), cx+d.dip(4.5), cy-d.dip(1.5), color, w)
+		g.line(cx-d.dip(5), cy-d.dip(1.5), cx-d.dip(1.8), cy-d.dip(4.6), color, w)
+		g.line(cx-d.dip(5), cy-d.dip(1.5), cx-d.dip(1.8), cy+d.dip(1.6), color, w)
+		g.line(cx+d.dip(4.5), cy-d.dip(1.5), cx+d.dip(4.5), cy+d.dip(4), color, w)
+		g.line(cx-d.dip(2), cy+d.dip(4), cx+d.dip(4.5), cy+d.dip(4), color, w)
+	case tabTheme: // 主题调色板图标
+		r := d.dip(6.2)
+		g.strokeRound(rectF{cx - r, cy - r, r * 2, r * 2}, r, color, w)
+		dot := d.dip(2.2)
+		g.fillRound(rectF{cx - d.dip(3.2), cy - d.dip(2.5), dot, dot}, dot/2, color)
+		g.fillRound(rectF{cx + d.dip(1.0), cy - d.dip(2.5), dot, dot}, dot/2, color)
+		g.fillRound(rectF{cx - d.dip(1.1), cy + d.dip(1.4), dot, dot}, dot/2, color)
+	case tabAccount: // 账号钥匙/人像
+		r := d.dip(3)
+		g.strokeRound(rectF{cx - r, cy - d.dip(5.5), r * 2, r * 2}, r, color, w)
+		g.strokeRound(rectF{cx - d.dip(5.5), cy + d.dip(1), d.dip(11), d.dip(5)}, d.dip(2.5), color, w)
+	}
+}
+
+// drawSidebar 画左侧导航栏：品牌标 + 6 个 Tab 菜单 + 底部运行状态。
+func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32) {
+	sb := l.sidebar
+	g.fillRect(sb, colSidebarBg)
+	g.line(sb.X+sb.W, 0, sb.X+sb.W, h, colDivider, d.scale)
+
+	d.drawBrandMark(g, l.badge)
+	g.textRect(d.fitText(g, fs.section, joinText(appTitle), l.title.W), fs.section, colText, l.title, false)
+	g.textRect(d.fitText(g, fs.small, joinText("本地与联机控制台"), l.subtitle.W), fs.small, colTextMuted, l.subtitle, false)
+	g.line(d.dip(14), d.dip(64), sb.W-d.dip(14), d.dip(64), colDivider, d.scale)
+
+	tabItems := [6]struct {
+		target int
+		title  string
+		sub    string
+	}{
+		{targetTabLaunch, "启动台", "登录与启动游戏"},
+		{targetTabServer, "服务器管理", "5 项服务端组件"},
+		{targetTabDiagnose, "连接诊断", "443 / Hosts / 证书"},
+		{targetTabRestore, "还原官方配置", "一键还原官方配置"},
+		{targetTabTheme, "主题设置", "配色方案与自定义"},
+		{targetTabAccount, "账号与说明", "账号来源与日志"},
+	}
+
+	// 计算诊断问题数与运行中组件数用于胶囊提示。
+	diagIssues := 0
+	diagHasFail := false
+	if d.diagSummary != nil {
+		diagIssues = d.diagSummary.CheckFails + d.diagSummary.CheckWarns
+		diagHasFail = d.diagSummary.CheckFails > 0
+	}
+	runningDaemons := 0
+	if d.server != nil {
+		for _, st := range d.server.AllComponentStatus() {
+			if (st.Name == "gameserver" || st.Name == "gateway" || st.Name == "admin") && st.State == "running" {
+				runningDaemons++
+			}
+		}
+	}
+
+	for i, it := range tabItems {
+		r := l.tabs[i]
+		active := d.activeTab == i
+		hover := d.hover[it.target]
+		if active {
+			g.fillRound(r, d.dip(8), withAlpha(colAccent, 26))
+			g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
+				d.dip(8), withAlpha(colAccent, 110), d.scale)
+			g.fillRound(rectF{r.X, r.Y + d.dip(10), d.dip(3), r.H - d.dip(20)}, d.dip(1.5), colAccent)
+		} else if hover > 0.01 {
+			g.fillRound(r, d.dip(8), withAlpha(colHoverBase, uint8(14*hover)))
+		}
+
+		iconColor := mixColor(colTextMuted, colText, hover)
+		titleColor := mixColor(colTextMuted, colText, hover)
+		if active {
+			iconColor, titleColor = colAccent, colText
+		}
+		d.drawTabIcon(g, i, r.X+d.dip(20), r.Y+r.H/2, iconColor)
+
+		badgeW := float32(0)
+		if i == tabDiagnose && diagIssues > 0 {
+			badgeCol := uint32(colWarn)
+			if diagHasFail {
+				badgeCol = colError
+			}
+			label := fmt.Sprintf("%d", diagIssues)
+			bw := g.measure(label, fs.small).W + d.dip(12)
+			if bw < d.dip(20) {
+				bw = d.dip(20)
+			}
+			br := rectF{r.X + r.W - bw - d.dip(10), r.Y + (r.H-d.dip(18))/2, bw, d.dip(18)}
+			g.fillRound(br, d.dip(9), badgeCol)
+			g.textRect(label, fs.badge, colOnAccent, br, true)
+			badgeW = bw + d.dip(8)
+		} else if i == tabServer && runningDaemons > 0 {
+			label := fmt.Sprintf("%d/3", runningDaemons)
+			bw := g.measure(label, fs.small).W + d.dip(10)
+			br := rectF{r.X + r.W - bw - d.dip(10), r.Y + (r.H-d.dip(18))/2, bw, d.dip(18)}
+			g.fillRound(br, d.dip(9), withAlpha(colOk, 36))
+			g.textRect(label, fs.small, colOk, br, true)
+			badgeW = bw + d.dip(8)
+		}
+
+		tx := r.X + d.dip(36)
+		tw := r.W - d.dip(44) - badgeW
+		g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
+			rectF{tx, r.Y + d.dip(8), tw, d.dip(20)}, false)
+		g.textRect(d.fitText(g, fs.small, joinText(it.sub), tw), fs.small, colHint,
+			rectF{tx, r.Y + d.dip(29), tw, d.dip(16)}, false)
+	}
+
+	// 底部模式与权限状态
+	g.line(d.dip(14), h-d.dip(86), sb.W-d.dip(14), h-d.dip(86), colDivider, d.scale)
+	modeText := "本地单机"
+	if d.connMode == connModeLAN {
+		modeText = "局域网联机"
+	}
+	g.textRect(joinText("运行模式"), fs.small, colHint, rectF{l.sidebarMode.X, l.sidebarMode.Y, d.dip(62), l.sidebarMode.H}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(modeText), l.sidebarMode.W-d.dip(64)), fs.small, colAccent,
+		rectF{l.sidebarMode.X + d.dip(64), l.sidebarMode.Y, l.sidebarMode.W - d.dip(64), l.sidebarMode.H}, false)
+
+	permText, permCol := "普通用户", uint32(colTextMuted)
+	if d.elevated {
+		permText, permCol = "管理员权限", colOk
+	}
+	g.textRect(joinText("权限状态"), fs.small, colHint, rectF{l.sidebarPerm.X, l.sidebarPerm.Y, d.dip(62), l.sidebarPerm.H}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(permText), l.sidebarPerm.W-d.dip(64)), fs.small, permCol,
+		rectF{l.sidebarPerm.X + d.dip(64), l.sidebarPerm.Y, l.sidebarPerm.W - d.dip(64), l.sidebarPerm.H}, false)
+}
+
+// drawTopBar 画右侧顶部栏：连接模式切换 + 进程实时状态胶囊 + 语言下拉触发 + 关闭键。
+func (d *joinDialog) drawTopBar(g *gfx, fs *fontSet, l dialogLayout, w float32) {
+	g.fillRect(l.topBar, colTopBarBg)
+	g.line(l.topBar.X, l.topBar.Y+l.topBar.H, w, l.topBar.Y+l.topBar.H, colDivider, d.scale)
+
+	d.drawModeSwitch(g, fs, l)
+	d.drawTopStatusPills(g, fs, l)
+
+	d.drawLanguageButton(g, fs, l)
+	d.drawClose(g, l.close)
+}
+
+func (d *joinDialog) drawLanguageButton(g *gfx, fs *fontSet, l dialogLayout) {
+	r := l.language
+	hover := d.hover[targetLanguage]
+	if d.pressBtn == targetLanguage {
+		r.Y += d.dip(1)
+	}
+	fill := uint32(colInputBg)
+	if d.langMenuOpen {
+		fill = colSecHover
+	} else if hover > 0.01 {
+		fill = mixColor(colInputBg, colSecHover, hover)
+	}
+	border := uint32(colCardBorder)
+	if d.langMenuOpen {
+		border = colAccent
+	} else if hover > 0.01 {
+		border = mixColor(colCardBorder, colSecBorder, hover)
+	}
+	g.fillRound(r, d.dip(5), fill)
+	g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
+		d.dip(5), border, d.scale)
+
+	flagR := rectF{r.X + d.dip(9), r.Y + (r.H-d.dip(13))/2, d.dip(19), d.dip(13)}
+	d.drawCountryFlag(g, d.lang, flagR)
+
+	textX := flagR.X + flagR.W + d.dip(7)
+	chevronX := r.X + r.W - d.dip(12)
+	textW := chevronX - d.dip(6) - textX
+	textCol := mixColor(colTextMuted, colText, hover)
+	if d.langMenuOpen {
+		textCol = colText
+	}
+	g.textRect(d.fitText(g, fs.small, joini18n.Native(d.lang), textW), fs.small, textCol,
+		rectF{textX, r.Y, textW, r.H}, false)
+
+	cy := r.Y + r.H/2
+	if d.langMenuOpen {
+		g.line(chevronX-d.dip(3.5), cy+d.dip(1.5), chevronX, cy-d.dip(2), textCol, d.dip(1.3))
+		g.line(chevronX, cy-d.dip(2), chevronX+d.dip(3.5), cy+d.dip(1.5), textCol, d.dip(1.3))
+	} else {
+		g.line(chevronX-d.dip(3.5), cy-d.dip(1.5), chevronX, cy+d.dip(2), textCol, d.dip(1.3))
+		g.line(chevronX, cy+d.dip(2), chevronX+d.dip(3.5), cy-d.dip(1.5), textCol, d.dip(1.3))
+	}
+}
+
+func (d *joinDialog) drawLanguageMenu(g *gfx, fs *fontSet, l dialogLayout) {
+	m := l.langMenu
+	g.fillRound(rectF{m.X + d.dip(2), m.Y + d.dip(4), m.W, m.H}, d.dip(8), withAlpha(0x000000, 96))
+	g.fillRound(m, d.dip(8), colMenuBg)
+	g.strokeRound(rectF{m.X + d.scale/2, m.Y + d.scale/2, m.W - d.scale, m.H - d.scale},
+		d.dip(8), colCardBorder, d.scale)
+
+	langs := joini18n.Supported()
+	for i := 0; i < len(langs) && i < len(l.langOptions); i++ {
+		it := langs[i]
+		r := l.langOptions[i]
+		target := targetLangOpt0 + i
+		hover := d.hover[target]
+		selected := strings.EqualFold(d.lang, it.Code)
+		switch {
+		case selected:
+			g.fillRound(r, d.dip(5), withAlpha(colAccent, 30))
+		case hover > 0.01:
+			g.fillRound(r, d.dip(5), withAlpha(colHoverBase, uint8(16*hover)))
+		}
+
+		flagR := rectF{r.X + d.dip(10), r.Y + (r.H-d.dip(14))/2, d.dip(21), d.dip(14)}
+		d.drawCountryFlag(g, it.Code, flagR)
+
+		textCol := uint32(colText)
+		if !selected {
+			textCol = mixColor(colTextMuted, colText, hover)
+		}
+		tx := flagR.X + flagR.W + d.dip(9)
+		tw := r.X + r.W - d.dip(24) - tx
+		g.textRect(d.fitText(g, fs.small, it.Native, tw), fs.small, textCol,
+			rectF{tx, r.Y, tw, r.H}, false)
+
+		if selected {
+			d.checkGlyph(g, r.X+r.W-d.dip(13), r.Y+r.H/2, colAccent)
+		}
+	}
+}
+
+func (d *joinDialog) fillStar(g *gfx, cx, cy, rOuter, rInner float32, color uint32) {
+	pts := make([][2]float32, 10)
+	for i := 0; i < 10; i++ {
+		rad := rOuter
+		if i%2 == 1 {
+			rad = rInner
+		}
+		angle := -math.Pi/2 + float64(i)*math.Pi/5
+		pts[i] = [2]float32{
+			cx + rad*float32(math.Cos(angle)),
+			cy + rad*float32(math.Sin(angle)),
+		}
+	}
+	g.fillPoly(pts, color)
+}
+
+// drawCountryFlag 用 GDI+ 矢量图形绘制清晰的国家国旗，避免 Windows GDI+ 文字引擎把旗帜 Emoji 画成黑白字母。
+func (d *joinDialog) drawCountryFlag(g *gfx, code string, r rectF) {
+	g.setClip(r)
+	switch joini18n.Normalize(code) {
+	case "zh": // 中国国旗
+		g.fillRect(r, 0xFFDE2910)
+		d.fillStar(g, r.X+r.W*0.21, r.Y+r.H*0.33, r.H*0.17, r.H*0.07, 0xFFFFDE00)
+		for _, pt := range [4][2]float32{{0.38, 0.16}, {0.45, 0.28}, {0.45, 0.43}, {0.38, 0.55}} {
+			d.fillStar(g, r.X+r.W*pt[0], r.Y+r.H*pt[1], r.H*0.06, r.H*0.025, 0xFFFFDE00)
+		}
+	case "en": // 美国国旗（英文）
+		g.fillRect(r, 0xFFFFFFFF)
+		stripeH := r.H / 7.0
+		for i := 0; i < 7; i += 2 {
+			g.fillRect(rectF{r.X, r.Y + float32(i)*stripeH, r.W, stripeH + 0.3}, 0xFFB22234)
+		}
+		canton := rectF{r.X, r.Y, r.W * 0.45, stripeH * 4}
+		g.fillRect(canton, 0xFF3C3B6E)
+		dot := d.dip(1.4)
+		for row := 0; row < 2; row++ {
+			for col := 0; col < 3; col++ {
+				sx := canton.X + canton.W*float32(col+1)/4 - dot/2
+				sy := canton.Y + canton.H*float32(row+1)/3 - dot/2
+				g.fillRect(rectF{sx, sy, dot, dot}, 0xFFFFFFFF)
+			}
+		}
+	case "ja": // 日本国旗
+		g.fillRect(r, 0xFFFFFFFF)
+		dia := r.H * 0.58
+		g.fillRound(rectF{r.X + (r.W-dia)/2, r.Y + (r.H-dia)/2, dia, dia}, dia/2, 0xFFBC002D)
+	case "fr": // 法国国旗
+		w3 := r.W / 3
+		g.fillRect(rectF{r.X, r.Y, w3 + 0.4, r.H}, 0xFF0055A4)
+		g.fillRect(rectF{r.X + w3, r.Y, w3 + 0.4, r.H}, 0xFFFFFFFF)
+		g.fillRect(rectF{r.X + 2*w3, r.Y, r.W - 2*w3, r.H}, 0xFFEF4135)
+	case "ru": // 俄罗斯国旗
+		h3 := r.H / 3
+		g.fillRect(rectF{r.X, r.Y, r.W, h3 + 0.4}, 0xFFFFFFFF)
+		g.fillRect(rectF{r.X, r.Y + h3, r.W, h3 + 0.4}, 0xFF0039A6)
+		g.fillRect(rectF{r.X, r.Y + 2*h3, r.W, r.H - 2*h3}, 0xFFD52B1E)
+	default:
+		g.fillRect(r, colCardBorder)
+	}
+	g.resetClip()
+
+	// 1px 边框保证浅色与深色主题下国旗边缘清晰
+	borderCol := colFlagBorder
+	g.line(r.X, r.Y, r.X+r.W, r.Y, borderCol, d.scale)
+	g.line(r.X+r.W, r.Y, r.X+r.W, r.Y+r.H, borderCol, d.scale)
+	g.line(r.X+r.W, r.Y+r.H, r.X, r.Y+r.H, borderCol, d.scale)
+	g.line(r.X, r.Y+r.H, r.X, r.Y, borderCol, d.scale)
+}
+
+func (d *joinDialog) drawTopStatusPills(g *gfx, fs *fontSet, l dialogLayout) {
+	area := l.topStatusArea
+	if area.W <= d.dip(40) {
+		return
+	}
+	hover := d.hover[targetTopStatus]
+	if hover > 0.01 {
+		g.fillRound(area, d.dip(6), withAlpha(colHoverBase, uint8(10*hover)))
+	}
+	type pillItem struct {
+		label   string
+		running bool
+	}
+	var pills [5]pillItem
+	pills[0] = pillItem{label: "gameserver"}
+	pills[1] = pillItem{label: "gateway"}
+	pills[2] = pillItem{label: "admin"}
+	pills[3] = pillItem{label: "launcher"}
+	pills[4] = pillItem{label: "RF4"}
+	if d.server != nil {
+		for _, st := range d.server.AllComponentStatus() {
+			switch st.Name {
+			case "gameserver":
+				pills[0].running = st.State == "running"
+			case "gateway":
+				pills[1].running = st.State == "running"
+			case "admin":
+				pills[2].running = st.State == "running"
+			case "launcher":
+				pills[3].running = st.State == "running"
+			}
+		}
+		pills[4].running = d.server.GameClientPID() > 0
+	}
+
+	x := area.X + d.dip(4)
+	rightLimit := area.X + area.W - d.dip(4)
+	for _, p := range pills {
+		tw := g.measure(p.label, fs.small).W
+		pw := tw + d.dip(22)
+		if x+pw > rightLimit {
+			break
+		}
+		pr := rectF{x, area.Y + d.dip(3), pw, area.H - d.dip(6)}
+		fill := uint32(colInputBg)
+		border := uint32(colCardBorder)
+		dotCol := uint32(colHint)
+		textCol := uint32(colTextMuted)
+		if p.running {
+			fill = withAlpha(colOk, 24)
+			border = withAlpha(colOk, 96)
+			dotCol = colOk
+			textCol = colText
+		}
+		g.fillRound(pr, d.dip(12), fill)
+		g.strokeRound(pr, d.dip(12), border, d.scale)
+		dotR := d.dip(2.8)
+		cx := pr.X + d.dip(9)
+		cy := pr.Y + pr.H/2
+		g.fillRound(rectF{cx - dotR, cy - dotR, dotR * 2, dotR * 2}, dotR, dotCol)
+		g.textRect(p.label, fs.small, textCol, rectF{pr.X + d.dip(15), pr.Y, pr.W - d.dip(18), pr.H}, false)
+		x += pw + d.dip(5)
+	}
+}
+
+// drawLaunchTab 画「启动台」页：顶部 Hero 卡 + 左侧连接表单 + 右侧状态与服务概览 + 开源横幅 + 页脚。
+func (d *joinDialog) drawLaunchTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	// Hero 卡
+	hc := l.heroCard
+	d.drawCard(g, hc)
+	modeBadge := "本地直连 · 127.0.0.1"
+	if d.connMode == connModeLAN {
+		modeBadge = "局域网联机模式"
+	}
+	loginText, loginColor := d.loginState()
+	hx := hc.X + d.dip(18)
+	hy := hc.Y + d.dip(12)
+	modeLabel := joinText(modeBadge)
+	mw := g.measure(modeLabel, fs.small).W + d.dip(16)
+	mRect := rectF{hx, hy, mw, d.dip(22)}
+	g.fillRound(mRect, d.dip(11), withAlpha(colAccent, 26))
+	g.textRect(modeLabel, fs.small, colAccent, mRect, true)
+
+	lx := mRect.X + mRect.W + d.dip(8)
+	lw := g.measure(loginText, fs.small).W + d.dip(22)
+	maxLW := l.start.X - d.dip(16) - lx
+	if lw > maxLW && maxLW > d.dip(40) {
+		lw = maxLW
+	}
+	if lw > d.dip(40) {
+		lRect := rectF{lx, hy, lw, d.dip(22)}
+		g.fillRound(lRect, d.dip(11), withAlpha(loginColor, 26))
+		dotR := d.dip(2.8)
+		g.fillRound(rectF{lRect.X + d.dip(8) - dotR, lRect.Y + lRect.H/2 - dotR, dotR * 2, dotR * 2}, dotR, loginColor)
+		g.textRect(d.fitText(g, fs.small, loginText, lRect.W-d.dip(20)), fs.small, loginColor,
+			rectF{lRect.X + d.dip(16), lRect.Y, lRect.W - d.dip(20), lRect.H}, false)
+	}
+
+	d.drawSteps(g, fs, l)
+
+	startLabel := "启动游戏加入服务器"
+	if d.starting {
+		startLabel = "正在校验…"
+	}
+	d.drawButton(g, fs, l.start, joinText(startLabel), btnPrimary, !d.startReady,
+		d.hover[targetStart], d.pressBtn == targetStart)
+
+	// 左侧连接表单卡
+	d.drawCard(g, l.formCard)
 	d.drawFieldLabels(g, fs, l)
 	d.drawField(g, fs, targetServer, l.serverField)
 	d.drawField(g, fs, targetAccount, l.accountField)
 	d.drawField(g, fs, targetPassword, l.passwordField)
 	d.drawField(g, fs, targetGame, l.gameField)
+	d.drawButton(g, fs, l.auto, joinText("浏览…"), btnSecondary, d.busy(),
+		d.hover[targetAuto], d.pressBtn == targetAuto)
 	d.drawNote(g, fs, l.note)
+
+	// 右侧状态面板
 	d.drawStatusPanel(g, fs, l)
+
+	// 开源横幅
 	d.drawOpenSourceBanner(g, fs, l.openSource)
-	d.drawFooter(g, fs, l, w, h)
+
+	// 页脚
+	d.drawLaunchFooter(g, fs, l, w, h)
 }
 
-// drawHeader 标题栏：品牌标 + 标题 + 副标题，右侧是语言切换和 Windows 风格关闭键。
-func (d *joinDialog) drawHeader(g *gfx, fs *fontSet, l dialogLayout) {
-	d.drawBrandMark(g, l.badge)
-	title := joinText(appTitle)
-	g.textRect(d.fitText(g, fs.title, title, l.title.W), fs.title, colText, l.title, false)
-	subtitle := "支持本地或局域网游玩（禁止公网）；服务器、账号与目录会自动保存"
-	if d.diagView {
-		subtitle = "连接诊断结果与自动修复 · 按 Esc 或「返回」回到连接设置"
+func (d *joinDialog) drawLaunchFooter(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	top := h - d.dip(footerHeight)
+	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+
+	hintW := l.login.X - l.formCard.X - d.dip(14)
+	if hintW > d.dip(40) {
+		g.textRect(d.fitText(g, fs.small, joinText("连接诊断、服务器管理与还原官方配置请从左侧菜单进入"), hintW),
+			fs.small, colHint, rectF{l.formCard.X, top, hintW, d.dip(footerHeight)}, false)
 	}
-	subtitle = joinText(subtitle)
-	g.textRect(d.fitText(g, fs.subtitle, subtitle, l.subtitle.W), fs.subtitle, colTextMuted, l.subtitle, false)
-	d.drawButton(g, fs, l.language, joini18n.Native(d.lang), btnGhost, false,
-		d.hover[targetLanguage], d.pressBtn == targetLanguage)
-	d.drawClose(g, l.close)
+
+	loginLabel := "登录"
+	if d.loginBusy {
+		loginLabel = "登录中…"
+	}
+	loginEnabled := d.canLogin()
+	loginKind := btnSecondary
+	if loginEnabled && d.session == nil {
+		loginKind = btnPrimary
+	}
+	d.drawButton(g, fs, l.login, joinText(loginLabel), loginKind, !loginEnabled, d.hover[targetLogin], d.pressBtn == targetLogin)
+}
+
+// drawServerTab 画「服务器管理」页：5 个二进制组件（seed / gameserver / gateway / admin / launcher）各自启停与全局启停。
+func (d *joinDialog) drawServerTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	hc := l.serverHeaderCard
+	d.drawCard(g, hc)
+
+	d.serverMu.Lock()
+	serverBusy := d.serverBusy
+	serverNote := d.serverNote
+	serverErr := d.serverErr
+	d.serverMu.Unlock()
+	busy := serverBusy || d.busy()
+	managed := d.localServerManaged()
+
+	headW := l.serverStart.X - d.dip(14) - (hc.X + d.dip(18))
+	g.textRect(d.fitText(g, fs.section, joinText("本地服务端组件管理"), headW), fs.section, colText,
+		rectF{hc.X + d.dip(18), hc.Y + d.dip(12), headW, d.dip(22)}, false)
+
+	sub := "未检测到完整服务端包或 config.yaml（仅可连接外部服务器）"
+	subColor := uint32(colWarn)
+	if d.server != nil {
+		if ok, reason := d.server.Available(); ok {
+			sub = fmt.Sprintf("目录：%s · 配置：%s", filepath.Base(d.server.BinDir()), filepath.Base(d.server.ConfigPath()))
+			if cfgPath := d.server.ConfigPath(); cfgPath != "" {
+				sub = fmt.Sprintf("配置：%s · 程序目录：%s", cfgPath, d.server.BinDir())
+			}
+			subColor = colTextMuted
+		} else if reason != "" {
+			sub = reason
+		}
+	}
+	g.textRect(d.fitText(g, fs.small, joinText(sub), headW), fs.small, subColor,
+		rectF{hc.X + d.dip(18), hc.Y + d.dip(38), headW, d.dip(18)}, false)
+
+	startAllLabel := "一键启动全部"
+	if serverBusy {
+		startAllLabel = "处理中…"
+	}
+	d.drawButton(g, fs, l.serverStart, joinText(startAllLabel), btnPrimary, busy || !managed,
+		d.hover[targetServerStart], d.pressBtn == targetServerStart)
+	d.drawButton(g, fs, l.serverStop, joinText("全部停止"), btnSecondary, busy || !managed,
+		d.hover[targetServerStop], d.pressBtn == targetServerStop)
+	d.drawButton(g, fs, l.serverRestart, joinText("全部重启"), btnGhost, busy || !managed,
+		d.hover[targetServerRestart], d.pressBtn == targetServerRestart)
+
+	var items []managedBinaryStatus
+	if d.server != nil {
+		items = d.server.AllComponentStatus()
+	}
+	for i := 0; i < len(items) && i < len(l.compCards); i++ {
+		st := items[i]
+		r := l.compCards[i]
+		d.drawCard(g, r)
+
+		stateColor, stateLabel := componentDisplayState(st)
+		g.fillRound(rectF{r.X, r.Y + d.dip(8), d.dip(3), r.H - d.dip(16)}, d.dip(1.5), stateColor)
+		d.statusDot(g, r.X+d.dip(20), r.Y+r.H/2, stateColor)
+
+		var leftMostBtnX float32
+		switch i {
+		case 0: // seed.exe
+			leftMostBtnX = l.compPrimary[0].X
+			lbl := "执行初始化"
+			if st.State == "running" {
+				lbl = "初始化中…"
+			}
+			d.drawButton(g, fs, l.compPrimary[0], joinText(lbl), btnSecondary, busy || !st.Exists,
+				d.hover[targetCompPrimary0], d.pressBtn == targetCompPrimary0)
+		case 1, 2: // gameserver, gateway
+			leftMostBtnX = l.compPrimary[i].X
+			priTarget := targetCompPrimary1
+			rstTarget := targetCompRestart1
+			if i == 2 {
+				priTarget, rstTarget = targetCompPrimary2, targetCompRestart2
+			}
+			priLabel := "启动"
+			priKind := btnSecondary
+			if st.State == "running" || st.State == "starting" || st.State == "backoff" {
+				priLabel = "停止"
+				priKind = btnGhost
+			}
+			d.drawButton(g, fs, l.compPrimary[i], joinText(priLabel), priKind, busy || !st.Exists,
+				d.hover[priTarget], d.pressBtn == priTarget)
+			d.drawButton(g, fs, l.compRestart[i], joinText("重启"), btnGhost, busy || !st.Exists,
+				d.hover[rstTarget], d.pressBtn == rstTarget)
+		case 3: // admin.exe
+			leftMostBtnX = l.openAdmin.X
+			priLabel := "启动"
+			priKind := btnSecondary
+			if st.State == "running" || st.State == "starting" || st.State == "backoff" {
+				priLabel = "停止"
+				priKind = btnGhost
+			}
+			d.drawButton(g, fs, l.openAdmin, joinText("打开后台"), btnGhost, d.server == nil,
+				d.hover[targetOpenAdmin], d.pressBtn == targetOpenAdmin)
+			d.drawButton(g, fs, l.compPrimary[3], joinText(priLabel), priKind, busy || !st.Exists,
+				d.hover[targetCompPrimary3], d.pressBtn == targetCompPrimary3)
+			d.drawButton(g, fs, l.compRestart[3], joinText("重启"), btnGhost, busy || !st.Exists,
+				d.hover[targetCompRestart3], d.pressBtn == targetCompRestart3)
+		case 4: // launcher.exe
+			leftMostBtnX = l.openLauncher.X
+			priLabel := "启动"
+			priKind := btnSecondary
+			if st.State == "running" {
+				priLabel = "停止"
+				priKind = btnGhost
+			}
+			d.drawButton(g, fs, l.openLauncher, joinText("打开面板"), btnGhost, d.server == nil,
+				d.hover[targetOpenLauncher], d.pressBtn == targetOpenLauncher)
+			d.drawButton(g, fs, l.compPrimary[4], joinText(priLabel), priKind, busy || !st.Exists,
+				d.hover[targetCompPrimary4], d.pressBtn == targetCompPrimary4)
+		}
+
+		// 状态胶囊放在按钮左侧
+		pillW := g.measure(stateLabel, fs.small).W + d.dip(16)
+		pillRect := rectF{leftMostBtnX - d.dip(12) - pillW, r.Y + (r.H-d.dip(22))/2, pillW, d.dip(22)}
+		g.fillRound(pillRect, d.dip(11), withAlpha(stateColor, 28))
+		g.textRect(stateLabel, fs.small, stateColor, pillRect, true)
+
+		tx := r.X + d.dip(36)
+		tw := pillRect.X - d.dip(12) - tx
+		if tw > d.dip(40) {
+			titleLine := fmt.Sprintf("%s · %s", joinText(st.Label), st.Exe)
+			g.textRect(d.fitText(g, fs.section, titleLine, tw), fs.section, colText,
+				rectF{tx, r.Y + d.dip(15), tw, d.dip(22)}, false)
+			descLine := fmt.Sprintf("%s · %s", joinText(st.Desc), joinText(st.PortHint))
+			g.textRect(d.fitText(g, fs.small, descLine, tw), fs.small, colTextMuted,
+				rectF{tx, r.Y + d.dip(41), tw, d.dip(20)}, false)
+		}
+	}
+
+	// 操作提示条
+	nr := l.serverNoteRect
+	noteText := "启动顺序：seed.exe → gameserver.exe → gateway.exe → admin.exe → launcher.exe（一键启停同步控制全部组件）"
+	noteCol := uint32(colInfo)
+	if serverNote != "" {
+		noteText = serverNote
+		if serverErr {
+			noteCol = colError
+		}
+	}
+	g.fillRound(nr, d.dip(6), withAlpha(noteCol, 20))
+	g.fillRound(rectF{nr.X, nr.Y + d.dip(8), d.dip(3), nr.H - d.dip(16)}, d.dip(1.5), noteCol)
+	lines := wrapByWidth(g, fs.small, joinText(noteText), nr.W-d.dip(24), 2)
+	lineH := d.dip(18)
+	ly := nr.Y + (nr.H-float32(len(lines))*lineH)/2
+	tc := mixColor(colText, noteCol, 0.45)
+	for i, line := range lines {
+		g.textRect(line, fs.small, tc, rectF{nr.X + d.dip(16), ly + float32(i)*lineH, nr.W - d.dip(24), lineH}, false)
+	}
+
+	// 页脚
+	top := h - d.dip(footerHeight)
+	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+	d.drawButton(g, fs, l.serverRefresh, joinText("刷新状态"), btnGhost, d.server == nil,
+		d.hover[targetServerRefresh], d.pressBtn == targetServerRefresh)
+	d.drawButton(g, fs, l.serverLogs, joinText("打开日志目录"), btnGhost, d.server == nil,
+		d.hover[targetServerLogs], d.pressBtn == targetServerLogs)
+	d.drawButton(g, fs, l.serverToDiag, joinText("前往连接诊断"), btnSecondary, d.busy(),
+		d.hover[targetDiagnose], d.pressBtn == targetDiagnose)
+}
+
+func componentDisplayState(st managedBinaryStatus) (uint32, string) {
+	switch st.State {
+	case "missing":
+		return colError, joinText("未找到")
+	case "running":
+		if st.PID > 0 {
+			if st.External {
+				return colOk, fmt.Sprintf("%s · PID %d", joinText("外部运行"), st.PID)
+			}
+			return colOk, fmt.Sprintf("%s · PID %d", joinText("运行中"), st.PID)
+		}
+		return colOk, joinText("运行中")
+	case "starting":
+		return colWarn, joinText("启动中")
+	case "backoff":
+		return colWarn, joinText("重启中")
+	case "failed":
+		return colError, joinText("已失败")
+	case "done":
+		return colOk, joinText("已完成")
+	default:
+		if st.Name == "seed" {
+			return colTextMuted, joinText("待执行")
+		}
+		return colTextMuted, joinText("未启动")
+	}
 }
 
 func diagLevelColor(level string) uint32 {
@@ -2982,11 +4251,32 @@ func (d *joinDialog) drawDiagIcon(g *gfx, cx, cy float32, level string) {
 	}
 }
 
-func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+func (d *joinDialog) drawDiagnoseTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
 	s := d.diagSummary
-	// 顶部诊断摘要卡
 	sc := l.diagSummaryCard
 	d.drawCard(g, sc)
+
+	if s == nil {
+		d.statusDot(g, sc.X+d.dip(20), sc.Y+sc.H/2, colInfo)
+		msg := "正在执行连接与 443 端口诊断，请稍候…"
+		if !d.diagnosing {
+			msg = "点击「重新诊断」开始检测服务器连通性、本机 443 占用、Hosts 与证书"
+		}
+		g.textRect(d.fitText(g, fs.section, joinText(msg), sc.W-d.dip(54)), fs.section, colText,
+			rectF{sc.X + d.dip(38), sc.Y, sc.W - d.dip(54), sc.H}, false)
+
+		top := h - d.dip(footerHeight)
+		g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+		rerunLabel := "重新诊断"
+		if d.diagnosing {
+			rerunLabel = "诊断中…"
+		}
+		d.drawButton(g, fs, l.diagRerun, joinText(rerunLabel), btnPrimary, d.busy(), d.hover[targetDiagRerun], d.pressBtn == targetDiagRerun)
+		d.drawButton(g, fs, l.diagReport, joinText("打开报告"), btnGhost, true, 0, false)
+		d.drawButton(g, fs, l.diagFix, joinText("无需自动修复"), btnSecondary, true, 0, false)
+		return
+	}
+
 	headColor := uint32(colOk)
 	if s.CheckFails > 0 {
 		headColor = colError
@@ -3037,9 +4327,9 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 		}
 	}
 	g.textRect(d.fitText(g, fs.small, subText, sc.W-d.dip(52)), fs.small, subColor,
-		rectF{sc.X + d.dip(36), sc.Y + d.dip(40), sc.W - d.dip(52), d.dip(20)}, false)
+		rectF{sc.X + d.dip(36), sc.Y + d.dip(39), sc.W - d.dip(52), d.dip(20)}, false)
 
-	// 分项检查列表
+	// 分项检查列表（2 行换行，确保 443 占用进程名、PID 和杀进程命令完整显示）
 	maxRows := len(l.diagRows)
 	if len(s.Checks) < maxRows {
 		maxRows = len(s.Checks)
@@ -3053,8 +4343,8 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 		d.drawDiagIcon(g, r.X+d.dip(22), r.Y+r.H/2, chk.Level)
 
 		textX := r.X + d.dip(40)
-		titleW := d.dip(132)
-		detailX := textX + titleW + d.dip(10)
+		titleW := d.dip(116)
+		detailX := textX + titleW + d.dip(8)
 		rightBound := r.X + r.W - d.dip(14)
 
 		if chk.Fixable {
@@ -3070,14 +4360,22 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 			rectF{textX, r.Y, titleW, r.H}, false)
 		detailW := rightBound - detailX
 		if detailW > d.dip(20) {
-			g.textRect(d.fitText(g, fs.small, joinText(chk.Detail), detailW), fs.small, colTextMuted,
-				rectF{detailX, r.Y, detailW, r.H}, false)
+			detailColor := uint32(colTextMuted)
+			if chk.Level == "fail" {
+				detailColor = mixColor(colText, colError, 0.35)
+			}
+			lines := wrapByWidth(g, fs.small, joinText(chk.Detail), detailW, 2)
+			lineH := d.dip(17)
+			ly := r.Y + (r.H-float32(len(lines))*lineH)/2
+			for li, line := range lines {
+				g.textRect(line, fs.small, detailColor,
+					rectF{detailX, ly + float32(li)*lineH, detailW, lineH}, false)
+			}
 		}
 	}
 
-	// 诊断页脚操作栏
-	top := h - d.dip(74)
-	g.line(0, top, w, top, colDivider, d.scale)
+	top := h - d.dip(footerHeight)
+	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
 
 	disabled := d.busy()
 	rerunLabel := "重新诊断"
@@ -3097,13 +4395,387 @@ func (d *joinDialog) drawDiagnoseView(g *gfx, fs *fontSet, l dialogLayout, w, h 
 	reportDisabled := disabled || s.ReportPath == ""
 	fixDisabled := disabled || fixCount == 0
 
-	d.drawButton(g, fs, l.diagBack, joinText("返回"), btnSecondary, disabled, d.hover[targetDiagBack], d.pressBtn == targetDiagBack)
 	d.drawButton(g, fs, l.diagRerun, rerunLabel, btnGhost, disabled, d.hover[targetDiagRerun], d.pressBtn == targetDiagRerun)
 	d.drawButton(g, fs, l.diagReport, joinText("打开报告"), btnGhost, reportDisabled, d.hover[targetDiagReport], d.pressBtn == targetDiagReport)
 	d.drawButton(g, fs, l.diagFix, fixLabel, btnPrimary, fixDisabled, d.hover[targetDiagFix], d.pressBtn == targetDiagFix)
 }
 
-// drawFieldLabels 画四个字段标签；服务器被启动参数锁定时追加说明 chip，并在右侧提供 本地 / 局域网 模式切换。
+// drawRestoreTab 画「还原官方配置」页：一键撤销本地服对 Hosts 与根证书的改动。
+func (d *joinDialog) drawRestoreTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	// 卡片 0：标题说明
+	c0 := l.restoreCards[0]
+	d.drawCard(g, c0)
+	g.fillRound(rectF{c0.X, c0.Y + d.dip(10), d.dip(3), c0.H - d.dip(20)}, d.dip(1.5), colAccent)
+	padX := c0.X + d.dip(18)
+	innerW := c0.W - d.dip(34)
+	g.textRect(d.fitText(g, fs.section, joinText("一键还原官方配置"), innerW), fs.section, colText,
+		rectF{padX, c0.Y + d.dip(14), innerW, d.dip(22)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText("撤销本地联机对系统 Hosts 与根证书的写入，立即恢复连接官方服务器。"), innerW),
+		fs.small, colTextMuted, rectF{padX, c0.Y + d.dip(42), innerW, d.dip(20)}, false)
+
+	// 卡片 1：还原范围说明
+	c1 := l.restoreCards[1]
+	d.drawCard(g, c1)
+	g.fillRound(rectF{c1.X, c1.Y + d.dip(10), d.dip(3), c1.H - d.dip(20)}, d.dip(1.5), colInfo)
+	g.textRect(d.fitText(g, fs.section, joinText("还原范围说明"), innerW), fs.section, colText,
+		rectF{padX, c1.Y + d.dip(14), innerW, d.dip(22)}, false)
+	bullets := []string{
+		"1. 系统 Hosts：备份后删除由本工具写入的 api.rf4game.ru / api.rf4game.com 本地映射（需要管理员权限）。",
+		"2. 本地 HTTPS 根证书：从当前用户与本机「受信任的根证书颁发机构」移除本服及本地代理签名证书。",
+		"3. 客户端安全保留：不删除游戏本体目录与 .rf4-local / .rf4-mod 模组备份，还原后可随时再连回私服。",
+	}
+	py := c1.Y + d.dip(44)
+	lineH := d.dip(19)
+	for _, b := range bullets {
+		for _, line := range wrapByWidth(g, fs.small, joinText(b), innerW, 2) {
+			if py >= c1.Y+c1.H-d.dip(10) {
+				break
+			}
+			g.textRect(line, fs.small, colTextMuted, rectF{padX, py, innerW, lineH}, false)
+			py += lineH
+		}
+		py += d.dip(4)
+	}
+
+	// 卡片 2：当前执行状态与结果
+	c2 := l.restoreCards[2]
+	d.drawCard(g, c2)
+	statusCol := uint32(colTextMuted)
+	statusTitle := "执行状态"
+	statusLines := []string{"点击右下角「一键还原官方配置」开始还原；如需修改系统 Hosts，Windows 会弹出 UAC 授权提示。"}
+	switch {
+	case d.restoring:
+		statusCol = colInfo
+		statusTitle = "正在还原…"
+		statusLines = []string{"正在清理 Hosts 映射并卸载本地服务端根证书，请在系统提权弹窗中点击允许…"}
+	case d.lastRestoreErr != "":
+		statusCol = colError
+		statusTitle = "还原未完成"
+		statusLines = []string{d.lastRestoreErr}
+	case len(d.lastRestoreSummary) > 0:
+		statusCol = colOk
+		statusTitle = "还原完成"
+		statusLines = []string{strings.Join(d.lastRestoreSummary, "；")}
+	case d.errText != "":
+		statusCol = colError
+		statusLines = []string{d.errText}
+	case d.infoText != "":
+		statusCol = colInfo
+		statusLines = []string{d.infoText}
+	}
+	g.fillRound(rectF{c2.X, c2.Y + d.dip(10), d.dip(3), c2.H - d.dip(20)}, d.dip(1.5), statusCol)
+	g.textRect(d.fitText(g, fs.section, joinText(statusTitle), innerW), fs.section, colText,
+		rectF{padX, c2.Y + d.dip(14), innerW, d.dip(22)}, false)
+	ry := c2.Y + d.dip(44)
+	bodyColor := mixColor(colText, statusCol, 0.35)
+	for _, p := range statusLines {
+		for _, line := range wrapByWidth(g, fs.small, joinText(p), innerW, 3) {
+			if ry >= c2.Y+c2.H-d.dip(10) {
+				break
+			}
+			g.textRect(line, fs.small, bodyColor, rectF{padX, ry, innerW, lineH}, false)
+			ry += lineH
+		}
+	}
+
+	// 页脚
+	top := h - d.dip(footerHeight)
+	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+	d.drawButton(g, fs, l.restoreToDiag, joinText("前往连接诊断"), btnGhost, d.busy(),
+		d.hover[targetTabDiagnose], d.pressBtn == targetTabDiagnose)
+	d.drawButton(g, fs, l.restoreGoLaunch, joinText("返回启动台"), btnSecondary, false,
+		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
+	btnLabel := "一键还原官方配置"
+	if d.restoring {
+		btnLabel = "正在还原…"
+	}
+	d.drawButton(g, fs, l.restoreActionBtn, joinText(btnLabel), btnPrimary, d.busy(),
+		d.hover[targetRestore], d.pressBtn == targetRestore)
+}
+
+// drawThemeTab 画「主题设置」页：6 套内置主题方案 + 8 组精选强调色 + 系统调色板 + 实时预览。
+func (d *joinDialog) drawThemeTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	// 卡片 0：主题方案 2×3 网格
+	hc := l.themeHeaderCard
+	d.drawCard(g, hc)
+	padX := hc.X + d.dip(18)
+	innerW := hc.W - d.dip(36)
+
+	curTheme := themeByID(d.themeID)
+	badgeText := fmt.Sprintf("%s · %s", joinText(curTheme.Name), formatHexColor(colAccent))
+	bw := g.measure(badgeText, fs.small).W + d.dip(18)
+	badgeRect := rectF{hc.X + hc.W - d.dip(18) - bw, hc.Y + d.dip(14), bw, d.dip(22)}
+	g.fillRound(badgeRect, d.dip(11), withAlpha(colAccent, 30))
+	g.textRect(badgeText, fs.small, colAccent, badgeRect, true)
+
+	titleW := badgeRect.X - d.dip(12) - padX
+	g.textRect(d.fitText(g, fs.section, joinText("主题配色方案"), titleW), fs.section, colText,
+		rectF{padX, hc.Y + d.dip(14), titleW, d.dip(22)}, false)
+
+	for i := 0; i < len(builtinThemes) && i < len(l.themePresets); i++ {
+		th := builtinThemes[i]
+		r := l.themePresets[i]
+		target := targetThemePreset0 + i
+		hover := d.hover[target]
+		selected := normalizeThemeID(d.themeID) == th.ID
+
+		cardFill := colInputBg
+		if selected {
+			cardFill = mixColor(colInputBg, colAccent, 0.08)
+		} else if hover > 0.01 {
+			cardFill = mixColor(colInputBg, colHoverBase, 0.04*hover)
+		}
+		cardBorder := colCardBorder
+		borderW := d.scale
+		if selected {
+			cardBorder = colAccent
+			borderW = d.dip(1.5)
+		} else if hover > 0.01 {
+			cardBorder = mixColor(colCardBorder, colTextMuted, 0.45*hover)
+		}
+		g.fillRound(r, d.dip(8), cardFill)
+		g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
+			d.dip(8), cardBorder, borderW)
+
+		// 左侧缩略界面预览图（侧边栏 + 顶栏 + 主卡 + 强调色点）
+		thumb := rectF{r.X + d.dip(12), r.Y + d.dip(14), d.dip(84), r.H - d.dip(28)}
+		g.fillRound(thumb, d.dip(5), th.BgTop)
+		g.fillRect(rectF{thumb.X + d.dip(2), thumb.Y + d.dip(2), d.dip(22), thumb.H - d.dip(4)}, th.SidebarBg)
+		g.fillRect(rectF{thumb.X + d.dip(24), thumb.Y + d.dip(2), thumb.W - d.dip(26), d.dip(10)}, th.TopBarBg)
+		g.fillRound(rectF{thumb.X + d.dip(28), thumb.Y + d.dip(16), thumb.W - d.dip(34), thumb.H - d.dip(32)}, d.dip(3), th.CardBg)
+		g.fillRound(rectF{thumb.X + d.dip(28), thumb.Y + thumb.H - d.dip(12), d.dip(26), d.dip(7)}, d.dip(3.5), th.Accent)
+		g.strokeRound(thumb, d.dip(5), th.CardBorder, d.scale)
+
+		tx := thumb.X + thumb.W + d.dip(12)
+		tw := r.X + r.W - d.dip(12) - tx
+		if selected {
+			dotR := d.dip(8)
+			cx := r.X + r.W - d.dip(18)
+			cy := r.Y + d.dip(22)
+			g.fillRound(rectF{cx - dotR, cy - dotR, dotR * 2, dotR * 2}, dotR, colAccent)
+			d.checkGlyph(g, cx, cy, colOnAccent)
+			tw -= d.dip(22)
+		}
+		g.textRect(d.fitText(g, fs.section, joinText(th.Name), tw), fs.section, colText,
+			rectF{tx, r.Y + d.dip(18), tw, d.dip(20)}, false)
+		g.textRect(d.fitText(g, fs.small, joinText(th.Desc), tw), fs.small, colTextMuted,
+			rectF{tx, r.Y + d.dip(44), tw, d.dip(18)}, false)
+
+		// 底部三枚配色圆点（背景 / 卡片 / 强调）
+		for ci, c := range []uint32{th.SidebarBg, th.CardBg, th.Accent} {
+			dr := d.dip(5)
+			dx := tx + float32(ci)*d.dip(14)
+			dy := r.Y + r.H - d.dip(20)
+			g.fillRound(rectF{dx, dy, dr * 2, dr * 2}, dr, c)
+			g.strokeRound(rectF{dx, dy, dr * 2, dr * 2}, dr, colCardBorder, d.scale)
+		}
+	}
+
+	// 卡片 1：自定义强调色
+	ac := l.themeAccentCard
+	d.drawCard(g, ac)
+	g.fillRound(rectF{ac.X, ac.Y + d.dip(10), d.dip(3), ac.H - d.dip(20)}, d.dip(1.5), colAccent)
+	g.textRect(d.fitText(g, fs.section, joinText("自定义强调色"), innerW), fs.section, colText,
+		rectF{padX, ac.Y + d.dip(14), innerW, d.dip(22)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText("点击预设色块或打开系统调色板，实时定制按钮、焦点边框与高亮强调色，并自动保存到配置。"), innerW),
+		fs.small, colTextMuted, rectF{padX, ac.Y + d.dip(40), innerW, d.dip(18)}, false)
+
+	activeHex := formatHexColor(colAccent)
+	for i := 0; i < len(accentSwatches) && i < len(l.accentSwatches); i++ {
+		sw := accentSwatches[i]
+		r := l.accentSwatches[i]
+		target := targetAccentSwatch0 + i
+		hover := d.hover[target]
+		selected := strings.EqualFold(activeHex, sw.Hex)
+		if selected || hover > 0.01 {
+			ringCol := colTextMuted
+			if selected {
+				ringCol = colText
+			} else {
+				ringCol = withAlpha(colText, uint8(160*hover))
+			}
+			g.strokeRound(rectF{r.X - d.dip(3), r.Y - d.dip(3), r.W + d.dip(6), r.H + d.dip(6)},
+				d.dip(9), ringCol, d.dip(1.6))
+		}
+		g.fillRound(r, d.dip(7), sw.ARGB)
+		if selected {
+			d.checkGlyph(g, r.X+r.W/2, r.Y+r.H/2, contrastOnColor(sw.ARGB))
+		}
+	}
+
+	// 色块与「自定义取色…」之间的当前色值预览胶囊
+	swEnd := l.accentSwatches[len(l.accentSwatches)-1].X + l.accentSwatches[len(l.accentSwatches)-1].W
+	hexZoneW := l.accentCustomBtn.X - d.dip(12) - (swEnd + d.dip(16))
+	if hexZoneW > d.dip(90) {
+		pillText := joinText("当前") + " · " + activeHex
+		pw := g.measure(pillText, fs.small).W + d.dip(24)
+		if pw > hexZoneW {
+			pw = hexZoneW
+		}
+		pr := rectF{l.accentCustomBtn.X - d.dip(12) - pw, l.accentCustomBtn.Y + d.dip(5), pw, d.dip(28)}
+		g.fillRound(pr, d.dip(14), colInputBg)
+		g.strokeRound(pr, d.dip(14), colCardBorder, d.scale)
+		dot := d.dip(10)
+		g.fillRound(rectF{pr.X + d.dip(8), pr.Y + (pr.H-dot)/2, dot, dot}, dot/2, colAccent)
+		g.textRect(d.fitText(g, fs.small, pillText, pr.W-d.dip(24)), fs.small, colText,
+			rectF{pr.X + d.dip(22), pr.Y, pr.W - d.dip(26), pr.H}, false)
+	}
+	d.drawButton(g, fs, l.accentCustomBtn, joinText("自定义取色…"), btnSecondary, false,
+		d.hover[targetAccentCustom], d.pressBtn == targetAccentCustom)
+
+	// 卡片 2：实时配色预览
+	pc := l.themePreviewCard
+	d.drawCard(g, pc)
+	g.fillRound(rectF{pc.X, pc.Y + d.dip(10), d.dip(3), pc.H - d.dip(20)}, d.dip(1.5), colInfo)
+	g.textRect(d.fitText(g, fs.section, joinText("实时配色预览"), innerW), fs.section, colText,
+		rectF{padX, pc.Y + d.dip(14), innerW, d.dip(22)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText("下方展示当前配色下的按钮、输入框焦点、状态标签与正文对比效果："), innerW),
+		fs.small, colTextMuted, rectF{padX, pc.Y + d.dip(40), innerW, d.dip(18)}, false)
+
+	rowY := pc.Y + d.dip(72)
+	rowH := d.dip(40)
+	// 1. 聚焦输入框样例
+	inputBox := rectF{padX, rowY, d.dip(230), rowH}
+	g.fillRound(inputBox, d.dip(6), colInputBg)
+	g.strokeRound(inputBox, d.dip(6), colAccent, d.dip(1.5))
+	g.line(inputBox.X+d.dip(7), inputBox.Y+inputBox.H-d.dip(1), inputBox.X+inputBox.W-d.dip(7), inputBox.Y+inputBox.H-d.dip(1), colAccent, d.dip(2))
+	g.textRect("127.0.0.1:443", fs.body, colText, rectF{inputBox.X + d.dip(12), inputBox.Y, inputBox.W - d.dip(24), inputBox.H}, false)
+
+	// 2. 主按钮与次按钮样例
+	priBox := rectF{inputBox.X + inputBox.W + d.dip(14), rowY + d.dip(1), d.dip(132), rowH - d.dip(2)}
+	d.drawButton(g, fs, priBox, joinText("主按钮效果"), btnPrimary, false, 0, false)
+	secBox := rectF{priBox.X + priBox.W + d.dip(12), rowY + d.dip(1), d.dip(132), rowH - d.dip(2)}
+	d.drawButton(g, fs, secBox, joinText("次按钮效果"), btnSecondary, false, 0, false)
+
+	// 3. 语义胶囊样例
+	px := secBox.X + secBox.W + d.dip(14)
+	for _, pill := range []struct {
+		lbl string
+		col uint32
+	}{
+		{joinText("正常"), colOk},
+		{joinText("注意"), colWarn},
+		{joinText("失败"), colError},
+	} {
+		pw := g.measure(pill.lbl, fs.small).W + d.dip(22)
+		if px+pw > pc.X+pc.W-d.dip(18) {
+			break
+		}
+		pr := rectF{px, rowY + d.dip(8), pw, d.dip(24)}
+		g.fillRound(pr, d.dip(12), withAlpha(pill.col, 30))
+		g.textRect(pill.lbl, fs.small, pill.col, pr, true)
+		px += pw + d.dip(10)
+	}
+
+	// 页脚
+	top := h - d.dip(footerHeight)
+	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+	d.drawButton(g, fs, l.themeResetBtn, joinText("恢复默认配色"), btnGhost, false,
+		d.hover[targetThemeReset], d.pressBtn == targetThemeReset)
+	d.drawButton(g, fs, l.themeGoLaunch, joinText("返回启动台"), btnPrimary, false,
+		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
+}
+
+// drawAccountTab 画「账号与说明」页：按真实网关认证业务逻辑讲清楚三种账号边界。
+func (d *joinDialog) drawAccountTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	var sum serverConfigSummary
+	if d.server != nil {
+		sum = d.server.ConfigSummary()
+	}
+
+	drawInfoCard := func(r rectF, accent uint32, title string, paragraphs []string, bodyTone uint32) {
+		d.drawCard(g, r)
+		g.fillRound(rectF{r.X, r.Y + d.dip(10), d.dip(3), r.H - d.dip(20)}, d.dip(1.5), accent)
+		padX := r.X + d.dip(18)
+		innerW := r.W - d.dip(32)
+		g.textRect(d.fitText(g, fs.section, joinText(title), innerW), fs.section, colText,
+			rectF{padX, r.Y + d.dip(12), innerW, d.dip(20)}, false)
+		py := r.Y + d.dip(38)
+		lineH := d.dip(19)
+		for _, p := range paragraphs {
+			if py >= r.Y+r.H-d.dip(10) {
+				break
+			}
+			for _, line := range wrapByWidth(g, fs.small, joinText(p), innerW, 2) {
+				if py >= r.Y+r.H-d.dip(10) {
+					break
+				}
+				g.textRect(line, fs.small, bodyTone, rectF{padX, py, innerW, lineH}, false)
+				py += lineH
+			}
+			py += d.dip(3)
+		}
+	}
+
+	regStatus := "当前默认关闭自助注册（gateway.player_register_enabled: false），需由管理员创建"
+	if sum.Loaded && sum.PlayerRegisterEnabled {
+		regStatus = "本机已开启个人中心自助注册（gateway.player_register_enabled: true），也可在 /portal/ 注册"
+	}
+	drawInfoCard(l.accountCards[0], colAccent, "一、玩家游戏账号（推荐 · 每账号独立存档）", []string{
+		"1. 玩家账号存放在服务端数据库 gw_account 表，由服主/管理员在管理后台「玩家账号」页创建与重置密码。",
+		"2. " + regStatus + "；玩家账号仅用于登录游戏与个人中心，不具备管理后台权限。",
+	}, colTextMuted)
+
+	cfgAcctText := "1. 服务端网关在未命中 gw_account 时，会回退校验 config.yaml 的 gateway.login_account 与 gateway.login_password。"
+	cfgAcctSub := "2. 模板默认值为 player / player123（按来源 IP 分配或复用存档 UID）；请勿在公网/多人环境沿用弱口令。"
+	if sum.Loaded {
+		if sum.LoginAccount == "" || !sum.HasLoginPassword {
+			cfgAcctText = "1. 本机 config.yaml 未配置 gateway.login_account / login_password（已禁用配置单账号回退）。"
+			cfgAcctSub = "2. 请直接由管理员在管理后台「玩家账号」页创建游戏账号后登录。"
+		} else if sum.HasDefaultLoginPass {
+			cfgAcctText = fmt.Sprintf("1. 本机 config.yaml 当前配置单账号：%s，密码仍为默认 player123（来自 gateway.login_password）。", sum.LoginAccount)
+		} else {
+			cfgAcctText = fmt.Sprintf("1. 本机 config.yaml 当前配置单账号：%s，密码已自定义（以本机 config.yaml 为准）。", sum.LoginAccount)
+		}
+	}
+	drawInfoCard(l.accountCards[1], colInfo, "二、配置单账号（本机 config.yaml 兼容回退）", []string{
+		cfgAcctText,
+		cfgAcctSub,
+	}, colTextMuted)
+
+	adminName := "admin"
+	adminURL := defaultAdminURL
+	if sum.AdminUsername != "" {
+		adminName = sum.AdminUsername
+	}
+	if sum.AdminURL != "" {
+		adminURL = sum.AdminURL
+	}
+	drawInfoCard(l.accountCards[2], colWarn, "三、重要区分：管理后台账号不能直接登录游戏", []string{
+		fmt.Sprintf("1. 管理后台账号（%s，密码见 config.yaml 的 admin.password）保存在 admin_user 表，仅用于登录管理后台（%s 或控制中心 /admin/）。", adminName, adminURL),
+		"2. 游戏登录接口 /api/join-login 不会验证 admin_user 表；用管理后台账号直接登录游戏会提示账号或密码错误。",
+	}, mixColor(colText, colWarn, 0.28))
+
+	logLoc := logPath
+	if logLoc == "" {
+		logLoc = filepath.Join(exeDir(), logFileName)
+	}
+	card4Accent := uint32(colAccent)
+	card4Title := "四、开源声明与排障日志"
+	card4Second := "启动器日志：" + logLoc
+	card4Tone := uint32(colTextMuted)
+	switch {
+	case d.errText != "":
+		card4Accent = colError
+		card4Second = d.errText
+		card4Tone = mixColor(colText, colError, 0.45)
+	case d.infoText != "":
+		card4Accent = colInfo
+		card4Second = d.infoText
+		card4Tone = mixColor(colText, colInfo, 0.45)
+	}
+	drawInfoCard(l.accountCards[3], card4Accent, card4Title, []string{
+		openSourceNotice,
+		card4Second,
+	}, card4Tone)
+
+	top := h - d.dip(footerHeight)
+	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+	d.drawButton(g, fs, l.accountAdmin, joinText("打开管理后台"), btnSecondary, d.server == nil, d.hover[targetAccountAdmin], d.pressBtn == targetAccountAdmin)
+	d.drawButton(g, fs, l.accountGoLaunch, joinText("返回启动台"), btnPrimary, false, d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
+}
+
+// drawFieldLabels 画四个字段标签；服务器被启动参数锁定时追加说明 chip。
 func (d *joinDialog) drawFieldLabels(g *gfx, fs *fontSet, l dialogLayout) {
 	serverLabel := joinText("服务器地址")
 	g.textRect(serverLabel, fs.label, colTextMuted, l.serverLabel, false)
@@ -3111,10 +4783,9 @@ func (d *joinDialog) drawFieldLabels(g *gfx, fs *fontSet, l dialogLayout) {
 		x := l.serverLabel.X + g.measure(serverLabel, fs.label).W + d.dip(8)
 		text := joinText("由启动参数锁定")
 		chip := rectF{x, l.serverLabel.Y - d.dip(2), g.measure(text, fs.small).W + d.dip(16), d.dip(20)}
-		g.fillRound(chip, d.dip(4), 0x1FFFFFFF)
+		g.fillRound(chip, d.dip(4), colChipBg)
 		g.textRect(text, fs.small, colTextMuted, chip, true)
 	}
-	d.drawModeSwitch(g, fs, l)
 	g.textRect(joinText("账号"), fs.label, colTextMuted, l.accountLabel, false)
 	g.textRect(joinText("密码"), fs.label, colTextMuted, l.passwordLabel, false)
 	g.textRect(joinText("游戏根目录"), fs.label, colTextMuted, l.gameLabel, false)
@@ -3154,7 +4825,7 @@ func (d *joinDialog) drawModeSwitch(g *gfx, fs *fontSet, l dialogLayout) {
 			g.textRect(it.label, fs.badge, textCol, seg, true)
 		} else {
 			if !locked && hover > 0.01 {
-				g.fillRound(seg, d.dip(4), withAlpha(0xFFFFFF, uint8(14*hover)))
+				g.fillRound(seg, d.dip(4), withAlpha(colHoverBase, uint8(14*hover)))
 			}
 			textCol := mixColor(colTextMuted, colText, hover)
 			if locked {
@@ -3165,37 +4836,7 @@ func (d *joinDialog) drawModeSwitch(g *gfx, fs *fontSet, l dialogLayout) {
 	}
 }
 
-func (d *joinDialog) drawFooter(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
-	top := h - d.dip(74)
-	g.line(0, top, w, top, colDivider, d.scale)
-
-	restoreLabel := "一键还原官方配置"
-	if d.restoring {
-		restoreLabel = "正在还原…"
-	}
-	diagnoseLabel := "连接诊断"
-	if d.diagnosing {
-		diagnoseLabel = "诊断中…"
-	}
-	loginLabel := "登录"
-	if d.loginBusy {
-		loginLabel = "登录中…"
-	}
-	startLabel := "启动游戏加入服务器"
-	if d.starting {
-		startLabel = "正在校验…"
-	}
-	// 只读缓存值：WM_PAINT 里不做磁盘 I/O 或网络探测。
-	loginEnabled, startEnabled, disabled := d.canLogin(), d.startReady, d.busy()
-	d.drawButton(g, fs, l.restore, joinText(restoreLabel), btnGhost, disabled, d.hover[targetRestore], d.pressBtn == targetRestore)
-	d.drawButton(g, fs, l.diagnose, joinText(diagnoseLabel), btnGhost, disabled, d.hover[targetDiagnose], d.pressBtn == targetDiagnose)
-	d.drawButton(g, fs, l.login, joinText(loginLabel), btnSecondary, !loginEnabled, d.hover[targetLogin], d.pressBtn == targetLogin)
-	d.drawButton(g, fs, l.start, joinText(startLabel), btnPrimary, !startEnabled, d.hover[targetStart], d.pressBtn == targetStart)
-	d.drawButton(g, fs, l.auto, joinText("浏览…"), btnSecondary, disabled, d.hover[targetAuto], d.pressBtn == targetAuto)
-}
-
 // noteState 决定提示槽位的内容：错误 > 成功/信息 > 初始化中 > 常驻说明。
-// panel=true 时渲染成 InfoBar（带左侧色条），false 时只是安静的一行说明文字。
 func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	switch {
 	case d.errText != "":
@@ -3205,7 +4846,7 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	case d.initPending:
 		return joinText("正在获取服务器配置并检查本地登录缓存…"), colTextMuted, false
 	}
-	return joinText("仅支持本地或局域网连接（禁止架设到公网）；密码只用于本次登录，不落盘。"), colTextMuted, false
+	return joinText("服务器地址可填本机、局域网或公网；密码只用于本次登录，不落盘。"), colTextMuted, false
 }
 
 func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
@@ -3237,7 +4878,7 @@ func (d *joinDialog) wrapNote(g *gfx, font uintptr, text string, width float32) 
 	if d.noteCacheLines != nil && d.noteCacheText == text && absf(d.noteCacheWidth-width) < 0.5 {
 		return d.noteCacheLines
 	}
-	lines := wrapByWidth(g, font, text, width, 2)
+	lines := wrapByWidth(g, font, text, width, 3)
 	d.noteCacheText, d.noteCacheWidth, d.noteCacheLines = text, width, lines
 	return lines
 }
@@ -3250,7 +4891,7 @@ func (d *joinDialog) drawOpenSourceBanner(g *gfx, fs *fontSet, r rectF) {
 	g.fillRound(rectF{r.X, r.Y + d.dip(7), d.dip(3), r.H - d.dip(14)}, d.dip(1.5), colAccent)
 
 	textColor := mixColor(colText, colTextMuted, 0.2)
-	g.textRect(joinText(openSourceNotice), fs.small, textColor,
+	g.textRect(d.fitText(g, fs.small, joinText(openSourceNotice), r.W-d.dip(24)), fs.small, textColor,
 		rectF{r.X + d.dip(14), r.Y, r.W - d.dip(24), r.H}, false)
 }
 
@@ -3260,6 +4901,11 @@ func wrapByWidth(g *gfx, font uintptr, text string, width float32, maxLines int)
 	var cur []rune
 	var curW float32
 	for _, ch := range []rune(text) {
+		if ch == '\n' {
+			lines = append(lines, string(cur))
+			cur, curW = cur[:0], 0
+			continue
+		}
 		w := g.measure(string(ch), font).W
 		if curW+w > width && len(cur) > 0 {
 			lines = append(lines, string(cur))
@@ -3287,6 +4933,264 @@ func (d *joinDialog) drawCard(g *gfx, r rectF) {
 	g.fillRound(r, d.dip(8), colCardBg)
 	g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
 		d.dip(8), colCardBorder, d.scale)
+}
+
+func (d *joinDialog) refreshServerSnapshotAsync() {
+	if d.server == nil || d.statusBusy || d.hwnd == 0 {
+		return
+	}
+	d.statusBusy = true
+	mgr, hwnd := d.server, d.hwnd
+	go func() {
+		mgr.RefreshExternalProcesses()
+		procPostMessage.Call(hwnd, wmAppStatusTick, 0, 0)
+	}()
+}
+
+// serverAction 是全部受管常驻组件（seed → gameserver → gateway → admin）的一键启停入口。
+func (d *joinDialog) serverAction(kind int) {
+	if d.server == nil || d.isServerBusy() || d.busy() {
+		return
+	}
+	if ok, reason := d.server.Available(); !ok {
+		d.setError(reason, targetNone)
+		return
+	}
+	d.serverMu.Lock()
+	d.serverBusy = true
+	d.serverErr = false
+	label := map[int]string{
+		serverActionStart:   "正在按序初始化并启动本机服务器…",
+		serverActionStop:    "正在停止本机服务器组件…",
+		serverActionRestart: "正在重启本机服务器组件…",
+	}[kind]
+	d.serverNote = label
+	d.serverMu.Unlock()
+	d.setInfo(label)
+	mgr, hwnd := d.server, d.hwnd
+	go func() {
+		var ready bool
+		var msg string
+		started := time.Now()
+		switch kind {
+		case serverActionStop:
+			mgr.Stop()
+			ready, msg = false, ""
+		case serverActionRestart:
+			ready, msg = mgr.Restart()
+		default:
+			ready, msg = mgr.EnsureStarted(75 * time.Second)
+		}
+		logf("服务端组件操作 kind=%d ready=%v msg=%q（用时 %dms）", kind, ready, msg, time.Since(started).Milliseconds())
+		d.serverMu.Lock()
+		d.serverBusy = false
+		switch {
+		case msg != "":
+			d.serverNote, d.serverErr = msg, true
+		case kind == serverActionStop:
+			d.serverNote, d.serverErr = "已停止本机服务器组件", false
+		case ready:
+			d.serverNote, d.serverErr = "本机服务器组件已就绪", false
+		default:
+			d.serverNote, d.serverErr = "组件还在启动中，稍后会自动刷新状态", false
+		}
+		d.serverMu.Unlock()
+		procPostMessage.Call(hwnd, wmAppServerDone, 0, 0)
+	}()
+}
+
+func (d *joinDialog) toggleDaemonAction(name string) {
+	if d.server == nil {
+		return
+	}
+	exe := name + ".exe"
+	running := false
+	for _, st := range d.server.AllComponentStatus() {
+		if st.Name == name && (st.State == "running" || st.State == "starting" || st.State == "backoff") {
+			running = true
+			break
+		}
+	}
+	if running {
+		d.componentAction(name, "stop")
+		return
+	}
+	_ = exe
+	d.componentAction(name, "start")
+}
+
+func (d *joinDialog) componentAction(name, op string) {
+	if d.server == nil || d.isServerBusy() || d.busy() {
+		return
+	}
+	d.serverMu.Lock()
+	d.serverBusy = true
+	d.serverErr = false
+	label := fmt.Sprintf("正在执行 %s (%s)…", name, op)
+	switch op {
+	case "seed":
+		label = "正在执行 seed.exe 初始化数据库与静态数据…"
+	case "start":
+		label = fmt.Sprintf("正在启动 %s.exe…", name)
+	case "stop":
+		label = fmt.Sprintf("正在停止 %s.exe…", name)
+	case "restart":
+		label = fmt.Sprintf("正在重启 %s.exe…", name)
+	}
+	d.serverNote = label
+	d.serverMu.Unlock()
+	d.setInfo(label)
+	mgr, hwnd := d.server, d.hwnd
+	go func() {
+		var ok bool
+		var msg string
+		switch op {
+		case "seed":
+			ok, msg = mgr.RunSeed()
+		case "stop":
+			ok, msg = mgr.StopComponent(name)
+		case "restart":
+			ok, msg = mgr.RestartComponent(name)
+		default:
+			ok, msg = mgr.StartComponent(name)
+		}
+		d.serverMu.Lock()
+		d.serverBusy = false
+		d.serverNote = msg
+		d.serverErr = !ok
+		d.serverMu.Unlock()
+		procPostMessage.Call(hwnd, wmAppServerDone, 0, 0)
+	}()
+}
+
+func (d *joinDialog) openAdminAction() {
+	if d.server == nil {
+		return
+	}
+	sum := d.server.ConfigSummary()
+	adminURL := sum.AdminURL
+	if adminURL == "" {
+		adminURL = defaultAdminURL
+	}
+	panelURL := sum.LauncherPanelURL
+	if panelURL == "" {
+		panelURL = defaultLauncherPanelURL
+	}
+	var adminRunning, launcherRunning bool
+	for _, st := range d.server.AllComponentStatus() {
+		if st.Name == "admin" && st.State == "running" {
+			adminRunning = true
+		}
+		if st.Name == "launcher" && st.State == "running" {
+			launcherRunning = true
+		}
+	}
+	switch {
+	case adminRunning:
+		openFileWithShell(adminURL)
+	case launcherRunning:
+		openFileWithShell(panelURL + "#admin")
+	default:
+		d.activeTab = tabServer
+		d.setInfo("管理后台尚未启动，请先在「服务器管理」启动 admin.exe 或 launcher.exe")
+	}
+}
+
+func (d *joinDialog) openLauncherAction() {
+	if d.server == nil {
+		return
+	}
+	sum := d.server.ConfigSummary()
+	panelURL := sum.LauncherPanelURL
+	if panelURL == "" {
+		panelURL = defaultLauncherPanelURL
+	}
+	for _, st := range d.server.AllComponentStatus() {
+		if st.Name == "launcher" && st.State == "running" {
+			openFileWithShell(panelURL)
+			return
+		}
+	}
+	d.setInfo("launcher.exe 尚未启动，请先点击右侧「启动」按钮")
+}
+
+func (d *joinDialog) openLogsAction() {
+	if d.server == nil {
+		return
+	}
+	dir := d.server.LogsDir()
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		openFileWithShell(dir)
+		return
+	}
+	d.setInfo("日志目录尚未生成，请先启动一次服务端组件")
+}
+
+// finishServerAction 在 UI 线程收尾：把后台结果转成提示条并重绘。
+func (d *joinDialog) finishServerAction() {
+	d.serverMu.Lock()
+	note, isErr := d.serverNote, d.serverErr
+	d.serverMu.Unlock()
+	if note == "" {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+		return
+	}
+	if isErr {
+		d.setError(note, targetNone)
+	} else {
+		d.setInfo(note)
+	}
+	procInvalidateRect.Call(d.hwnd, 0, 0)
+}
+
+// credentialHint 按照真实网关认证业务逻辑返回「账号密码从哪来」的说明文案。
+//
+// 真实后端（rf4_server_simulator）两张账号表严格隔离：
+// 1) gw_account（玩家游戏账号）：管理员在后台「玩家账号」页创建（或开启 player_register_enabled 后在 /portal/ 注册）。
+// 2) config.yaml gateway.login_account / login_password：配置单账号回退（默认 player / player123）。
+// 3) admin_user（admin.username / admin.password）：仅用于管理后台，/api/join-login 绝不接受后台管理员账号。
+func (d *joinDialog) credentialHint() (text string, tone uint32) {
+	user := strings.TrimSpace(d.fields[targetAccount].value())
+	var sum serverConfigSummary
+	if d.server != nil {
+		sum = d.server.ConfigSummary()
+	}
+	isAdminName := strings.EqualFold(user, "admin") || (sum.Loaded && sum.AdminUsername != "" && strings.EqualFold(user, sum.AdminUsername))
+	if user != "" && isAdminName {
+		return "admin 是管理后台账号（config.yaml 的 admin 段），仅能登录管理后台，不能直接登录游戏；请改用玩家账号或配置账号", colWarn
+	}
+	if d.connMode == connModeLocal {
+		if sum.Loaded {
+			if sum.LoginAccount != "" && sum.HasLoginPassword && strings.EqualFold(user, sum.LoginAccount) {
+				if sum.HasDefaultLoginPass {
+					return "配置单账号来自本机 config.yaml 的 gateway.login_account / login_password（默认 player / player123）", colInfo
+				}
+				return "配置单账号来自本机 config.yaml 的 gateway.login_account / login_password（密码以本机 config.yaml 为准）", colInfo
+			}
+			if user == "" {
+				if sum.LoginAccount != "" && sum.HasLoginPassword {
+					if sum.HasDefaultLoginPass {
+						return fmt.Sprintf("本机默认配置账号 %s / player123（见 config.yaml 的 gateway 段）；多账号请在管理后台「玩家账号」页创建", sum.LoginAccount), colInfo
+					}
+					return fmt.Sprintf("本机配置账号 %s（密码见 config.yaml 的 gateway.login_password）；多账号请在管理后台「玩家账号」页创建", sum.LoginAccount), colInfo
+				}
+				return "本机未配置 gateway.login_account，请由管理员登录管理后台（admin）在「玩家账号」页创建游戏账号", colInfo
+			}
+			if sum.PlayerRegisterEnabled {
+				return "玩家账号由管理员在后台「玩家账号」页创建，或通过个人中心 /portal/ 注册；忘记密码请联系管理员重置", colTextMuted
+			}
+			return "玩家账号由管理员在管理后台「玩家账号」页创建（当前关闭自助注册）；忘记密码请联系管理员重置", colTextMuted
+		}
+		if !d.localServerManaged() {
+			return "本机未检测到完整服务端包；若连本地服务端，默认配置账号见服务端 config.yaml（模板为 player / player123）或由管理员在后台创建", colTextMuted
+		}
+	}
+	return "游戏账号密码由服主在管理后台「玩家账号」页创建并提供（或开启自助注册后在 /portal/ 注册）；admin 账号不能登录游戏", colTextMuted
+}
+
+// localServerManaged 报告本窗口是否能管理同目录的完整服务端组件。
+func (d *joinDialog) localServerManaged() bool {
+	return d.server != nil && d.server.availableCached()
 }
 
 // drawBrandMark 画品牌标：优先渲染内嵌的俄罗斯钓鱼4应用图标，找不到资源时退回简笔鱼矢量图标。
@@ -3338,8 +5242,7 @@ func (d *joinDialog) checkGlyph(g *gfx, cx, cy float32, color uint32) {
 	g.line(cx-d.dip(0.9), cy+d.dip(3), cx+d.dip(3.8), cy-d.dip(3), color, w)
 }
 
-// drawStatusPanel 右侧状态面板：登录态、三个关键值、三步进度。
-// 进度条替代了原来面板底部的整片空白，同时告诉用户"下一步该做什么"。
+// drawStatusPanel 右侧状态面板：登录态、三个关键值、本地服务概览。
 func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 	d.drawCard(g, l.statusCard)
 	g.textRect(joinText("连接状态"), fs.section, colText, l.statusTitle, false)
@@ -3380,15 +5283,38 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 	}
 
 	g.fillRect(l.statusDivider2, colDivider)
-	d.drawSteps(g, fs, l)
+	var items []managedBinaryStatus
+	if d.server != nil {
+		for _, st := range d.server.AllComponentStatus() {
+			if st.Name != "seed" {
+				items = append(items, st)
+			}
+		}
+	}
+	for i := 0; i < len(l.statusServices); i++ {
+		row := l.statusServices[i]
+		if i >= len(items) {
+			break
+		}
+		st := items[i]
+		sc, sl := componentDisplayState(st)
+		d.statusDot(g, row.X+d.dip(5), row.Y+row.H/2, sc)
+		nameW := d.dip(92)
+		g.textRect(d.fitText(g, fs.small, st.Exe, nameW), fs.small, colText,
+			rectF{row.X + d.dip(16), row.Y, nameW, row.H}, false)
+		valW := row.W - d.dip(16) - nameW
+		g.textRect(d.fitText(g, fs.small, sl, valW), fs.small, sc,
+			rectF{row.X + d.dip(16) + nameW, row.Y, valW, row.H}, false)
+	}
+
+	d.drawButton(g, fs, l.goServer, joinText("管理服务器 →"), btnSecondary, false,
+		d.hover[targetGoServer], d.pressBtn == targetGoServer)
 }
 
-// drawSteps 三步进度：已完成的打勾，当前步骤高亮，其余留白。
+// drawSteps 水平三步进度条（在 Hero 卡内渲染）。
 func (d *joinDialog) drawSteps(g *gfx, fs *fontSet, l dialogLayout) {
 	labels := [3]string{joinText("填写连接信息"), joinText("登录服务器"), joinText("启动游戏")}
 	numbers := [3]string{"1", "2", "3"}
-	// 步骤是串行的：前一步没完成时，后面即使已有登录缓存也不打勾，
-	// 否则会出现"第 1 步高亮、第 2 步已打勾"这种自相矛盾的进度。
 	step1 := strings.TrimSpace(d.fields[targetServer].value()) != "" &&
 		strings.TrimSpace(d.fields[targetAccount].value()) != "" &&
 		d.fields[targetPassword].value() != ""
@@ -3404,13 +5330,6 @@ func (d *joinDialog) drawSteps(g *gfx, fs *fontSet, l dialogLayout) {
 	for i := 0; i < 3; i++ {
 		c := l.stepCircles[i]
 		cx, cy := c.X+c.W/2, c.Y+c.H/2
-		if i < 2 {
-			color := uint32(colFieldBorder)
-			if done[i] {
-				color = withAlpha(colOk, 120)
-			}
-			g.line(cx, c.Y+c.H, cx, l.stepCircles[i+1].Y, color, d.scale)
-		}
 		switch {
 		case done[i]:
 			g.fillRound(c, c.H/2, withAlpha(colOk, 46))
@@ -3430,7 +5349,7 @@ func (d *joinDialog) drawSteps(g *gfx, fs *fontSet, l dialogLayout) {
 		case done[i]:
 			labelColor = colTextMuted
 		}
-		g.textRect(labels[i], fs.small, labelColor, l.stepLabels[i], false)
+		g.textRect(d.fitText(g, fs.small, labels[i], l.stepLabels[i].W), fs.small, labelColor, l.stepLabels[i], false)
 	}
 }
 
@@ -3459,10 +5378,10 @@ func (d *joinDialog) drawClose(g *gfx, r rectF) {
 	if hover > 0.01 {
 		fill := uint32(colSecHover)
 		if hover > 0.5 {
-			fill = 0xFF3A3C42
+			fill = colCloseHover
 		}
 		if d.pressBtn == targetClose {
-			fill = 0xFF45484F
+			fill = colClosePress
 		}
 		g.fillRound(r, d.dip(4), fill)
 	}
@@ -3598,7 +5517,7 @@ func (d *joinDialog) drawButton(g *gfx, fs *fontSet, r rectF, label string, kind
 		g.textRect(label, fs.button, textColor, rr, true)
 	case btnSecondary:
 		if hover > 0.01 {
-			g.fillRound(rr, radius, withAlpha(0xFFFFFF, uint8(14*hover)))
+			g.fillRound(rr, radius, withAlpha(colHoverBase, uint8(14*hover)))
 		}
 		border, textColor := uint32(colSecBorder), uint32(colSecText)
 		if disabled {
@@ -3609,7 +5528,7 @@ func (d *joinDialog) drawButton(g *gfx, fs *fontSet, r rectF, label string, kind
 		g.textRect(label, fs.button, textColor, rr, true)
 	default: // btnGhost
 		if hover > 0.01 {
-			g.fillRound(rr, radius, withAlpha(0xFFFFFF, uint8(13*hover)))
+			g.fillRound(rr, radius, withAlpha(colHoverBase, uint8(13*hover)))
 		}
 		textColor := mixColor(colTextMuted, colText, hover)
 		if disabled {

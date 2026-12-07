@@ -6,6 +6,8 @@ OFCL provides the RF4 client entry points: the local server control center, open
 
 > This repository does not contain the game itself and no longer contains or builds the server.
 
+**Players should download the complete [rf4ss Windows package](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest).** rf4ss Release and Preview builds automatically embed the latest OFCL tools for their matching channel, so the extracted package is ready to use. OFCL releases only provide the latest standalone client-tool bundle.
+
 ## Components
 
 | Program | Responsibility |
@@ -26,11 +28,11 @@ The sign-in window supports Simplified Chinese, English, Japanese, French, and R
 
 ### Local server
 
-1. Download and extract the rf4ss Windows server package.
-2. Place OFCL `bin/launcher.exe` in the server package's `bin` directory.
-3. Run `launcher.exe`, then open `http://127.0.0.1:9500`.
+1. Download and extract the rf4ss Windows package.
+2. Double-click `启动服务器.cmd`; use `加入服务器.cmd` when the client launcher is needed.
+3. Open `http://127.0.0.1:9500` for first-run setup and game-path configuration.
 
-The launcher first runs the adjacent `seed.exe`, then starts `gameserver.exe`, `gateway.exe`, and `admin.exe` in order. The administration console remains available through `/admin/`.
+The package already contains `bin\launcher.exe`, `bin\join.exe`, `bin\join-config-key.exe`, and a `bin\join.json` trusted by the local server. The launcher runs `seed.exe`, then starts `gameserver.exe`, `gateway.exe`, and `admin.exe` in order.
 
 ## Development
 
@@ -41,13 +43,14 @@ go build ./...
 .\build.ps1
 ```
 
-Artifacts are written to `bin/launcher.exe` and `bin/join.exe`.
+Artifacts are written to `bin/launcher.exe`, `bin/join.exe`, and `bin/join-config-key.exe`. Build only the latest standalone client-tool package with `.\tools\package-launcher.ps1 -Zip`; it never downloads or combines rf4ss.
 
 ## Boundaries
 
 - Change protocol, server accounts, database, gameplay, administration, or static data in rf4ss through a separate PR.
 - Change the launcher, multiplayer connection, client diagnostics, server process supervision, or control center in this repository.
 - Preserve original commit authorship when moving server-side work to rf4ss.
+- OFCL publishes only the latest client-tool bundle; rf4ss embeds it automatically in full Release/Preview packages.
 
 ## License
 

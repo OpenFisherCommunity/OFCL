@@ -1,74 +1,75 @@
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$ServerPackage,
-    [string]$OutDir = '',
+    [string]$OutDir = 'dist\OFCL-Launcher-Latest',
     [switch]$Zip
 )
 
-# Combine the OFCL launcher with an rf4ss Windows server release package.
-# ServerPackage may be the rf4ss .zip or an already extracted directory.
+# Build the canonical OFCL client-tool package. Server binaries are supplied by
+# rf4ss and are never copied into or fetched by this repository.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
-$version = Get-Date -Format 'yyyyMMddHHmmss'
-if (-not $OutDir) { $OutDir = Join-Path $root "dist\OFCL-Launcher-$version" }
-if (-not [IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $root $OutDir }
+$out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root $OutDir }
+if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $out 'bin') | Out-Null
 
-$source = $ServerPackage
-if (-not [IO.Path]::IsPathRooted($source)) { $source = Join-Path $root $source }
-if (-not (Test-Path -LiteralPath $source)) { throw "server package not found: $source" }
+& (Join-Path $root 'build.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'OFCL build failed' }
 
-$temp = $null
-if ((Get-Item -LiteralPath $source).PSIsContainer) {
-    $serverStage = (Resolve-Path -LiteralPath $source).Path
-} else {
-    $temp = Join-Path ([IO.Path]::GetTempPath()) ("ofcl-server-" + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Force -Path $temp | Out-Null
-    Expand-Archive -LiteralPath $source -DestinationPath $temp -Force
-    $bin = Get-ChildItem -LiteralPath $temp -Recurse -Filter gateway.exe -File |
-        Where-Object { $_.DirectoryName -match '(?i)[\\/]bin$' } |
-        Select-Object -First 1
-    if (-not $bin) { throw "server package has no bin\\gateway.exe: $source" }
-    $serverStage = $bin.Directory.Parent.FullName
-}
-
-if (Test-Path -LiteralPath $OutDir) { Remove-Item -LiteralPath $OutDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Get-ChildItem -LiteralPath $serverStage -Force | Copy-Item -Destination $OutDir -Recurse -Force
-
-$serverBin = Join-Path $OutDir 'bin'
-foreach ($name in @('seed.exe', 'gameserver.exe', 'gateway.exe', 'admin.exe', 'config.yaml')) {
-    $candidate = Join-Path $serverBin $name
-    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-        if ($name -eq 'config.yaml') {
-            $candidate = Join-Path $OutDir $name
-        }
+foreach ($name in @('launcher.exe', 'join.exe', 'join-config-key.exe')) {
+    $src = Join-Path $root "bin\$name"
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+        throw "missing OFCL binary: $src"
     }
-    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-        throw "rf4ss package is missing required file: $name"
-    }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $out "bin\$name") -Force
 }
 
-& (Join-Path $root 'build.ps1') -NoJoin
-if ($LASTEXITCODE -ne 0) { throw "OFCL build failed" }
-Copy-Item -LiteralPath (Join-Path $root 'bin\launcher.exe') -Destination (Join-Path $serverBin 'launcher.exe') -Force
+Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $out -Force
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $out -Force
+$docs = Join-Path $out 'docs'
+New-Item -ItemType Directory -Force -Path $docs | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'docs\README.md') -Destination $docs -Force
+Copy-Item -LiteralPath (Join-Path $root 'docs\join-exe.md') -Destination $docs -Force
+Copy-Item -LiteralPath (Join-Path $root 'docs\release.md') -Destination $docs -Force
 
-if (Test-Path -LiteralPath (Join-Path $root 'bin\join.exe')) {
-    Copy-Item -LiteralPath (Join-Path $root 'bin\join.exe') -Destination (Join-Path $serverBin 'join.exe') -Force
+$commit = (& git rev-parse HEAD).Trim()
+$buildTs = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$manifest = [ordered]@{
+    schema      = 1
+    channel     = 'local'
+    version     = 'latest'
+    build_ts    = $buildTs
+    git_commit  = $commit
+    entrypoints = @(
+        'bin/launcher.exe',
+        'bin/join.exe',
+        'bin/join-config-key.exe'
+    )
 }
-Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $OutDir 'README-OFCL.md') -Force
-Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $OutDir 'LICENSE-OFCL') -Force
+[IO.File]::WriteAllText(
+    (Join-Path $out 'ofcl-package.json'),
+    ($manifest | ConvertTo-Json -Depth 4),
+    (New-Object System.Text.UTF8Encoding($false))
+)
 
-if ($temp) {
-    try { Remove-Item -LiteralPath $temp -Recurse -Force } catch { }
-}
+$readme = @'
+OFCL Launcher & Online - Latest client tools
 
-$zipPath = "$OutDir.zip"
+Run bin\join.exe to join a server.
+Run bin\launcher.exe only after placing it beside an rf4ss server package's
+seed.exe, gameserver.exe, gateway.exe, and admin.exe.
+
+The recommended end-user download is the complete rf4ss Windows package, which
+already contains these OFCL binaries.
+'@
+$quickStartName = (-join [char[]](0x5FEB, 0x901F, 0x5F00, 0x59CB)) + '.txt'
+[IO.File]::WriteAllText((Join-Path $out $quickStartName), $readme, (New-Object System.Text.UTF8Encoding($false)))
+
+$zipPath = "$out.zip"
 if ($Zip) {
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-    Compress-Archive -Path (Join-Path $OutDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
+    Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipPath -CompressionLevel Optimal
     Write-Host "package -> $zipPath"
 } else {
-    Write-Host "package -> $OutDir"
+    Write-Host "package -> $out"
 }

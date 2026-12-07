@@ -34,16 +34,36 @@ LDFLAGS="${LDFLAGS} -X 'github.com/OpenFisherCommunity/OFCL/internal/buildinfo.S
 
 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/launcher.exe" ./cmd/launcher
 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/join.exe" ./cmd/join
+go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/bin/join-config-key.exe" ./tools/join-config-key
 
 cp README.md LICENSE "${STAGE}/"
 mkdir -p "${STAGE}/docs"
-cp docs/README.md docs/join-exe.md "${STAGE}/docs/"
+cp docs/README.md docs/join-exe.md docs/release.md "${STAGE}/docs/"
+
+cat > "${STAGE}/ofcl-package.json" <<EOF
+{
+  "schema": 1,
+  "channel": "preview",
+  "version": "${VERSION}",
+  "build_ts": "${BUILD_NUM_TS}",
+  "git_commit": "${COMMIT_SHA}",
+  "entrypoints": [
+    "bin/launcher.exe",
+    "bin/join.exe",
+    "bin/join-config-key.exe"
+  ]
+}
+EOF
 
 cat > "${STAGE}/快速开始.txt" <<EOF
 OFCL ${VERSION}
 
 Commit: ${COMMIT_SHA}
 支持客户端版本：4.0.25034
+
+推荐下载：
+  rf4ss 的 Windows 发布包已经自动包含本包中的 OFCL 客户端工具，解压后即可直接启动。
+  本仓库 Release 中的 OFCL 包用于单独更新客户端工具或供服务端打包流程引用。
 
 RF4 开源版启动器：
   运行 bin\\join.exe，填写服务器地址、账号和密码即可连接现有 rf4ss 服务端。
@@ -68,12 +88,13 @@ cat > "${RELEASE_NOTES}" <<EOF
 
 - bin/launcher.exe：rf4ss 服务端二进制监督器
 - bin/join.exe：开源版登录/联机启动器
+- bin/join-config-key.exe：从 Ed25519 私钥输出 join.json 所需公钥
 - 客户端侧使用说明与许可证
 
-## 服务端
+## 获取完整游戏包
 
-launcher 依赖 rf4ss 发布包提供的 seed.exe、gameserver.exe、gateway.exe 和 admin.exe。
-服务端源码、数据库迁移、协议与玩法维护统一在 rf4ss 仓库。
+rf4ss 的 Windows Release/Preview 会自动引用本 OFCL 版本，并把上述程序放进同一个 zip。
+单独下载本包时，需要自备 rf4ss 服务端发布包。
 EOF
 cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 

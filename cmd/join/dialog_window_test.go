@@ -86,6 +86,45 @@ func TestDialogLayoutIncludesOpenSourceBanner(t *testing.T) {
 			t.Fatalf("scale=%.2f diagnose button overlaps footer neighbors: restoreEnd=%.2f diag=[%.2f..%.2f] loginX=%.2f",
 				scale, l.restore.X+l.restore.W, l.diagnose.X, l.diagnose.X+l.diagnose.W, l.login.X)
 		}
+
+		// 「账号密码来源」说明行必须落在密码字段与游戏目录标签之间，
+		// 且与服务端组件卡片不重叠——这几块都是后加的，挤在一起会看不清。
+		hint := l.credentialHint
+		passBottom := l.passwordField.Y + l.passwordField.H
+		if hint.Y < passBottom || hint.Y+hint.H > l.gameLabel.Y {
+			t.Fatalf("scale=%.2f credentialHint 位置不对: hint=[%.2f..%.2f] passBottom=%.2f gameLabelY=%.2f",
+				scale, hint.Y, hint.Y+hint.H, passBottom, l.gameLabel.Y)
+		}
+		panel := l.serverPanel
+		gameBottom := l.gameField.Y + l.gameField.H
+		// 没有完整服务端包时，卡片不占位（矩形为零值），此时不该要求它避开内容；
+		// 有卡片时才校验它夹在游戏目录与提示槽之间。
+		if panel.H > 0 {
+			if panel.Y < gameBottom {
+				t.Fatalf("scale=%.2f serverPanel 压到游戏目录: panelY=%.2f gameBottom=%.2f",
+					scale, panel.Y, gameBottom)
+			}
+			if panel.Y+panel.H > l.note.Y {
+				t.Fatalf("scale=%.2f serverPanel 压到提示槽: panelBottom=%.2f noteY=%.2f",
+					scale, panel.Y+panel.H, l.note.Y)
+			}
+			// 卡片内的三个按钮必须都在卡片内部，且互不重叠。
+			for name, r := range map[string]rectF{
+				"serverStart": l.serverStart, "serverStop": l.serverStop, "serverRestart": l.serverRestart,
+			} {
+				if r.X < panel.X || r.X+r.W > panel.X+panel.W || r.Y+r.H > panel.Y+panel.H {
+					t.Fatalf("scale=%.2f %s 超出服务端卡片: btn=%+v panel=%+v", scale, name, r, panel)
+				}
+			}
+			if l.serverStart.X+l.serverStart.W > l.serverStop.X {
+				t.Fatalf("scale=%.2f 服务端按钮重叠: start=%+v stop=%+v", scale, l.serverStart, l.serverStop)
+			}
+			if l.serverStop.X+l.serverStop.W > l.serverRestart.X {
+				t.Fatalf("scale=%.2f 服务端按钮重叠: stop=%+v restart=%+v", scale, l.serverStop, l.serverRestart)
+			}
+		} else if l.serverStart != (rectF{}) || l.serverStop != (rectF{}) || l.serverRestart != (rectF{}) {
+			t.Fatalf("scale=%.2f 无服务端卡片时不应给出按钮矩形", scale)
+		}
 	}
 }
 
@@ -322,22 +361,30 @@ func TestDialogModeSwitchLocalAndLAN(t *testing.T) {
 	}
 }
 
-func TestRejectsPublicHostsInLauncher(t *testing.T) {
-	for _, bad := range []string{"8.8.8.8", "47.92.1.1", "play.example.com", "0.0.0.0"} {
-		if err := validateLocalOrLANHost(bad); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("validateLocalOrLANHost(%q) 应拒绝公网地址: err=%v", bad, err)
+// TestAcceptsPublicHostsInLauncher 钉住「已移除公网地址门禁」。
+// 历史上这里会拒绝公网 IP 与域名（禁止连接公网地址）；现在地址只要求非空，
+// 能否连通由实际解析与连接结果反馈。空地址仍然必须被拦下。
+func TestAcceptsPublicHostsInLauncher(t *testing.T) {
+	for _, anyHost := range []string{"8.8.8.8", "47.92.1.1", "play.example.com", "0.0.0.0"} {
+		if err := validateLocalOrLANHost(anyHost); err != nil {
+			t.Fatalf("validateLocalOrLANHost(%q) 不应再被公网门禁拒绝: err=%v", anyHost, err)
 		}
-		if _, field, err := collectConfigFrom(config{Port: 443}, true, false, bad+":443", "angler", "", false); err == nil || field != targetServer || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("collectConfigFrom(%q) 应拦截公网地址: field=%d err=%v", bad, field, err)
+		if _, field, err := collectConfigFrom(config{Port: 443}, true, false, anyHost+":443", "angler", "", false); err != nil {
+			t.Fatalf("collectConfigFrom(%q) 不应拦截: field=%d err=%v", anyHost, field, err)
 		}
-		if _, err := planConnection(bad, 443); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("planConnection(%q) 应拦截公网地址: err=%v", bad, err)
+		// planConnection 会做真实 DNS 解析：公网门禁已摘除，但解析不到的域名
+		// 仍应报「解析失败」——那是网络事实，不是策略拒绝，两者不能混为一谈。
+		if _, err := planConnection(anyHost, 443); err != nil &&
+			strings.Contains(err.Error(), "禁止连接公网") {
+			t.Fatalf("planConnection(%q) 不应再被公网门禁拦截: err=%v", anyHost, err)
 		}
-		if _, err := requestJoinLogin(config{Host: bad, Port: 443}, "angler", "secret"); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("requestJoinLogin(%q) 应拦截公网地址: err=%v", bad, err)
-		}
-		if _, err := (runtimeResolver{}).fetch("https://" + bad + "/.well-known/rf4-join.json"); err == nil || !strings.Contains(err.Error(), "禁止连接公网地址") {
-			t.Fatalf("runtimeResolver.fetch(%q) 应拦截公网地址: err=%v", bad, err)
+	}
+
+	// 空地址是唯一的硬性拒绝项：没有主机就无从连接。
+	// collectConfigFrom 会把空串按「未修改」处理，因此直接测校验函数。
+	for _, empty := range []string{"", "   ", " [] "} {
+		if err := validateLocalOrLANHost(empty); err == nil {
+			t.Fatalf("validateLocalOrLANHost(%q) 应拒绝空地址", empty)
 		}
 	}
 

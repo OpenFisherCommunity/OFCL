@@ -52,6 +52,7 @@ const (
 	wmAppPasteDone    = 0x8006 // WM_APP+6：后台读取剪贴板完成
 	wmAppDiagnoseDone = 0x8007 // WM_APP+7：后台连接诊断完成
 	wmAppFixDone      = 0x8008 // WM_APP+8：后台一键修复完成
+	wmAppServerDone   = 0x8009 // WM_APP+9：后台服务端组件操作完成
 	wmKeyDown         = 0x0100
 	wmKeyUp           = 0x0101
 	wmChar            = 0x0102
@@ -128,12 +129,21 @@ const (
 	targetModeLocal  = 14
 	targetModeLAN    = 15
 	targetLanguage   = 16
+	// 本机服务端组件操作（卡片内的三个按钮）。
+	targetServerStart   = 17
+	targetServerStop    = 18
+	targetServerRestart = 19
+	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
+	targetCount = 20
 
 	connModeLocal = 0
 	connModeLAN   = 1
 
-	dialogWidth  = 880
-	dialogHeight = 556
+	dialogWidth = 880
+	// 两套高度：有无服务端组件卡片。只装 join.exe 连别人服务器时，
+	// 用带卡片的高度会在底部空出一大块。
+	dialogHeight           = 580 // 无服务端卡片
+	dialogHeightWithServer = 696 // 有服务端卡片
 
 	openSourceNotice = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
 
@@ -143,39 +153,52 @@ const (
 	pixelOffsetHighQuality = 2
 )
 
-// 配色（ARGB）：对齐 Windows 11 Fluent 深色的中性层级 + 单一强调色。
+// preferredHeight 返回当前内容实际需要的窗口高度（DIP 逻辑值）。
+//
+// 高度不再写死：只装 join.exe 连别人服务器时没有服务端组件卡片，
+// 用带卡片的高度会在底部留出一大块空白。窗口创建时就按这个值定尺寸，
+// 避免"先画大再缩"的跳动。
+func (d *joinDialog) preferredHeight() int32 {
+	if d.localServerManaged() {
+		return dialogHeightWithServer
+	}
+	return dialogHeight
+}
+
+// 配色（ARGB）：深藏青底 + 翡翠绿强调，参考 OFCM Desk 控制台的暗色卡片风格。
 // 层级靠"色阶"而不是投影表达——界面里没有一处 CSS 式阴影。
 const (
-	colBgTop      = 0xFF212227 // 窗口底：比卡片略亮，保证层次从上到下递减
-	colBgBottom   = 0xFF18191C
-	colBorder     = 0xFF34363C // 窗口外描边（1px）
-	colCardBg     = 0xFF202126 // 状态面板
-	colCardBorder = 0xFF303238
-	colDivider    = 0xFF2C2E33
+	colBgTop      = 0xFF0F1319 // 窗口底：略亮的藏青，给下方留出层次
+	colBgBottom   = 0xFF0A0D12
+	colBorder     = 0xFF1E2630 // 窗口外描边（1px）
+	colCardBg     = 0xFF141A22 // 卡片/面板底
+	colCardBorder = 0xFF222C38
+	colDivider    = 0xFF1D2530
 
-	colAccent   = 0xFF5CC8FF // 强调色：Windows 深色主题的高亮蓝
-	colAccentHi = 0xFF86D8FF
-	colAccentLo = 0xFF45B4EA
-	colOnAccent = 0xFF06151E // 强调色上的文字/图标：深色而非白色
+	// 强调色取截图的翡翠绿（主行动按钮），蓝色降为信息/链接的次强调。
+	colAccent   = 0xFF2FD48A
+	colAccentHi = 0xFF5FE5AC
+	colAccentLo = 0xFF22B573
+	colOnAccent = 0xFF04150D // 强调色上的文字/图标：深色而非白色
 
-	colText      = 0xFFF2F3F5
-	colTextMuted = 0xFFA0A6AE
-	colHint      = 0xFF767C86
+	colText      = 0xFFE7ECF2
+	colTextMuted = 0xFF96A2B2
+	colHint      = 0xFF6C7A8C
 
-	colInputBg     = 0xFF26272B // 比窗口底色亮一档，读作"可输入"
-	colFieldBorder = 0xFF3A3C42
-	colPlaceholder = 0xFF676D76
+	colInputBg     = 0xFF0E141B // 比卡片再暗一档，读作"可输入"
+	colFieldBorder = 0xFF2A3542
+	colPlaceholder = 0xFF5F6D7E
 
-	colSecText   = 0xFFE9EAEC
-	colSecBorder = 0xFF3A3C42
-	colSecHover  = 0xFF2B2D31
+	colSecText   = 0xFFE7ECF2
+	colSecBorder = 0xFF2A3542
+	colSecHover  = 0xFF1A222C
 
-	colError        = 0xFFFF99A4 // Fluent 深色错误色，避免刺眼的正红
-	colWarn         = 0xFFFFC857
-	colOk           = 0xFF6CCB5F
-	colInfo         = colAccent
-	colDisabledFill = 0xFF2E3035
-	colDisabledText = 0xFF71767E
+	colError        = 0xFFFF6E7A // 暗底上的错误色，比纯红更耐看
+	colWarn         = 0xFFE0A743
+	colOk           = 0xFF2FD48A
+	colInfo         = 0xFF4CB3D4
+	colDisabledFill = 0xFF1A222C
+	colDisabledText = 0xFF5F6D7E
 )
 
 // 按钮形态。
@@ -833,6 +856,12 @@ type dialogLayout struct {
 
 	openSource rectF
 
+	// credentialHint 是账号/密码下方的「密码从哪来」说明行。
+	credentialHint rectF
+	// serverPanel 是本机服务端组件状态卡片（仅完整服务端包显示）。
+	serverPanel                   rectF
+	serverStart, serverStop, serverRestart rectF
+
 	restore, diagnose, login, start rectF
 
 	diagSummaryCard rectF
@@ -900,10 +929,10 @@ type joinDialog struct {
 	errField int
 	infoText string
 
-	hover     [17]float32 // 按 target 索引
+	hover     [targetCount]float32 // 按 target 索引
 	focusAnim [4]float32
 
-	hoverTarget [17]bool
+	hoverTarget [targetCount]bool
 	pressBtn    int
 	lang        string
 
@@ -983,7 +1012,27 @@ type joinDialog struct {
 	noteCacheText  string
 	noteCacheWidth float32
 	noteCacheLines []string
+
+	// server 管理同目录下的 rf4ss 服务端组件（seed/gameserver/gateway/admin）。
+	// 目标服务器是本机时，登录前用它做「服务器启动前置」。为 nil 表示不管理
+	// 服务端（例如测试或非完整包场景）。
+	server *serverManager
+
+	// serverBusy 表示正在做启动/停止/重启，避免用户连点导致重复拉起。
+	// serverMu 保护 serverBusy 与 serverNote/serverErr：后台 goroutine 写、
+	// UI 线程读，不能只靠 serverBusy 的裸读写。
+	serverMu   sync.Mutex
+	serverBusy bool
+	serverNote string // 组件操作的结果提示
+	serverErr  bool   // serverNote 是否为错误
 }
+
+// 服务端组件卡片上的操作种类。
+const (
+	serverActionStart = iota
+	serverActionStop
+	serverActionRestart
+)
 
 func (d *joinDialog) dip(v float32) float32 { return v * d.scale }
 
@@ -1037,12 +1086,32 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.passwordField = rectF{margin + half + d.dip(16), bodyTop + d.dip(112), half, d.dip(46)}
 
 	browseW := d.dip(112)
-	l.gameLabel = rectF{margin, bodyTop + d.dip(178), leftW, d.dip(16)}
-	l.gameField = rectF{margin, bodyTop + d.dip(198), leftW - browseW - d.dip(12), d.dip(46)}
-	l.auto = rectF{margin + leftW - browseW, bodyTop + d.dip(198), browseW, d.dip(46)}
+	l.gameLabel = rectF{margin, bodyTop + d.dip(192), leftW, d.dip(16)}
+	l.gameField = rectF{margin, bodyTop + d.dip(212), leftW - browseW - d.dip(12), d.dip(46)}
+	l.auto = rectF{margin + leftW - browseW, bodyTop + d.dip(212), browseW, d.dip(46)}
+
+	// 账号密码来源说明：夹在密码字段与游戏目录之间，始终占位，
+	// 出现/消失不推动布局。上下各留 6/20px，避免正文与下面的标签挤在一起
+	// （提示行字号比字段标签大，留 4px 会在视觉上贴住）。
+	l.credentialHint = rectF{margin, bodyTop + d.dip(162), leftW, d.dip(18)}
+
+	// 本机服务端组件卡片：只有完整服务端包存在时才占位。
+	// 不占位时提示槽直接跟在游戏目录下方，否则中部会留出一大块空白
+	// （只装 join.exe 连别人服务器的常见情形）。
+	nextY := bodyTop + d.dip(266)
+	if d.localServerManaged() {
+		l.serverPanel = rectF{margin, nextY, leftW, d.dip(118)}
+		// 卡片内三个操作按钮：贴底右对齐，尺寸与 footer 的次要按钮一致。
+		btnH := d.dip(30)
+		btnRight := l.serverPanel.X + l.serverPanel.W - d.dip(14)
+		l.serverRestart = rectF{btnRight - d.dip(92), l.serverPanel.Y + l.serverPanel.H - btnH - d.dip(12), d.dip(92), btnH}
+		l.serverStop = rectF{l.serverRestart.X - d.dip(8) - d.dip(76), l.serverRestart.Y, d.dip(76), btnH}
+		l.serverStart = rectF{l.serverStop.X - d.dip(8) - d.dip(76), l.serverRestart.Y, d.dip(76), btnH}
+		nextY += d.dip(118) + d.dip(8)
+	}
 
 	// 提示/错误槽位：始终占位，出现文案时布局不跳动。
-	l.note = rectF{margin, bodyTop + d.dip(268), leftW, d.dip(52)}
+	l.note = rectF{margin, nextY, leftW, d.dip(52)}
 
 	// 右侧状态面板：与左侧提示槽底部对齐。
 	l.statusCard = rectF{w - margin - statusW, bodyTop, statusW, d.dip(320)}
@@ -1062,7 +1131,14 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 		l.stepLabels[i] = rectF{cx + d.dip(26), cy + d.dip(238) + float32(i)*d.dip(24), innerW - d.dip(26), d.dip(20)}
 	}
 
-	l.openSource = rectF{margin, bodyTop + d.dip(334), w - margin*2, d.dip(36)}
+	// 开源横幅放在左侧内容与右侧状态卡的共同底边之下。
+	// 两侧高度随「有没有服务端卡片」变化，横幅必须同时让开，
+	// 否则会压到其中一侧（dialog_window_test.go 会直接报错）。
+	contentBottom := l.note.Y + l.note.H
+	if statusBottom := l.statusCard.Y + l.statusCard.H; statusBottom > contentBottom {
+		contentBottom = statusBottom
+	}
+	l.openSource = rectF{margin, contentBottom + d.dip(6), w - margin*2, d.dip(36)}
 
 	footerBtn := h - d.dip(57)
 	l.restore = rectF{margin, footerBtn, d.dip(190), d.dip(40)}
@@ -1126,6 +1202,13 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		return targetLogin
 	case l.auto.contains(x, y):
 		return targetAuto
+	// 服务端组件按钮只在卡片真正画出来时参与命中，否则会命中不可见区域。
+	case d.localServerManaged() && l.serverStart.contains(x, y):
+		return targetServerStart
+	case d.localServerManaged() && l.serverStop.contains(x, y):
+		return targetServerStop
+	case d.localServerManaged() && l.serverRestart.contains(x, y):
+		return targetServerRestart
 	case l.restore.contains(x, y):
 		return targetRestore
 	case l.diagnose.contains(x, y):
@@ -1269,7 +1352,11 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		serverLocked: strings.TrimSpace(overrides.Server) != "" || strings.TrimSpace(runtimeOverridesFromEnv().Server) != "",
 		initPending:  true,
 		lang:         currentJoinLanguage(),
+		// 服务端组件与 join.exe 同目录（完整 rf4ss 包）；config.yaml 优先用
+		// join.json 同目录的那份，回落到可执行文件目录。
+		server: newServerManager(exeDir(), pickServerConfigPath(initial.Path)),
 	}
+	defer d.server.Close()
 	if d.path == "" {
 		d.path = configPath()
 	}
@@ -1336,12 +1423,13 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	}
 
 	title, _ := windows.UTF16PtrFromString(joinText(appTitle))
+	prefH := float32(d.preferredHeight())
 	h, _, createErr := procCreateWindowExW.Call(
 		dialogExStyle,
 		uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(title)),
 		wsPopup,
-		0, 0, dialogWidth, dialogHeight,
+		0, 0, uintptr(dialogWidth), uintptr(prefH),
 		0, 0, inst, 0,
 	)
 	if h == 0 {
@@ -1364,7 +1452,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 
 	// 居中到工作区
 	w := int32(d.dip(dialogWidth))
-	hh := int32(d.dip(dialogHeight))
+	hh := int32(d.dip(prefH))
 	var work winRect
 	procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&work)), 0)
 	if work.Right <= work.Left || work.Bottom <= work.Top {
@@ -2103,11 +2191,24 @@ func (d *joinDialog) loginAction() {
 	d.refreshStartReady()
 	d.setInfo("正在登录服务器并验证证书，请稍候…")
 	hwnd := d.hwnd
+	targetIsLocal := isLoopbackHost(cfg.Host)
+	serverMgr := d.server
 	go func() {
 		started := time.Now()
 		result := loginTaskResult{
 			Resolved:  runtimeConfig{Config: cfg, Path: path, Sources: sources},
 			Canonical: canonical, Field: targetNone,
+		}
+		// 服务器启动前置：目标就是本机时，先把本地服务端拉起来。
+		// 连别人开好的服务器（非回环地址）不碰本机进程。
+		if targetIsLocal && serverMgr != nil {
+			ready, reason := serverMgr.EnsureStarted(75 * time.Second)
+			logf("服务器启动前置：ready=%v reason=%q（用时 %dms）", ready, reason, time.Since(started).Milliseconds())
+			if !ready && reason != "" {
+				// 不可用（不是完整服务端包）时继续尝试登录：用户可能已经
+				// 在别处启动了服务，或者服务端就在同机但由 launcher 管理。
+				logf("服务器启动前置未就绪，继续尝试登录: %s", reason)
+			}
 		}
 		resolved, resolveErr := newRuntimeResolver().resolve(input, overrides, true)
 		result = completeLoginAttempt(result, cfg, account, password, resolved, resolveErr, loginToGateway, verifyJoinSession)
@@ -2534,6 +2635,12 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					d.loginAction()
 				case targetStart:
 					d.startAction()
+				case targetServerStart:
+					d.serverAction(serverActionStart)
+				case targetServerStop:
+					d.serverAction(serverActionStop)
+				case targetServerRestart:
+					d.serverAction(serverActionRestart)
 				case targetModeLocal:
 					d.setConnMode(connModeLocal)
 				case targetModeLAN:
@@ -2607,6 +2714,10 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 
 	case wmAppFixDone:
 		d.finishFix()
+		return 0
+
+	case wmAppServerDone:
+		d.finishServerAction()
 		return 0
 
 	case wmDpiChanged:
@@ -2931,6 +3042,10 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 	d.drawField(g, fs, targetAccount, l.accountField)
 	d.drawField(g, fs, targetPassword, l.passwordField)
 	d.drawField(g, fs, targetGame, l.gameField)
+	d.drawCredentialHint(g, fs, l.credentialHint)
+	if d.localServerManaged() {
+		d.drawServerPanel(g, fs, l)
+	}
 	d.drawNote(g, fs, l.note)
 	d.drawStatusPanel(g, fs, l)
 	d.drawOpenSourceBanner(g, fs, l.openSource)
@@ -2942,7 +3057,7 @@ func (d *joinDialog) drawHeader(g *gfx, fs *fontSet, l dialogLayout) {
 	d.drawBrandMark(g, l.badge)
 	title := joinText(appTitle)
 	g.textRect(d.fitText(g, fs.title, title, l.title.W), fs.title, colText, l.title, false)
-	subtitle := "支持本地或局域网游玩（禁止公网）；服务器、账号与目录会自动保存"
+	subtitle := "支持本机、局域网与公网服务器；服务器、账号与目录会自动保存"
 	if d.diagView {
 		subtitle = "连接诊断结果与自动修复 · 按 Esc 或「返回」回到连接设置"
 	}
@@ -3205,7 +3320,7 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	case d.initPending:
 		return joinText("正在获取服务器配置并检查本地登录缓存…"), colTextMuted, false
 	}
-	return joinText("仅支持本地或局域网连接（禁止架设到公网）；密码只用于本次登录，不落盘。"), colTextMuted, false
+	return joinText("服务器地址可填本机、局域网或公网；密码只用于本次登录，不落盘。"), colTextMuted, false
 }
 
 func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
@@ -3287,6 +3402,166 @@ func (d *joinDialog) drawCard(g *gfx, r rectF) {
 	g.fillRound(r, d.dip(8), colCardBg)
 	g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
 		d.dip(8), colCardBorder, d.scale)
+}
+
+// serverAction 是本机服务端组件卡片上三个按钮的入口。
+//
+// 启动/停止/重启都会阻塞到子进程就绪或停止完成，必须放后台 goroutine，
+// 否则 Win32 消息循环卡住、窗口整块不响应。
+func (d *joinDialog) serverAction(kind int) {
+	d.serverMu.Lock()
+	busy := d.serverBusy
+	d.serverMu.Unlock()
+	if d.server == nil || busy || d.busy() {
+		return
+	}
+	if ok, reason := d.server.Available(); !ok {
+		d.setError(reason, targetNone)
+		return
+	}
+	d.serverMu.Lock()
+	d.serverBusy = true
+	d.serverErr = false
+	label := map[int]string{
+		serverActionStart:   "正在启动本机服务器…",
+		serverActionStop:    "正在停止本机服务器…",
+		serverActionRestart: "正在重启本机服务器…",
+	}[kind]
+	d.serverNote = label
+	d.serverMu.Unlock()
+	d.setInfo(label)
+	mgr, hwnd := d.server, d.hwnd
+	go func() {
+		var ready bool
+		var msg string
+		started := time.Now()
+		switch kind {
+		case serverActionStop:
+			mgr.Stop()
+			ready, msg = false, ""
+		case serverActionRestart:
+			ready, msg = mgr.Restart()
+		default:
+			ready, msg = mgr.EnsureStarted(75 * time.Second)
+		}
+		logf("服务端组件操作 kind=%d ready=%v msg=%q（用时 %dms）", kind, ready, msg, time.Since(started).Milliseconds())
+		d.serverMu.Lock()
+		d.serverBusy = false
+		switch {
+		case msg != "":
+			d.serverNote, d.serverErr = msg, true
+		case kind == serverActionStop:
+			d.serverNote, d.serverErr = "已停止本机服务器组件", false
+		case ready:
+			d.serverNote, d.serverErr = "本机服务器组件已就绪", false
+		default:
+			d.serverNote, d.serverErr = "组件还在启动中，稍后会自动刷新状态", false
+		}
+		d.serverMu.Unlock()
+		procPostMessage.Call(hwnd, wmAppServerDone, 0, 0)
+	}()
+}
+
+// finishServerAction 在 UI 线程收尾：把后台结果转成提示条并重绘。
+func (d *joinDialog) finishServerAction() {
+	d.serverMu.Lock()
+	note, isErr := d.serverNote, d.serverErr
+	d.serverMu.Unlock()
+	if note == "" {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+		return
+	}
+	if isErr {
+		d.setError(note, targetNone)
+	} else {
+		d.setInfo(note)
+	}
+	procInvalidateRect.Call(d.hwnd, 0, 0)
+}
+
+// credentialHint 返回「账号密码从哪来」的说明文案。
+//
+// 本地单机模式下玩家根本没地方查这个密码：它既不是玩家自己注册的，
+// 也不是从后台「玩家账号」页读出来的，而是 config.yaml 里的配置账号。
+// 不写清楚，用户第一次用必然卡在这一步。
+func (d *joinDialog) credentialHint() (text string, tone uint32) {
+	if !d.localServerManaged() {
+		// 连别人的服务器：凭据由对方管理员提供，本地无从推断。
+		return "账号密码由服务器管理员提供；本机不是完整服务端包，无法读取默认值", colTextMuted
+	}
+	user := strings.TrimSpace(d.fields[targetAccount].value())
+	switch {
+	case user == "":
+		return "本机服务端默认账号 player / player123（来自 config.yaml 的 gateway.login_account / login_password），也可用管理后台账号登录", colInfo
+	case strings.EqualFold(user, "admin"):
+		return "admin 是管理后台账号（config.yaml 的 admin.username / admin.password），已支持直接登录游戏并落到默认档案", colInfo
+	case strings.EqualFold(user, "player"):
+		return "player 是本机配置账号（config.yaml 的 gateway.login_account / login_password），首次开服即为 player123", colInfo
+	default:
+		return "该账号由管理员在后台「玩家账号」页创建；忘记密码请让管理员重置", colTextMuted
+	}
+}
+
+// localServerManaged 报告本窗口是否能管理同目录的服务端组件。
+func (d *joinDialog) localServerManaged() bool {
+	return d.server != nil && d.server.availableCached()
+}
+
+// drawCredentialHint 在账号/密码字段下方画一行来源说明。
+func (d *joinDialog) drawCredentialHint(g *gfx, fs *fontSet, r rectF) {
+	text, tone := d.credentialHint()
+	g.textRect(d.fitText(g, fs.small, joinText(text), r.W), fs.small, tone, r, false)
+}
+
+// drawServerPanel 画服务端组件状态卡片：每行一个组件 + 状态点，
+// 底部是启动/停止/重启按钮。仅当本机具备完整服务端包时显示。
+func (d *joinDialog) drawServerPanel(g *gfx, fs *fontSet, l dialogLayout) {
+	r := l.serverPanel
+	d.drawCard(g, r)
+	pad := d.dip(16)
+	title := rectF{r.X + pad, r.Y + d.dip(12), r.W - pad*2, d.dip(18)}
+	g.textRect(joinText("本机服务器组件"), fs.section, colText, title, false)
+
+	statuses := d.server.Status()
+	rowY := r.Y + d.dip(36)
+	rowH := d.dip(22)
+	for i, st := range statuses {
+		row := rectF{r.X + pad, rowY + float32(i)*rowH, r.W - pad*2, rowH}
+		color := uint32(colTextMuted)
+		stateText := "未启动"
+		switch st.State {
+		case "running":
+			color, stateText = colOk, "运行中"
+		case "starting":
+			color, stateText = colWarn, "启动中"
+		case "backoff":
+			color, stateText = colWarn, "重启中"
+		case "failed":
+			color, stateText = colError, "已失败"
+		}
+		d.statusDot(g, row.X+d.dip(4), row.Y+row.H/2, color)
+		labelW := float32(d.dip(78))
+		g.textRect(joinText(st.Label), fs.small, colText, rectF{row.X + d.dip(16), row.Y, labelW, row.H}, false)
+		g.textRect(joinText(stateText), fs.small, color,
+			rectF{row.X + d.dip(16) + labelW, row.Y, row.W - d.dip(16) - labelW, row.H}, false)
+	}
+
+	// 操作按钮：忙碌时全部禁用，避免连点重复拉起子进程。
+	// serverBusy 由后台 goroutine 写，必须持锁读，否则是数据竞争。
+	d.serverMu.Lock()
+	serverBusy := d.serverBusy
+	d.serverMu.Unlock()
+	busy := serverBusy || d.busy()
+	startLabel, stopLabel, restartLabel := "启动", "停止", "重启"
+	if serverBusy {
+		startLabel = "处理中…"
+	}
+	d.drawButton(g, fs, l.serverStart, joinText(startLabel), btnSecondary, busy,
+		d.hover[targetServerStart], d.pressBtn == targetServerStart)
+	d.drawButton(g, fs, l.serverStop, joinText(stopLabel), btnGhost, busy,
+		d.hover[targetServerStop], d.pressBtn == targetServerStop)
+	d.drawButton(g, fs, l.serverRestart, joinText(restartLabel), btnGhost, busy,
+		d.hover[targetServerRestart], d.pressBtn == targetServerRestart)
 }
 
 // drawBrandMark 画品牌标：优先渲染内嵌的俄罗斯钓鱼4应用图标，找不到资源时退回简笔鱼矢量图标。

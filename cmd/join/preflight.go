@@ -30,41 +30,37 @@ var (
 )
 
 const (
-	rf4HostRU        = "api.rf4game.ru"
-	rf4HostCOM       = "api.rf4game.com"
-	errPublicHostMsg = "本项目仅限本地或局域网游玩，禁止连接公网地址"
+	rf4HostRU  = "api.rf4game.ru"
+	rf4HostCOM = "api.rf4game.com"
 )
 
+// isAllowedLocalOrLANIP 报告地址是否属于本机或局域网。
+//
+// 仅用于「本地/局域网」与「公网」两种连接方式的归类展示（见 detectConnMode），
+// 不再作为能否连接的门禁：本项目原先禁止公网地址，现已按需求放开。
 func isAllowedLocalOrLANIP(ip net.IP) bool {
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }
 
-// validateLocalOrLANHost 拒绝公网 IP 与公网域名，仅允许本机（localhost / 127.x / ::1）
-// 或局域网私网 IP（及解析到私网 IP 的 .local / .lan 主机名）。
+// validateLocalOrLANHost 只校验地址非空。
+//
+// 历史实现拒绝公网 IP 与公网域名（errPublicHostMsg），现已按需求移除该限制：
+// 服务器地址可以指向任意可达主机。函数与调用点保留，避免把「无门禁」和
+// 「忘记调用校验」在调用方混淆；地址合法性由后续解析与连接失败反馈。
 func validateLocalOrLANHost(host string) error {
-	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
-	if h == "" {
+	if strings.Trim(host, " []") == "" {
 		return fmt.Errorf("服务器地址为空")
 	}
-	if h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") {
-		return nil
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		if !isAllowedLocalOrLANIP(ip) {
-			return fmt.Errorf("%s（%s）", errPublicHostMsg, h)
-		}
-		return nil
-	}
-	return fmt.Errorf("%s（仅支持 127.0.0.1 或局域网内网 IP，如 192.168.x.x）", errPublicHostMsg)
+	return nil
 }
 
+// validateLocalOrLANResolvedIP 不再对解析结果做公网/内网门禁。
+//
+// 保留函数是为了让调用点继续表达「解析结果已确认」这一语义；IPv4/IPv6
+// 都可连接，私网优先由 planConnection 的本地地址探测处理，而不是拒绝。
 func validateLocalOrLANResolvedIP(host string, ip net.IP) error {
-	if !isAllowedLocalOrLANIP(ip) {
-		ipText := "<nil>"
-		if ip != nil {
-			ipText = ip.String()
-		}
-		return fmt.Errorf("%s（%s → %s）", errPublicHostMsg, host, ipText)
+	if ip == nil {
+		return fmt.Errorf("%s 无法解析为 IP 地址", host)
 	}
 	return nil
 }

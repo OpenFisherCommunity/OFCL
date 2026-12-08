@@ -138,6 +138,54 @@ type Supervisor struct {
 	lgFile  *logging.File // launcher 级进度落盘（logDir 为空时为 nil）
 	lgTried bool          // 只尝试打开 launcher.log 一次，失败不反复重建
 	LastErr string        // StartAll/StartOne 的最近错误（面板展示）
+	// LastFail 是最近一次失败的结构化描述。
+	//
+	// 为什么不能只留 LastErr 字符串：LastErr 里混着 Go 的原始错误
+	// （"dial tcp 127.0.0.1:9501: connectex: ... refused"），面板只能原样贴出来。
+	// 中文页面看到英文系统错误、英文页面看到中文进程名，两边都不合格。
+	// 把「哪个进程 / 哪个端口 / 哪一类失败」拆成字段，由面板按语言渲染。
+	LastFail *Failure `json:"last_failure,omitempty"`
+}
+
+// Failure 是一次启动失败的结构化描述。
+//
+// Kind 是有限枚举，面板按它选文案；Detail 是给懂行的人看的原始错误，
+// 任何语言下都原样保留（它来自操作系统，翻译只会失真）。
+type Failure struct {
+	Kind    string `json:"kind"`              // timeout | launch | missing_exe | bind | unknown
+	Process string `json:"process,omitempty"` // gameserver / gateway / admin
+	Port    int    `json:"port,omitempty"`    // 相关端口（健康检查失败时）
+	Addr    string `json:"addr,omitempty"`    // 相关监听地址
+	Detail  string `json:"detail,omitempty"`  // 原始错误正文
+}
+
+// Kind 取值。面板按这些值查文案表，新增一种必须同时补四门语言的译文。
+const (
+	FailTimeout    = "timeout"
+	FailLaunch     = "launch"
+	FailMissingExe = "missing_exe"
+	FailUnknown    = "unknown"
+)
+
+// String 让 Failure 能直接当 error 用，同时保留原始错误给日志。
+func (f *Failure) String() string {
+	if f == nil {
+		return ""
+	}
+	who := f.Process
+	if who == "" {
+		who = "服务"
+	}
+	switch f.Kind {
+	case FailTimeout:
+		return fmt.Sprintf("%s 健康检查超时（端口 %d 无响应）", who, f.Port)
+	case FailMissingExe:
+		return fmt.Sprintf("%s 找不到可执行文件：%s", who, f.Detail)
+	case FailLaunch:
+		return fmt.Sprintf("%s 启动失败：%s", who, f.Detail)
+	default:
+		return f.Detail
+	}
 }
 
 // New 构建监督器。binDir 为子进程可执行目录；configPath 透传 -config；
@@ -162,6 +210,30 @@ func New(binDir, configPath, logDir string) *Supervisor {
 		s.order = append(s.order, sp.Name)
 	}
 	return s
+}
+
+// SetObsAddrs 用配置里的观测地址覆盖内置默认端口。
+//
+// 健康检查与构建身份都打观测端口，之前写死 9501/9502/9503：
+// 配置里换成别的端口（例如为避免和已运行实例端口冲突而整体平移）时，
+// 进程明明起来了却会被判成「健康检查超时」，面板的端口快照也会与
+// 实际监听不一致——因为那一份是从配置读的。空串表示沿用默认值。
+func (s *Supervisor) SetObsAddrs(gateway, game, admin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, addr := range map[string]string{
+		"gateway":    gateway,
+		"gameserver": game,
+		"admin":      admin,
+	} {
+		addr = strings.TrimSpace(addr)
+		if addr == "" {
+			continue
+		}
+		if p := s.procs[name]; p != nil {
+			p.spec.ObsPort = addr
+		}
+	}
 }
 
 // SetWorkDir sets the working directory for child processes (RunOnce and launch).
@@ -291,23 +363,76 @@ func (s *Supervisor) StartAll() error {
 	for _, name := range s.order {
 		s.slogf("启动 %s …", name)
 		if err := s.StartOne(name); err != nil {
-			s.LastErr = err.Error()
+			kind := FailLaunch
+			if errors.Is(err, os.ErrNotExist) {
+				kind = FailMissingExe
+			}
+			s.recordFailure(&Failure{Kind: kind, Process: name, Detail: err.Error()})
 			s.slogf("启动 %s 失败: %v", name, err)
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		p := s.procs[name]
 		if p.spec.ObsPort != "" {
 			if err := waitHealthy(p.spec.ObsPort, healthWait); err != nil {
-				s.LastErr = err.Error()
+				port := obsPortNumber(p.spec.ObsPort)
+				s.recordFailure(&Failure{Kind: FailTimeout, Process: name, Port: port, Detail: err.Error()})
 				s.slogf("%s 健康检查超时: %v", name, err)
 				return fmt.Errorf("%s 健康检查超时: %w", name, err)
 			}
 		}
 		s.slogf("%s 就绪", name)
 	}
-	s.LastErr = ""
+	s.clearFailure()
 	s.slogf("全部进程就绪")
 	return nil
+}
+
+// recordFailure 记下结构化失败，并同步维护 LastErr 供老调用方使用。
+func (s *Supervisor) recordFailure(f *Failure) {
+	s.mu.Lock()
+	s.LastFail = f
+	s.LastErr = f.String()
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) clearFailure() {
+	s.mu.Lock()
+	s.LastFail = nil
+	s.LastErr = ""
+	s.mu.Unlock()
+}
+
+// LastFailure 返回最近一次失败的结构化描述（无失败时为 nil）。
+func (s *Supervisor) LastFailure() *Failure {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.LastFail == nil {
+		return nil
+	}
+	cp := *s.LastFail
+	return &cp
+}
+
+// obsPortNumber 从观测口配置取端口号（"9502" / ":9502" 都认），读不出返回 0。
+func obsPortNumber(obs string) int {
+	obs = strings.TrimSpace(obs)
+	if obs == "" {
+		return 0
+	}
+	if i := strings.LastIndex(obs, ":"); i >= 0 {
+		obs = obs[i+1:]
+	}
+	n := 0
+	for _, r := range obs {
+		if r < '0' || r > '9' {
+			return 0
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n <= 0 || n >= 65536 {
+		return 0
+	}
+	return n
 }
 
 // StartOne 启动单个进程（进入监督循环）。
@@ -348,7 +473,7 @@ func (s *Supervisor) launch(p *proc) error {
 	exe := filepath.Join(s.dir, p.spec.ExeName)
 	fi, err := os.Stat(exe)
 	if err != nil {
-		return fmt.Errorf("找不到 %s（请确认与 launcher 同目录）", p.spec.ExeName)
+		return fmt.Errorf("找不到 %s（请确认与 launcher 同目录）: %w", p.spec.ExeName, err)
 	}
 	s.openLogFile(p)
 	s.mu.Lock()
@@ -647,6 +772,16 @@ func (s *Supervisor) LastError() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.LastErr
+}
+
+// Dir 返回服务端可执行文件所在目录。
+//
+// 面板要用它区分「本发布包的服务端进程」与「别的程序」：launcher 重启后不会接管
+// 上次遗留的子进程，但那些进程仍占着端口，只按 PID 判会被误报成外部冲突。
+func (s *Supervisor) Dir() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dir
 }
 
 // Status 全组快照。

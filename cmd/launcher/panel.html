@@ -151,6 +151,25 @@ input[type=text]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--acc
 .menu-list button.danger{color:#f08a97}
 .game-msg{margin-top:12px}
 
+/* 端口占用面板：只列真正被外部进程占住的端口，空闲端口不进 DOM —— 
+   端口表有 8 行，全列出来会把「开始前确认这三件事」挤到首屏之外，
+   而用户在这一步只想知道「谁挡着，我能不能让他让开」。
+   配色取的是深色警示块 + 高对比文字：这本来就是一处需要用户做决定的地方，
+   默认 --bad-soft 上的浅色字在浅色皮肤下对比度不够，看不清。 */
+.port-panel{margin-top:12px;padding:14px 16px;border-radius:10px;
+  border:1px solid #e5596b55;background:#3a1f24;color:#ffd9de}
+.port-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.port-head b{font-size:13.5px;color:#ffd9de}
+.port-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.port-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 11px;
+  border-radius:8px;background:rgba(0,0,0,.28);font-size:12.5px;color:#ffe4e8}
+.port-row .port-name{font-family:var(--mono);font-size:12px;font-weight:650;flex:none;color:#ffb3bd}
+.port-row .port-who{flex:1;min-width:0;overflow-wrap:anywhere}
+.port-row .port-who b{color:#fff}
+.port-row .mono{color:#e0b6bd}
+.port-row .port-actions{display:flex;gap:6px;flex:none}
+.port-hint{margin:10px 0 0;font-size:12px;color:#e5b9c0}
+
 /* 首页：准备清单 */
 .steps{padding:4px 0}
 .step{display:grid;grid-template-columns:28px minmax(0,1fr);gap:14px;padding:18px 24px;border-top:1px solid var(--line)}
@@ -524,6 +543,17 @@ body.in-admin #backHome{display:inline-flex}
         </div>
       </div>
       <div class="notice bad game-msg" id="lastError" hidden><span class="grow"></span><button class="btn ghost sm" onclick="openProcessLog()">查看日志</button></div>
+      <!-- 端口占用：只在真有外部进程占着 launcher 需要的端口时才出现。
+           放在错误条下面而不是塞进错误条，是因为「端口被占」常常还没变成错误
+           （服务正在退避重启），但用户此刻就该看到是谁占的。 -->
+      <div class="port-panel" id="portPanel" hidden>
+        <div class="port-head">
+          <b id="portTitle">这些端口被别的程序占着</b>
+          <button class="btn ghost sm" onclick="refresh()">重新检测</button>
+        </div>
+        <div class="port-list" id="portList"></div>
+        <p class="port-hint" id="portHint">端口被占用时服务器起不来。可以点「强制结束」让出端口，但请先确认那个程序不是在用的。</p>
+      </div>
       <div class="game-msg" id="gameNotice" hidden></div>
 
       <div class="section-title"><h2>开始前确认这三件事</h2><span id="stepsSummary"></span></div>
@@ -714,7 +744,9 @@ body.in-admin #backHome{display:inline-flex}
     "5 · 出问题了看哪里": "5 · Where to look when something breaks",
     "6 · 存档与备份": "6 · Save data and backups",
     "GitHub 发布页": "Releases on GitHub",
+    "HTTPS 登录": "HTTPS sign-in",
     "RF4 本地服务器": "RF4 Local Server",
+    "· 外部启动": "· started externally",
     "· 来源：": "· source:",
     "»": "»",
     "、": ", ",
@@ -727,6 +759,7 @@ body.in-admin #backHome{display:inline-flex}
     "一切就绪，可以开始游戏了。已稳定运行": "Everything is ready; you can start the game. Running stable for",
     "下载（国内加速）": "Download (mirror)",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "Once both components are running, start the game itself. \"Launch game client only\" does not start or restart the services.",
+    "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " is still in use (possibly held by a system component). Use a different port or restart the computer.",
     "从 GitHub 下载": "Download from GitHub",
     "件 · 档案": "items · profiles",
     "你正在使用最新版本。": "You are using the latest version.",
@@ -742,6 +775,7 @@ body.in-admin #backHome{display:inline-flex}
     "先填密码": "Enter the password first",
     "全部完成": "All done",
     "全部运行中": "All running",
+    "内部隧道": "internal tunnel",
     "准备中": "Preparing",
     "分": "min",
     "分钟": "min",
@@ -772,6 +806,7 @@ body.in-admin #backHome{display:inline-flex}
     "复制失败，请手动选中日志复制。": "Copy failed; select the logs and copy them manually.",
     "复制筛选结果": "Copy filtered",
     "天": "d",
+    "如果你不确定它是什么，请点「取消」，然后手动关闭那个程序。": "If you are not sure what it is, click Cancel and close that program yourself.",
     "存档初始化完成后会自动打开。": "It opens automatically once save initialization finishes.",
     "官方下载": "Official download",
     "官方服务器": "Official server",
@@ -784,6 +819,8 @@ body.in-admin #backHome{display:inline-flex}
     "已崩溃": "Crashed",
     "已是最新": "Up to date",
     "已登录": "Signed in",
+    "已经空出来了，正在重新启动服务器。": " is now free; restarting the server.",
+    "已结束进程，但端口": "Process ended, but port ",
     "已设置": "Set",
     "已设置好：游戏登录时会连到这台电脑上的服务器。想回官方服务器玩，切回来并重新登录游戏即可。": "All set: game sign-in connects to the server on this PC. To play on the official server, switch back and sign in to the game again.",
     "已读取": "Read",
@@ -793,9 +830,13 @@ body.in-admin #backHome{display:inline-flex}
     "开始前确认这三件事": "Check these three things first",
     "开始游戏": "Start game",
     "异常": "Error",
+    "强制结束": "Force quit",
+    "强制结束失败：": "Force quit failed: ",
     "打开管理后台": "Open admin console",
     "找到游戏安装目录下的": "In the game install folder, find",
     "抢先体验预览版": "Try the preview",
+    "接管并重启": "Take over & restart",
+    "提供": "Provides",
     "操作": "Actions",
     "操作失败": "Action failed",
     "日志": "Logs",
@@ -818,12 +859,17 @@ body.in-admin #backHome{display:inline-flex}
     "服务器操作": "Server actions",
     "服务器有部分功能没有运行": "Some server components are not running",
     "服务器正在启动": "The server is starting",
+    "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。": "The server is running (started externally). Set the game path below to start playing.",
+    "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第": "The server is running (started externally). The game currently connects to the official server; switch it in step",
+    "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。": "The server is running (started externally). Click \"Take over & restart\" to let this console manage it.",
     "服务器状态": "Server status",
     "服务器运行中": "Server running",
     "服务地址": "Service address",
     "未就绪": "Not ready",
     "未登录": "Signed out",
     "未知": "Unknown",
+    "未知原因": "unknown reason",
+    "未知进程": "Unknown process",
     "未设置": "Not set",
     "未读取": "Not read",
     "本地服务器": "Local server",
@@ -855,11 +901,13 @@ body.in-admin #backHome{display:inline-flex}
     "没有可复制的日志。": "No logs to copy.",
     "没有警告或错误。": "No warnings or errors.",
     "没能启动游戏：": "Could not launch the game: ",
+    "游戏实时连接": "game realtime connection",
     "游戏已启动，窗口出现可能需要几秒钟。": "The game has launched; its window may take a few seconds to appear.",
     "游戏目前会连到官方服务器。想玩本地服务器，请在下方第 3 步切换。": "The game connects to the official server now. To play on the local server, switch in step 3 below.",
     "游戏连接到": "The game connects to",
     "游戏逻辑": "Game logic",
     "游戏逻辑和登录与连接进程的标准输出。": "Standard output of the game logic and login & connection processes.",
+    "游戏逻辑诊断": "game logic diagnostics",
     "点顶栏「管理后台」：改角色等级/货币/背包、调整每个商店的覆盖价、设置各水域出什么鱼、改钓鱼手感参数、给玩家发邮件、看审计日志。账号是": "Click \"Admin console\" in the top bar to edit character level/currency/inventory, set per-shop override prices, choose which fish each water spawns, tune fishing feel, send mail to players and read the audit log. The account is",
     "照着做就行": "Just follow these steps",
     "版本与更新": "Version & updates",
@@ -872,20 +920,26 @@ body.in-admin #backHome{display:inline-flex}
     "现在游戏会连到官方服务器。选「本地服务器」后，重新登录游戏即可连到这台电脑。": "The game connects to the official server now. Choose \"Local server\", then sign in to the game again to connect to this PC.",
     "登录": "Sign in",
     "登录与连接": "Login & connection",
+    "登录兼容口": "legacy sign-in port",
     "登录后才能改玩家数据、保存设置。不登录也能看总览、商店、参数、水域这些页面，玩家管理会拦着。": "Signing in is required to edit player data and save settings. You can still browse dashboard, shop, tunables and waters without signing in; player management stays locked.",
     "登录失败（HTTP ": "Sign-in failed (HTTP ",
+    "登录服务诊断": "sign-in service diagnostics",
     "的": "of",
     "看看更新了什么": "See what changed",
     "磁盘程序已替换，重启后生效": "The program on disk was replaced; restart to apply it",
     "稍等几秒，准备好后这里会变成绿色。": "Give it a few seconds; this turns green when ready.",
     "稍等片刻，状态会自动刷新。": "One moment — the status refreshes automatically.",
+    "端口被占用时服务器起不来。可以点「强制结束」让出端口，但请先确认那个程序不是在用的。": "The server cannot start while a port is taken. You can click \"Force quit\" to free it, but make sure that program is not in use first.",
     "等待检查": "Waiting to check",
     "管理后台": "Admin console",
     "管理后台准备中": "Admin console is starting",
+    "管理后台和运营配置接口": "the web admin console and operations API",
     "管理后台没能启动": "The admin console failed to start",
     "管理后台登录": "Admin console sign-in",
+    "管理后台诊断": "admin console diagnostics",
     "管理后台里可以直接编辑": "It can be edited directly in the admin console",
     "组件": "Component",
+    "结束进程失败": "Failed to end the process",
     "自动重启": "Auto-restart",
     "自己编译的版本没有构建时间戳，跳过更新检测，不影响使用。": "A self-built version has no build timestamp, so update checks are skipped. This does not affect use.",
     "获取失败": "Fetch failed",
@@ -895,6 +949,7 @@ body.in-admin #backHome{display:inline-flex}
     "角色数据都在本目录的": "Character data lives in",
     "让游戏连到本地服务器": "Make the game connect to the local server",
     "诊断与日志": "Diagnostics & logs",
+    "该进程": "that process",
     "请先填写 rf4_x64.exe 的完整路径。": "Enter the full path to rf4_x64.exe first.",
     "读不到": "Unavailable",
     "读不到当前设置。选一个选项即可，切换后需要重新登录游戏。": "Can't read the current setting. Just pick an option; sign in to the game again after switching.",
@@ -911,8 +966,10 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "Runtime logs",
     "返回首页": "Back to home",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "One step left: set the game location below and you can start the game from here.",
+    "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "That program is running. Force-quitting interrupts it immediately and unsaved data may be lost.",
     "这个组件还没有输出。": "This component has no output yet.",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "These numbers are read-only stats from the server database, refreshed with the status every 30 seconds; go to the admin console to change anything.",
+    "这些端口被别的程序占着": "Other programs are using these ports",
     "进程还没起来，稍等几秒。": "The processes are not up yet; give it a few seconds.",
     "连不上": "Can't connect",
     "连不上管理后台": "Can't reach the admin console",
@@ -927,6 +984,7 @@ body.in-admin #backHome{display:inline-flex}
     "重启": "Restart",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "Restarting briefly stops the service and drops players who are in game. Restart anyway?",
     "重启服务器": "Restart server",
+    "重新检测": "Check again",
     "重试": "Retry",
     "重试中": "Retrying",
     "钓鱼、背包、任务等玩法都在这里计算": "Fishing, inventory, quests and other gameplay are all computed here",
@@ -939,6 +997,7 @@ body.in-admin #backHome{display:inline-flex}
     "！": "!",
     "（": " (",
     "）": ")",
+    "）来让出端口": ") to free port ",
     "，": ", ",
     "，复制这个文件就是完整备份；换版本前先备份它。": "in this folder; copying that file is a complete backup. Back it up before switching versions.",
     "，密码在": ", the password is in",
@@ -956,7 +1015,9 @@ body.in-admin #backHome{display:inline-flex}
     "5 · 出问题了看哪里": "5 · Où regarder en cas de problème",
     "6 · 存档与备份": "6 · Sauvegardes et copies de sauvegarde",
     "GitHub 发布页": "Page Releases sur GitHub",
+    "HTTPS 登录": "Connexion HTTPS",
     "RF4 本地服务器": "Serveur local RF4",
+    "· 外部启动": "· démarré en externe",
     "· 来源：": "· source :",
     "»": "»",
     "、": ", ",
@@ -969,6 +1030,7 @@ body.in-admin #backHome{display:inline-flex}
     "一切就绪，可以开始游戏了。已稳定运行": "Tout est prêt, vous pouvez lancer le jeu. En fonctionnement stable depuis",
     "下载（国内加速）": "Téléchargement (miroir)",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "Une fois les deux composants en cours d'exécution, lancez le jeu lui-même. « Lancer uniquement le client de jeu » ne démarre ni ne redémarre les services.",
+    "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " est toujours utilisé (peut-être par un composant système). Changez de port ou redémarrez l'ordinateur.",
     "从 GitHub 下载": "Télécharger depuis GitHub",
     "件 · 档案": "éléments · profils",
     "你正在使用最新版本。": "Vous utilisez la dernière version.",
@@ -984,6 +1046,7 @@ body.in-admin #backHome{display:inline-flex}
     "先填密码": "Saisissez d'abord le mot de passe",
     "全部完成": "Terminé",
     "全部运行中": "Tout est en cours d'exécution",
+    "内部隧道": "tunnel interne",
     "准备中": "Préparation",
     "分": "min",
     "分钟": "min",
@@ -1014,6 +1077,7 @@ body.in-admin #backHome{display:inline-flex}
     "复制失败，请手动选中日志复制。": "Échec de la copie ; sélectionnez le journal et copiez-le manuellement.",
     "复制筛选结果": "Copier le résultat filtré",
     "天": "j",
+    "如果你不确定它是什么，请点「取消」，然后手动关闭那个程序。": "Si vous ne savez pas ce que c'est, cliquez sur « Annuler » et fermez ce programme vous-même.",
     "存档初始化完成后会自动打开。": "Il s'ouvre automatiquement une fois l'initialisation des sauvegardes terminée.",
     "官方下载": "Téléchargement officiel",
     "官方服务器": "Serveur officiel",
@@ -1026,6 +1090,8 @@ body.in-admin #backHome{display:inline-flex}
     "已崩溃": "En panne",
     "已是最新": "À jour",
     "已登录": "Connecté",
+    "已经空出来了，正在重新启动服务器。": " est maintenant libre ; redémarrage du serveur.",
+    "已结束进程，但端口": "Processus arrêté, mais le port ",
     "已设置": "Défini",
     "已设置好：游戏登录时会连到这台电脑上的服务器。想回官方服务器玩，切回来并重新登录游戏即可。": "Tout est configuré : la connexion au jeu se fera vers le serveur de cet ordinateur. Pour jouer sur le serveur officiel, rebasculez et reconnectez-vous au jeu.",
     "已读取": "Lu",
@@ -1035,9 +1101,13 @@ body.in-admin #backHome{display:inline-flex}
     "开始前确认这三件事": "Vérifiez ces trois points avant de commencer",
     "开始游戏": "Lancer le jeu",
     "异常": "Erreur",
+    "强制结束": "Forcer l'arrêt",
+    "强制结束失败：": "Échec de l'arrêt forcé : ",
     "打开管理后台": "Ouvrir la console d'administration",
     "找到游戏安装目录下的": "Dans le dossier d'installation du jeu, trouvez",
     "抢先体验预览版": "Essayer la version d'aperçu",
+    "接管并重启": "Reprendre et redémarrer",
+    "提供": "Fournit",
     "操作": "Actions",
     "操作失败": "Échec de l'action",
     "日志": "Journaux",
@@ -1060,12 +1130,17 @@ body.in-admin #backHome{display:inline-flex}
     "服务器操作": "Actions du serveur",
     "服务器有部分功能没有运行": "Certains composants du serveur ne sont pas en cours d'exécution",
     "服务器正在启动": "Le serveur démarre",
+    "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。": "Le serveur fonctionne (démarré en externe). Indiquez le chemin du jeu ci-dessous pour jouer.",
+    "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第": "Le serveur fonctionne (démarré en externe). Le jeu se connecte au serveur officiel ; changez à l'étape",
+    "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。": "Le serveur fonctionne (démarré en externe). Cliquez sur « Reprendre et redémarrer » pour que cette console le gère.",
     "服务器状态": "État du serveur",
     "服务器运行中": "Serveur en cours d'exécution",
     "服务地址": "Adresse du service",
     "未就绪": "Pas prêt",
     "未登录": "Non connecté",
     "未知": "Inconnu",
+    "未知原因": "raison inconnue",
+    "未知进程": "Processus inconnu",
     "未设置": "Non défini",
     "未读取": "Non lu",
     "本地服务器": "Serveur local",
@@ -1097,11 +1172,13 @@ body.in-admin #backHome{display:inline-flex}
     "没有可复制的日志。": "Aucun journal à copier.",
     "没有警告或错误。": "Aucun avertissement ni erreur.",
     "没能启动游戏：": "Impossible de lancer le jeu : ",
+    "游戏实时连接": "connexion temps réel du jeu",
     "游戏已启动，窗口出现可能需要几秒钟。": "Le jeu est lancé ; la fenêtre peut mettre quelques secondes à apparaître.",
     "游戏目前会连到官方服务器。想玩本地服务器，请在下方第 3 步切换。": "Le jeu se connecte actuellement au serveur officiel. Pour jouer sur le serveur local, basculez à l'étape 3 ci-dessous.",
     "游戏连接到": "Le jeu se connecte à",
     "游戏逻辑": "Logique du jeu",
     "游戏逻辑和登录与连接进程的标准输出。": "Sortie standard des processus de logique du jeu et de connexion.",
+    "游戏逻辑诊断": "diagnostic de la logique de jeu",
     "点顶栏「管理后台」：改角色等级/货币/背包、调整每个商店的覆盖价、设置各水域出什么鱼、改钓鱼手感参数、给玩家发邮件、看审计日志。账号是": "Cliquez sur « Console d'administration » dans la barre supérieure pour modifier le niveau, la monnaie et l'inventaire des personnages, ajuster les prix de remplacement de chaque boutique, définir les poissons de chaque plan d'eau, régler les paramètres de sensation de pêche, envoyer des courriers aux joueurs et consulter le journal d'audit. Le compte est",
     "照着做就行": "Il suffit de suivre ces étapes",
     "版本与更新": "Version et mises à jour",
@@ -1114,20 +1191,26 @@ body.in-admin #backHome{display:inline-flex}
     "现在游戏会连到官方服务器。选「本地服务器」后，重新登录游戏即可连到这台电脑。": "Le jeu se connecte actuellement au serveur officiel. Choisissez « Serveur local », puis reconnectez-vous au jeu pour vous connecter à cet ordinateur.",
     "登录": "Se connecter",
     "登录与连接": "Connexion et liaison",
+    "登录兼容口": "port de connexion hérité",
     "登录后才能改玩家数据、保存设置。不登录也能看总览、商店、参数、水域这些页面，玩家管理会拦着。": "La connexion est requise pour modifier les données des joueurs et enregistrer les paramètres. Sans connexion, vous pouvez consulter la vue d'ensemble, la boutique, les paramètres et les plans d'eau, mais la gestion des joueurs reste verrouillée.",
     "登录失败（HTTP ": "Échec de la connexion (HTTP ",
+    "登录服务诊断": "diagnostic du service de connexion",
     "的": "de",
     "看看更新了什么": "Voir ce qui a changé",
     "磁盘程序已替换，重启后生效": "Le programme sur disque a été remplacé ; redémarrez pour l'appliquer",
     "稍等几秒，准备好后这里会变成绿色。": "Patientez quelques secondes ; cet élément passera au vert une fois prêt.",
     "稍等片刻，状态会自动刷新。": "Un instant, l'état s'actualise automatiquement.",
+    "端口被占用时服务器起不来。可以点「强制结束」让出端口，但请先确认那个程序不是在用的。": "Le serveur ne peut pas démarrer tant qu'un port est pris. Vous pouvez cliquer sur « Forcer l'arrêt » pour le libérer, mais vérifiez d'abord que ce programme n'est pas utilisé.",
     "等待检查": "En attente de vérification",
     "管理后台": "Console d'administration",
     "管理后台准备中": "La console d'administration démarre",
+    "管理后台和运营配置接口": "la console web et l'API de configuration",
     "管理后台没能启动": "La console d'administration n'a pas pu démarrer",
     "管理后台登录": "Connexion à la console d'administration",
+    "管理后台诊断": "diagnostic de la console d'admin",
     "管理后台里可以直接编辑": "Modifiable directement dans la console d'administration",
     "组件": "Composant",
+    "结束进程失败": "Échec de l'arrêt du processus",
     "自动重启": "Redémarrage automatique",
     "自己编译的版本没有构建时间戳，跳过更新检测，不影响使用。": "Une version compilée localement n'a pas d'horodatage de build ; la vérification des mises à jour est ignorée, sans incidence sur l'utilisation.",
     "获取失败": "Échec de la récupération",
@@ -1137,6 +1220,7 @@ body.in-admin #backHome{display:inline-flex}
     "角色数据都在本目录的": "Les données des personnages se trouvent dans",
     "让游戏连到本地服务器": "Faire connecter le jeu au serveur local",
     "诊断与日志": "Diagnostics et journaux",
+    "该进程": "ce processus",
     "请先填写 rf4_x64.exe 的完整路径。": "Saisissez d'abord le chemin complet de rf4_x64.exe.",
     "读不到": "Indisponible",
     "读不到当前设置。选一个选项即可，切换后需要重新登录游戏。": "Impossible de lire le paramètre actuel. Choisissez simplement une option ; reconnectez-vous au jeu après le basculement.",
@@ -1153,8 +1237,10 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "Journal d'exécution",
     "返回首页": "Retour à l'accueil",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "Une étape restante : indiquez l'emplacement du jeu ci-dessous pour pouvoir le lancer directement d'ici.",
+    "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "Ce programme est en cours d'exécution. Le forcer à s'arrêter l'interrompt immédiatement et des données non enregistrées peuvent être perdues.",
     "这个组件还没有输出。": "Ce composant n'a encore rien affiché.",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "Ces chiffres sont des statistiques en lecture seule de la base du serveur, actualisées avec l'état toutes les 30 secondes ; pour modifier le contenu, ouvrez la console d'administration.",
+    "这些端口被别的程序占着": "Ces ports sont utilisés par d'autres programmes",
     "进程还没起来，稍等几秒。": "Les processus ne sont pas encore lancés ; patientez quelques secondes.",
     "连不上": "Connexion impossible",
     "连不上管理后台": "Impossible de joindre la console d'administration",
@@ -1169,6 +1255,7 @@ body.in-admin #backHome{display:inline-flex}
     "重启": "Redémarrer",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "Le redémarrage interrompt brièvement le service et déconnecte les joueurs en cours de partie. Confirmer le redémarrage ?",
     "重启服务器": "Redémarrer le serveur",
+    "重新检测": "Vérifier à nouveau",
     "重试": "Réessayer",
     "重试中": "Nouvelle tentative",
     "钓鱼、背包、任务等玩法都在这里计算": "La pêche, l'inventaire, les quêtes et les autres mécaniques sont calculés ici",
@@ -1181,6 +1268,7 @@ body.in-admin #backHome{display:inline-flex}
     "！": " !",
     "（": " (",
     "）": ")",
+    "）来让出端口": ") pour libérer le port ",
     "，": ", ",
     "，复制这个文件就是完整备份；换版本前先备份它。": ", copier ce fichier constitue une sauvegarde complète ; sauvegardez-le avant de changer de version.",
     "，密码在": ", le mot de passe se trouve dans",
@@ -1198,7 +1286,9 @@ body.in-admin #backHome{display:inline-flex}
     "5 · 出问题了看哪里": "5 · 問題が起きたときの確認先",
     "6 · 存档与备份": "6 · セーブデータとバックアップ",
     "GitHub 发布页": "GitHub のリリースページ",
+    "HTTPS 登录": "HTTPS ログイン",
     "RF4 本地服务器": "RF4 ローカルサーバー",
+    "· 外部启动": "· 外部で起動",
     "· 来源：": "· ソース:",
     "»": "»",
     "、": "、",
@@ -1211,6 +1301,7 @@ body.in-admin #backHome{display:inline-flex}
     "一切就绪，可以开始游戏了。已稳定运行": "準備が整いました。ゲームを開始できます。安定稼働: ",
     "下载（国内加速）": "ダウンロード（国内ミラー）",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "2 つのコンポーネントが実行中になってから、ゲーム本体を起動してください。「ゲームクライアントのみ起動」はサービスを起動・再起動しません。",
+    "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " はまだ使用中です（システムコンポーネントが保持している可能性があります）。別のポートに変えるか、PC を再起動してください。",
     "从 GitHub 下载": "GitHub からダウンロード",
     "件 · 档案": "件 · プロフィール",
     "你正在使用最新版本。": "最新バージョンを使用しています。",
@@ -1226,6 +1317,7 @@ body.in-admin #backHome{display:inline-flex}
     "先填密码": "先にパスワードを入力してください",
     "全部完成": "すべて完了",
     "全部运行中": "すべて実行中",
+    "内部隧道": "内部トンネル",
     "准备中": "準備中",
     "分": "分",
     "分钟": "分",
@@ -1256,6 +1348,7 @@ body.in-admin #backHome{display:inline-flex}
     "复制失败，请手动选中日志复制。": "コピーに失敗しました。ログを選択して手動でコピーしてください。",
     "复制筛选结果": "絞り込み結果をコピー",
     "天": "日",
+    "如果你不确定它是什么，请点「取消」，然后手动关闭那个程序。": "何か分からない場合は「キャンセル」を押し、そのプログラムを手動で終了してください。",
     "存档初始化完成后会自动打开。": "セーブデータの初期化が完了すると自動的に開きます。",
     "官方下载": "公式ダウンロード",
     "官方服务器": "公式サーバー",
@@ -1268,6 +1361,8 @@ body.in-admin #backHome{display:inline-flex}
     "已崩溃": "クラッシュ",
     "已是最新": "最新です",
     "已登录": "ログイン済み",
+    "已经空出来了，正在重新启动服务器。": " が空きました。サーバーを再起動します。",
+    "已结束进程，但端口": "プロセスは終了しましたが、ポート",
     "已设置": "設定済み",
     "已设置好：游戏登录时会连到这台电脑上的服务器。想回官方服务器玩，切回来并重新登录游戏即可。": "設定が完了しました。ゲームのログイン時はこの PC 上のサーバーへ接続します。公式サーバーでプレイしたいときは、切り替えてからゲームに再ログインしてください。",
     "已读取": "読み込み済み",
@@ -1277,9 +1372,13 @@ body.in-admin #backHome{display:inline-flex}
     "开始前确认这三件事": "開始前に次の 3 点を確認してください",
     "开始游戏": "ゲームを開始",
     "异常": "エラー",
+    "强制结束": "強制終了",
+    "强制结束失败：": "強制終了に失敗しました: ",
     "打开管理后台": "管理コンソールを開く",
     "找到游戏安装目录下的": "ゲームのインストールフォルダー内にある",
     "抢先体验预览版": "プレビュー版を先行体験",
+    "接管并重启": "引き継いで再起動",
+    "提供": "提供",
     "操作": "操作",
     "操作失败": "操作に失敗しました",
     "日志": "ログ",
@@ -1302,12 +1401,17 @@ body.in-admin #backHome{display:inline-flex}
     "服务器操作": "サーバー操作",
     "服务器有部分功能没有运行": "サーバーの一部の機能が動作していません",
     "服务器正在启动": "サーバーを起動しています",
+    "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。": "サーバーは実行中です（外部で起動）。下でゲームの場所を設定すると開始できます。",
+    "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第": "サーバーは実行中です（外部で起動）。ゲームは公式サーバーに接続しています。手順",
+    "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。": "サーバーは実行中です（外部で起動）。「引き継いで再起動」を押すと本コンソールが管理します。",
     "服务器状态": "サーバー状態",
     "服务器运行中": "サーバー実行中",
     "服务地址": "サービスアドレス",
     "未就绪": "準備未完了",
     "未登录": "未ログイン",
     "未知": "不明",
+    "未知原因": "不明な原因",
+    "未知进程": "不明なプロセス",
     "未设置": "未設定",
     "未读取": "未読み込み",
     "本地服务器": "ローカルサーバー",
@@ -1339,11 +1443,13 @@ body.in-admin #backHome{display:inline-flex}
     "没有可复制的日志。": "コピーできるログがありません。",
     "没有警告或错误。": "警告もエラーもありません。",
     "没能启动游戏：": "ゲームを起動できませんでした: ",
+    "游戏实时连接": "ゲームのリアルタイム接続",
     "游戏已启动，窗口出现可能需要几秒钟。": "ゲームを起動しました。ウィンドウが表示されるまで数秒かかることがあります。",
     "游戏目前会连到官方服务器。想玩本地服务器，请在下方第 3 步切换。": "現在、ゲームは公式サーバーに接続しています。ローカルサーバーでプレイするには、下のステップ 3 で切り替えてください。",
     "游戏连接到": "ゲームの接続先",
     "游戏逻辑": "ゲームロジック",
     "游戏逻辑和登录与连接进程的标准输出。": "ゲームロジックとログイン・接続プロセスの標準出力です。",
+    "游戏逻辑诊断": "ゲームロジックの診断",
     "点顶栏「管理后台」：改角色等级/货币/背包、调整每个商店的覆盖价、设置各水域出什么鱼、改钓鱼手感参数、给玩家发邮件、看审计日志。账号是": "上部バーの「管理コンソール」をクリックすると、キャラクターのレベル/通貨/バックパックの編集、ショップごとの上書き価格の設定、水域ごとの魚の設定、釣りの操作感パラメータの調整、プレイヤーへのメール送信、監査ログの閲覧ができます。アカウントは",
     "照着做就行": "手順どおりに進めてください",
     "版本与更新": "バージョンと更新",
@@ -1356,20 +1462,26 @@ body.in-admin #backHome{display:inline-flex}
     "现在游戏会连到官方服务器。选「本地服务器」后，重新登录游戏即可连到这台电脑。": "現在、ゲームは公式サーバーに接続しています。「ローカルサーバー」を選んでからゲームに再ログインすると、この PC に接続できます。",
     "登录": "ログイン",
     "登录与连接": "ログインと接続",
+    "登录兼容口": "ログイン互換ポート",
     "登录后才能改玩家数据、保存设置。不登录也能看总览、商店、参数、水域这些页面，玩家管理会拦着。": "ログインするとプレイヤーデータの変更と設定の保存ができます。ログインしなくてもダッシュボード、ショップ、パラメータ、水域の各ページは閲覧できますが、プレイヤー管理はブロックされます。",
     "登录失败（HTTP ": "ログインに失敗しました（HTTP ",
+    "登录服务诊断": "ログインサービスの診断",
     "的": "の",
     "看看更新了什么": "更新内容を見る",
     "磁盘程序已替换，重启后生效": "ディスク上のプログラムを置き換えました。再起動後に反映されます",
     "稍等几秒，准备好后这里会变成绿色。": "数秒お待ちください。準備ができるとここが緑色になります。",
     "稍等片刻，状态会自动刷新。": "しばらくお待ちください。状態は自動的に更新されます。",
+    "端口被占用时服务器起不来。可以点「强制结束」让出端口，但请先确认那个程序不是在用的。": "ポートが使用中だとサーバーは起動できません。「強制終了」でポートを空けられますが、そのプログラムが使用中でないことを先に確認してください。",
     "等待检查": "確認待ち",
     "管理后台": "管理コンソール",
     "管理后台准备中": "管理コンソールを準備しています",
+    "管理后台和运营配置接口": "Web 管理コンソールと運用設定 API",
     "管理后台没能启动": "管理コンソールを起動できませんでした",
     "管理后台登录": "管理コンソールへのログイン",
+    "管理后台诊断": "管理コンソールの診断",
     "管理后台里可以直接编辑": "管理コンソールで直接編集できます",
     "组件": "コンポーネント",
+    "结束进程失败": "プロセスの終了に失敗しました",
     "自动重启": "自動再起動",
     "自己编译的版本没有构建时间戳，跳过更新检测，不影响使用。": "自身でビルドしたバージョンにはビルドのタイムスタンプがないため、更新の確認をスキップします。利用には影響しません。",
     "获取失败": "取得に失敗しました",
@@ -1379,6 +1491,7 @@ body.in-admin #backHome{display:inline-flex}
     "角色数据都在本目录的": "キャラクターデータはこのフォルダーの",
     "让游戏连到本地服务器": "ゲームをローカルサーバーに接続",
     "诊断与日志": "診断とログ",
+    "该进程": "そのプロセス",
     "请先填写 rf4_x64.exe 的完整路径。": "先に rf4_x64.exe のフルパスを入力してください。",
     "读不到": "読み込めません",
     "读不到当前设置。选一个选项即可，切换后需要重新登录游戏。": "現在の設定を読み込めません。いずれかの項目を選んでください。切り替え後はゲームへの再ログインが必要です。",
@@ -1395,8 +1508,10 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "実行ログ",
     "返回首页": "ホームに戻る",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "あと 1 ステップです。下にゲームの場所を入力すると、ここから直接ゲームを開始できます。",
+    "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "そのプログラムは実行中です。強制終了すると即座に中断され、保存されていないデータが失われる可能性があります。",
     "这个组件还没有输出。": "このコンポーネントにはまだ出力がありません。",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "この数値はサーバーデータベースの読み取り専用の統計で、30 秒ごとに状態と一緒に更新されます。内容を変更するときは管理コンソールに移動してください。",
+    "这些端口被别的程序占着": "これらのポートは他のプログラムが使用中です",
     "进程还没起来，稍等几秒。": "プロセスがまだ起動していません。数秒お待ちください。",
     "连不上": "接続できません",
     "连不上管理后台": "管理コンソールに接続できません",
@@ -1411,6 +1526,7 @@ body.in-admin #backHome{display:inline-flex}
     "重启": "再起動",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "再起動するとサービスが一時停止し、プレイ中のプレイヤーは切断されます。再起動しますか？",
     "重启服务器": "サーバーを再起動",
+    "重新检测": "再検出",
     "重试": "再試行",
     "重试中": "再試行中",
     "钓鱼、背包、任务等玩法都在这里计算": "釣り、バックパック、クエストなどのゲームプレイはここで計算されます",
@@ -1423,6 +1539,7 @@ body.in-admin #backHome{display:inline-flex}
     "！": "！",
     "（": "（",
     "）": "）",
+    "）来让出端口": "）を終了してポート",
     "，": "、",
     "，复制这个文件就是完整备份；换版本前先备份它。": "にあります。このファイルをコピーすれば完全なバックアップになります。バージョンを変更する前にバックアップしてください。",
     "，密码在": "、パスワードは",
@@ -1440,7 +1557,9 @@ body.in-admin #backHome{display:inline-flex}
     "5 · 出问题了看哪里": "5 · Куда смотреть при проблемах",
     "6 · 存档与备份": "6 · Сохранения и резервные копии",
     "GitHub 发布页": "Страница выпусков GitHub",
+    "HTTPS 登录": "HTTPS-вход",
     "RF4 本地服务器": "Локальный сервер RF4",
+    "· 外部启动": "· запущен извне",
     "· 来源：": "· Источник:",
     "»": "»",
     "、": ",",
@@ -1453,6 +1572,7 @@ body.in-admin #backHome{display:inline-flex}
     "一切就绪，可以开始游戏了。已稳定运行": "Всё готово, можно начинать игру. Стабильно работает",
     "下载（国内加速）": "Скачать (ускоренное зеркало для Китая)",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "Запускайте игру, только когда оба компонента работают. «Запустить только игровой клиент» не запускает и не перезапускает сервис.",
+    "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " всё ещё занят (возможно, системным компонентом). Смените порт или перезагрузите компьютер.",
     "从 GitHub 下载": "Скачать с GitHub",
     "件 · 档案": "шт · Профиль",
     "你正在使用最新版本。": "У вас последняя версия.",
@@ -1468,6 +1588,7 @@ body.in-admin #backHome{display:inline-flex}
     "先填密码": "Сначала введите пароль",
     "全部完成": "Всё завершено",
     "全部运行中": "Всё работает",
+    "内部隧道": "внутренний туннель",
     "准备中": "Подготовка",
     "分": "мин",
     "分钟": "мин",
@@ -1498,6 +1619,7 @@ body.in-admin #backHome{display:inline-flex}
     "复制失败，请手动选中日志复制。": "Не удалось скопировать. Выделите журнал вручную и скопируйте его.",
     "复制筛选结果": "Копировать результаты фильтра",
     "天": "д",
+    "如果你不确定它是什么，请点「取消」，然后手动关闭那个程序。": "Если вы не знаете, что это, нажмите «Отмена» и закройте программу вручную.",
     "存档初始化完成后会自动打开。": "Откроется автоматически после инициализации сохранения.",
     "官方下载": "Официальное скачивание",
     "官方服务器": "Официальный сервер",
@@ -1510,6 +1632,8 @@ body.in-admin #backHome{display:inline-flex}
     "已崩溃": "Аварийно завершился",
     "已是最新": "Последняя версия",
     "已登录": "Вход выполнен",
+    "已经空出来了，正在重新启动服务器。": " теперь свободен; перезапускаем сервер.",
+    "已结束进程，但端口": "Процесс завершён, но порт ",
     "已设置": "Задано",
     "已设置好：游戏登录时会连到这台电脑上的服务器。想回官方服务器玩，切回来并重新登录游戏即可。": "Готово: при входе игра подключится к серверу на этом компьютере. Чтобы вернуться на официальный сервер, переключитесь обратно и войдите в игру заново.",
     "已读取": "Прочитано",
@@ -1519,9 +1643,13 @@ body.in-admin #backHome{display:inline-flex}
     "开始前确认这三件事": "Перед началом проверьте эти три пункта",
     "开始游戏": "Начать игру",
     "异常": "Сбой",
+    "强制结束": "Завершить принудительно",
+    "强制结束失败：": "Принудительное завершение не удалось: ",
     "打开管理后台": "Открыть панель управления",
     "找到游戏安装目录下的": "Найдите в каталоге установки игры",
     "抢先体验预览版": "Предварительная версия Early Access",
+    "接管并重启": "Принять и перезапустить",
+    "提供": "Предоставляет",
     "操作": "Действие",
     "操作失败": "Не удалось выполнить действие",
     "日志": "Журнал",
@@ -1544,12 +1672,17 @@ body.in-admin #backHome{display:inline-flex}
     "服务器操作": "Действия с сервером",
     "服务器有部分功能没有运行": "Часть функций сервера не работает",
     "服务器正在启动": "Сервер запускается",
+    "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。": "Сервер работает (запущен извне). Укажите путь к игре ниже, чтобы начать.",
+    "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第": "Сервер работает (запущен извне). Игра подключается к официальному серверу; переключите в шаге",
+    "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。": "Сервер работает (запущен извне). Нажмите «Принять и перезапустить», чтобы панель взяла управление.",
     "服务器状态": "Состояние сервера",
     "服务器运行中": "Сервер работает",
     "服务地址": "Адрес сервиса",
     "未就绪": "Не готово",
     "未登录": "Вход не выполнен",
     "未知": "Неизвестно",
+    "未知原因": "неизвестная причина",
+    "未知进程": "Неизвестный процесс",
     "未设置": "Не задано",
     "未读取": "Не прочитано",
     "本地服务器": "Локальный сервер",
@@ -1581,11 +1714,13 @@ body.in-admin #backHome{display:inline-flex}
     "没有可复制的日志。": "Нет журнала для копирования.",
     "没有警告或错误。": "Предупреждений и ошибок нет.",
     "没能启动游戏：": "Не удалось запустить игру:",
+    "游戏实时连接": "игровое realtime-соединение",
     "游戏已启动，窗口出现可能需要几秒钟。": "Игра запущена, окно может появиться через несколько секунд.",
     "游戏目前会连到官方服务器。想玩本地服务器，请在下方第 3 步切换。": "Сейчас игра подключается к официальному серверу. Чтобы играть на локальном сервере, переключитесь в шаге 3 ниже.",
     "游戏连接到": "Игра подключается к",
     "游戏逻辑": "Игровая логика",
     "游戏逻辑和登录与连接进程的标准输出。": "Стандартный вывод процессов игровой логики, а также входа и подключения.",
+    "游戏逻辑诊断": "диагностика игровой логики",
     "点顶栏「管理后台」：改角色等级/货币/背包、调整每个商店的覆盖价、设置各水域出什么鱼、改钓鱼手感参数、给玩家发邮件、看审计日志。账号是": "Нажмите «Панель управления» в верхней панели: здесь меняются уровень/валюта/рюкзак персонажа, цена переопределения в каждом магазине, рыба в каждом водоёме и параметры ощущения от рыбалки, здесь же отправляют почту игрокам и смотрят журнал аудита. Аккаунт —",
     "照着做就行": "Просто повторяйте",
     "版本与更新": "Версия и обновления",
@@ -1598,20 +1733,26 @@ body.in-admin #backHome{display:inline-flex}
     "现在游戏会连到官方服务器。选「本地服务器」后，重新登录游戏即可连到这台电脑。": "Сейчас игра подключается к официальному серверу. Выберите «Локальный сервер» и войдите в игру заново — она подключится к этому компьютеру.",
     "登录": "Вход",
     "登录与连接": "Вход и подключение",
+    "登录兼容口": "порт совместимого входа",
     "登录后才能改玩家数据、保存设置。不登录也能看总览、商店、参数、水域这些页面，玩家管理会拦着。": "Изменять данные игроков и сохранять настройки можно только после входа. Без входа доступны страницы «Обзор», «Магазин», «Параметры» и «Водоёмы», а «Игроки» будут заблокированы.",
     "登录失败（HTTP ": "Не удалось войти (HTTP ",
+    "登录服务诊断": "диагностика службы входа",
     "的": "из",
     "看看更新了什么": "Посмотреть, что нового",
     "磁盘程序已替换，重启后生效": "Файлы на диске заменены, изменения вступят в силу после перезапуска",
     "稍等几秒，准备好后这里会变成绿色。": "Подождите несколько секунд: когда всё будет готово, здесь станет зелёным.",
     "稍等片刻，状态会自动刷新。": "Подождите немного, статус обновится автоматически.",
+    "端口被占用时服务器起不来。可以点「强制结束」让出端口，但请先确认那个程序不是在用的。": "Пока порт занят, сервер не запустится. Можно нажать «Завершить принудительно», чтобы освободить порт, но сначала убедитесь, что эта программа вам не нужна.",
     "等待检查": "Ожидание проверки",
     "管理后台": "Панель управления",
     "管理后台准备中": "Панель управления готовится",
+    "管理后台和运营配置接口": "веб-панель и API настроек",
     "管理后台没能启动": "Панель управления не запустилась",
     "管理后台登录": "Вход в панель управления",
+    "管理后台诊断": "диагностика панели управления",
     "管理后台里可以直接编辑": "В панели управления можно редактировать напрямую",
     "组件": "Компонент",
+    "结束进程失败": "Не удалось завершить процесс",
     "自动重启": "Автоматический перезапуск",
     "自己编译的版本没有构建时间戳，跳过更新检测，不影响使用。": "У собранной вручную версии нет отметки времени сборки, проверка обновлений пропускается; на работу это не влияет.",
     "获取失败": "Не удалось получить",
@@ -1621,6 +1762,7 @@ body.in-admin #backHome{display:inline-flex}
     "角色数据都在本目录的": "Данные персонажа хранятся в этом каталоге, в файле",
     "让游戏连到本地服务器": "Подключение игры к локальному серверу",
     "诊断与日志": "Диагностика и журналы",
+    "该进程": "этот процесс",
     "请先填写 rf4_x64.exe 的完整路径。": "Сначала укажите полный путь к rf4_x64.exe.",
     "读不到": "Не удалось прочитать",
     "读不到当前设置。选一个选项即可，切换后需要重新登录游戏。": "Не удалось прочитать текущие настройки. Достаточно выбрать вариант; после переключения нужно заново войти в игру.",
@@ -1637,8 +1779,10 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "Журнал работы",
     "返回首页": "На главную",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "Остался один шаг: укажите ниже расположение игры, и её можно будет запускать прямо отсюда.",
+    "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "Эта программа сейчас работает. Принудительное завершение мгновенно прервёт её, и несохранённые данные могут потеряться.",
     "这个组件还没有输出。": "У этого компонента пока нет вывода.",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "Эти числа — статистика только для чтения из базы сервера, она обновляется вместе со статусом каждые 30 секунд; чтобы изменить содержимое, откройте панель управления.",
+    "这些端口被别的程序占着": "Эти порты заняты другими программами",
     "进程还没起来，稍等几秒。": "Процесс ещё не запущен, подождите несколько секунд.",
     "连不上": "Нет соединения",
     "连不上管理后台": "Нет соединения с панелью управления",
@@ -1653,6 +1797,7 @@ body.in-admin #backHome{display:inline-flex}
     "重启": "Перезапустить",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "Перезапуск временно остановит сервис, игроки в игре будут отключены. Перезапустить?",
     "重启服务器": "Перезапустить сервер",
+    "重新检测": "Проверить снова",
     "重试": "Повторить",
     "重试中": "Повторная попытка",
     "钓鱼、背包、任务等玩法都在这里计算": "Рыбалка, рюкзак, задания и другие механики рассчитываются здесь",
@@ -1665,6 +1810,7 @@ body.in-admin #backHome{display:inline-flex}
     "！": "!",
     "（": "(",
     "）": ")",
+    "）来让出端口": ") чтобы освободить порт ",
     "，": ",",
     "，复制这个文件就是完整备份；换版本前先备份它。": ", копия этого файла и есть полная резервная копия; перед сменой версии сделайте её заранее.",
     "，密码在": ", пароль — в",
@@ -1706,7 +1852,14 @@ body.in-admin #backHome{display:inline-flex}
     ["^(.+?) 件 · 档案 (.+)$", {"en": "{0} items · profiles {1}", "fr": "{0} éléments · profils {1}", "ja": "{0} 件 · プロフィール {1}", "ru": "{0} шт · профилей: {1}"}],
     ["^你正在使用最新版本。 检查于 (.+)$", {"en": "You are using the latest version. Checked {0}", "fr": "Vous utilisez la dernière version. Vérifié {0}", "ja": "最新バージョンを使用しています。確認日時: {0}", "ru": "Установлена последняя версия. Проверено: {0}"}],
     ["^更新服务已连接。 检查于 (.+)$", {"en": "Update server connected. Checked {0}", "fr": "Serveur de mise à jour connecté. Vérifié {0}", "ja": "更新サーバーに接続しました。確認日時: {0}", "ru": "Сервер обновлений подключён. Проверено: {0}"}],
-    ["^有新的(.+?)可以下载；当前版本也可以继续使用。 检查于 (.+)$", {"en": "A new {0} is available; you can keep using the current version. Checked {1}", "fr": "Une nouvelle {0} est disponible ; vous pouvez continuer à utiliser la version actuelle. Vérifié {1}", "ja": "新しい{0}をダウンロードできます。現在のバージョンも引き続き利用できます。確認日時: {1}", "ru": "Доступен новый {0}; текущую версию можно использовать дальше. Проверено: {1}"}]
+    ["^有新的(.+?)可以下载；当前版本也可以继续使用。 检查于 (.+)$", {"en": "A new {0} is available; you can keep using the current version. Checked {1}", "fr": "Une nouvelle {0} est disponible ; vous pouvez continuer à utiliser la version actuelle. Vérifié {1}", "ja": "新しい{0}をダウンロードできます。現在のバージョンも引き続き利用できます。確認日時: {1}", "ru": "Доступен новый {0}; текущую версию можно использовать дальше. Проверено: {1}"}],
+    ["^(.+?) 被 (.+?)（PID (.+?)）占用$", {"en": "{0} is being used by {1} (PID {2})", "fr": "{0} est utilisé par {1} (PID {2})", "ja": "{0} は {1}（PID {2}）が使用中です", "ru": "{0} занят процессом {1} (PID {2})"}],
+    ["^(.+?)没能在预期时间内就绪（端口 (.+?)）。系统返回：(.+)$", {"en": "{0} did not become ready in time (port {1}). System said: {2}", "fr": "{0} n'a pas démarré à temps (port {1}). Réponse du système : {2}", "ja": "{0} が時間内に準備完了しませんでした（ポート {1}）。システムの応答: {2}", "ru": "{0} не запустился вовремя (порт {1}). Система сообщила: {2}"}],
+    ["^(.+?)没能在预期时间内就绪（端口 (.+?)）。$", {"en": "{0} did not become ready in time (port {1}).", "fr": "{0} n'a pas démarré à temps (port {1}).", "ja": "{0} が時間内に準備完了しませんでした（ポート {1}）。", "ru": "{0} не запустился вовремя (порт {1})."}],
+    ["^(.+?)没能在预期时间内就绪。系统返回：(.+)$", {"en": "{0} did not become ready in time. System said: {1}", "fr": "{0} n'a pas démarré à temps. Réponse du système : {1}", "ja": "{0} が時間内に準備完了しませんでした。システムの応答: {1}", "ru": "{0} не запустился вовремя. Система сообщила: {1}"}],
+    ["^(.+?)没能在预期时间内就绪。$", {"en": "{0} did not become ready in time.", "fr": "{0} n'a pas démarré à temps.", "ja": "{0} が時間内に準備完了しませんでした。", "ru": "{0} не запустился вовремя."}],
+    ["^(.+?)缺少可执行文件，请确认服务端发布包已完整解压到启动器同目录。$", {"en": "{0}: executable missing. Make sure the server release package is fully extracted next to the launcher.", "fr": "{0} : exécutable manquant. Vérifiez que le paquet du serveur est bien extrait à côté du lanceur.", "ja": "{0} の実行ファイルが見つかりません。サーバーパッケージがランチャーと同じ場所に展開されているか確認してください。", "ru": "{0}: отсутствует исполняемый файл. Убедитесь, что пакет сервера полностью распакован рядом с лаунчером."}],
+    ["^(.+?)启动失败：(.+)$", {"en": "{0} failed to start: {1}", "fr": "{0} n'a pas pu démarrer : {1}", "ja": "{0} の起動に失敗しました: {1}", "ru": "{0} не удалось запустить: {1}"}]
   ];
   var lang = Object.prototype.hasOwnProperty.call(CHAIN, window.RF4_LANG) ? window.RF4_LANG : "zh";
   if (lang === "zh") {
@@ -1895,13 +2048,42 @@ async function refresh(){
 function serverState(st){
   const procs = (st && st.procs) || [];
   if(!st) return {tone:"bad", key:"offline"};
-  if(!procs.length) return {tone:"busy", key:"init"};
+  // 没有受管进程时先别急着说「准备中/已停止」：服务端可能是由
+  // 一键启动服务端.cmd、或上一次的 launcher 启动的——它们在跑、在服务玩家，
+  // 只是不在当前 supervisor 的记录里。只看 procs 会让面板对着一个正常运行的
+  // 服务器显示「服务器已停止」并劝用户再启动一次。
+  const live = externalServers(st);
+  if(!procs.length){
+    if(live.length) return {tone:"ok", key:"external", procs:[], external:live};
+    return {tone:"busy", key:"init"};
+  }
   const states = procs.map(p => p.state);
   if(states.every(s => s === "running")) return {tone:"ok", key:"running", procs};
   if(states.some(s => s === "failed")) return {tone:"bad", key:"failed", procs};
   if(states.some(s => s === "starting" || s === "backoff")) return {tone:"busy", key:"starting", procs};
-  if(states.every(s => s === "stopped")) return {tone:"idle", key:"stopped", procs};
+  // 全部 stopped 但端口上确有其事：同样是「没接管，但活着」。
+  if(states.every(s => s === "stopped")){
+    if(live.length) return {tone:"ok", key:"external", procs, external:live};
+    return {tone:"idle", key:"stopped", procs};
+  }
   return {tone:"warn", key:"partial", procs};
+}
+
+// externalServers 找出「占着端口、但不归当前 supervisor 管」的本发布包服务端。
+// 依据是后端已经判定过的 self 标记（它比对可执行文件路径，不依赖 PID 归属）。
+function externalServers(st){
+  const ports = (st && st.ports) || [];
+  const seen = new Set();
+  const out = [];
+  for(const p of ports){
+    if(!p || !p.occupied || !p.self) continue;
+    const name = p.occupied.name || "";
+    if(!/^(gateway|gameserver|admin)\.exe$/i.test(name)) continue;
+    if(seen.has(p.occupied.pid)) continue;
+    seen.add(p.occupied.pid);
+    out.push(p.occupied);
+  }
+  return out;
 }
 
 function humanUptime(s){
@@ -1920,9 +2102,8 @@ function renderStatus(st){
   renderHero(st);
   renderSteps(st);
   renderWorkbench(st);
-  const err = document.getElementById("lastError");
-  if(st.last_error){ err.hidden = false; err.querySelector(".grow").textContent = "最近一次出错：" + st.last_error; }
-  else err.hidden = true;
+  renderPorts(st);
+  renderLastError(st);
 }
 
 let lastOverview = null;
@@ -1941,34 +2122,76 @@ function appRowsHTML(){
     '<td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>').join("");
 }
 
+// mergeExternalProcs 把「端口上确实有本发布包服务端、但不在 supervisor 记录里
+// 在运行」的组件标成 external。
+//
+// 为什么需要：服务端可能由 一键启动服务端.cmd、或上一次的 launcher 启动。
+// 它们在跑、在服务玩家，却不归当前 supervisor 管——procs 里对应项是 stopped。
+// 只按 procs 渲染会把它们写成「已停止」，与顶栏的「服务器运行中」自相矛盾。
+//
+// 判据用后端给的自标记（后端比对可执行文件路径，不依赖 PID 归属），
+// 而不是只看 procs 里有没有这个名字：名字一直都有，缺的是「它其实在跑」。
+function mergeExternalProcs(procs, st){
+  const live = new Map();
+  for(const occ of externalServers(st)){
+    const name = String(occ.name || "").replace(/\.exe$/i, "").toLowerCase();
+    if(name) live.set(name, occ);
+  }
+  const out = procs.map(p => {
+    const occ = live.get(String(p.name || "").toLowerCase());
+    // 只有 supervisor 认为它没在跑、而端口上确有本包服务端时，才改判 external。
+    // 已经在 running 的保持不变（supervisor 更清楚它的启动时刻）。
+    if(occ && p.state === "stopped"){
+      return {...p, state:"external", pid:occ.pid};
+    }
+    return p;
+  });
+  const have = new Set(out.map(p => String(p.name || "").toLowerCase()));
+  for(const [name, occ] of live){
+    if(have.has(name)) continue;
+    out.push({name, state:"external", pid:occ.pid, restarts:0, uptime_s:0});
+  }
+  // 保持稳定的展示顺序：游戏逻辑 → 登录与连接 → 管理后台，其余按名字。
+  const order = {gameserver:0, gateway:1, admin:2};
+  out.sort((a, b) => (order[a.name] ?? 9) - (order[b.name] ?? 9) || String(a.name).localeCompare(String(b.name)));
+  return out;
+}
+
 function renderWorkbench(st){
   lastStatus = st;
   const body = document.getElementById("wkBody");
   const sum = document.getElementById("wkSummary");
   if(!body || !sum) return;
   const procs = (st && st.procs) || [];
+  // 服务端可能由外部启动（cmd 脚本、上一次的 launcher）：它们在跑、在占端口，
+  // 却不在当前 supervisor 的 procs 里。只渲染 procs 会让工作台把这些组件写成
+  // 「已停止」，与顶栏「服务器运行中」直接矛盾，用户会以为服务没起来。
+  // mergeExternalProcs 把「端口上确有本包服务端」的那些补成 external 行。
+  const rows = mergeExternalProcs(procs, st);
   if(!st){
     sum.className = "pill bad"; sum.textContent = "连不上";
     body.innerHTML = '<tr><td colspan="5" class="muted">读不到进程列表：控制面板和服务器可能都没在跑。</td></tr>';
     delete body.dataset.rendered;
     return;
   }
-  if(!procs.length){
+  if(!rows.length){
     sum.className = "pill warn"; sum.textContent = "准备中";
     body.innerHTML = '<tr><td colspan="5" class="muted">进程还没起来，稍等几秒。</td></tr>';
     delete body.dataset.rendered;
     return;
   }
-  const ok = procs.filter(p => p.state === "running").length;
-  sum.className = "pill " + (ok === procs.length ? "ok" : ok ? "warn" : "bad");
-  sum.textContent = ok === procs.length ? "全部运行中" : ok + "/" + procs.length + " 运行中";
-  const text = {running:"运行中", starting:"启动中", backoff:"重试中", stopping:"停止中", stopped:"已停止", failed:"已崩溃"};
-  const tone = {running:"ok", starting:"busy", backoff:"warn", stopping:"busy", stopped:"idle", failed:"bad"};
+  const ok = rows.filter(p => p.state === "running" || p.state === "external").length;
+  sum.className = "pill " + (ok === rows.length ? "ok" : ok ? "warn" : "bad");
+  sum.textContent = ok === rows.length ? "全部运行中" : ok + "/" + rows.length + " 运行中";
+  const text = {running:"运行中", external:"运行中", starting:"启动中", backoff:"重试中", stopping:"停止中", stopped:"已停止", failed:"已崩溃"};
+  const tone = {running:"ok", external:"ok", starting:"busy", backoff:"warn", stopping:"busy", stopped:"idle", failed:"bad"};
   const focused = body.contains(document.activeElement) && document.activeElement.dataset.op;
-  const html = procs.map(p => {
+  const html = rows.map(p => {
     const label = SERVICE_LABELS[p.name] || p.name;
-    const running = p.state === "running";
-    const sub = p.name + (p.pid ? " · pid " + p.pid : "");
+    // 外部托管的服务端同样是「在跑」：重启/停止按钮对它有意义（会接管并重启），
+    // 只是「已运行」时长读不到（supervisor 没有它的启动时刻）。
+    const running = p.state === "running" || p.state === "external";
+    const sub = p.name + (p.pid ? " · pid " + p.pid : "") + (p.state === "external" ? " · 外部启动" : "");
     const action = running ? 'restart' : 'start';
     const ops = NAMES.includes(p.name) ? '<span class="ops">' +
       `<button class="btn ghost sm" data-op="${p.name}-${action}" onclick="act('${action}','${p.name}')">${running ? '重启' : '启动'}</button>` +
@@ -2159,6 +2382,16 @@ function renderHero(st){
       : "一切就绪，可以开始游戏了。已稳定运行 " + humanUptime(up) + "。";
     primary.textContent = "开始游戏";
     primary.disabled = !hasPath || primary.dataset.busy === "1";
+  }else if(s.key === "external"){
+    // 服务端在跑，但不是本 launcher 拉起的：如实说「在跑」，并说明点这个按钮会接管。
+    // 说成「已停止」会诱导用户再启动一遍，结果撞上自己已经占着的端口。
+    title.textContent = "服务器运行中";
+    text.textContent = !hasPath ? "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。"
+      : !local ? "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第 3 步切换。"
+      : "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。";
+    primary.textContent = "接管并重启";
+    primary.dataset.mode = "restart";
+    primary.disabled = false;
   }else if(s.key === "init"){
     title.textContent = "首次启动，正在准备数据";
     text.textContent = "正在导入游戏资料并初始化存档，通常不超过一分钟。";
@@ -2204,14 +2437,143 @@ function renderSteps(st){
       pill.className = "pill " + pillTone;
     }
   };
-  const serverPill = {running:["运行中","ok"], init:["准备中","warn"], starting:["启动中","warn"], stopped:["已停止","idle"], failed:["异常","bad"], partial:["部分运行","warn"], offline:["连接不上","bad"]}[s.key];
-  set("stepServer", s.key === "running", serverPill[0], serverPill[1]);
+  // external = 服务端在跑但不由本 launcher 托管；对用户而言这仍然是「运行中」。
+  const running = s.key === "running" || s.key === "external";
+  const serverPill = {running:["运行中","ok"], external:["运行中","ok"], init:["准备中","warn"], starting:["启动中","warn"], stopped:["已停止","idle"], failed:["异常","bad"], partial:["部分运行","warn"], offline:["连接不上","bad"]}[s.key];
+  set("stepServer", running, serverPill[0], serverPill[1]);
   const hasPath = !!((st && st.game_path) || document.getElementById("gamePath").value || "").trim();
   set("stepGame", hasPath, hasPath ? "已设置" : "未设置", hasPath ? "ok" : "warn");
   const hostsDone = !!(st && st.hosts === "local");
   set("stepHosts", hostsDone);
-  const done = [s.key === "running", hasPath, hostsDone].filter(Boolean).length;
+  const done = [running, hasPath, hostsDone].filter(Boolean).length;
   document.getElementById("stepsSummary").textContent = st ? (done === 3 ? "全部完成" : `已完成 ${done}/3`) : "状态读取中断";
+}
+
+// 最近一次出错：UI 文案走语言层（前缀本地化），detail 是操作系统原文，逐字保留。
+// 为什么要区分：last_error 里混着 "dial tcp 127.0.0.1:9501: connectex: ..." 这种
+// 系统级错误，翻译它等于伪造信息；但"最近一次出错："这个前缀必须跟着界面语言走。
+//
+// 注意：这里把「前缀」和「正文」分成两个文本节点，而不是拼成一整句。
+// 拼成整句会被 ^最近一次出错：(.+)$ 这条 RAW 规则整条命中——它有意保留捕获组
+// 原文（正文来自服务端，不能改写），于是正文里的中文（服务名）就没机会翻。
+// 拆成两个节点后，正文单独过一遍 tr()，服务名能翻、系统原文仍逐字保留。
+function renderLastError(st){
+  const err = document.getElementById("lastError");
+  if(!err) return;
+  const label = err.querySelector(".grow");
+  if(!label) return;
+  let body = "";
+  if(st && st.last_failure && st.last_failure.kind){
+    body = failureText(st.last_failure);
+  }else if(st && st.last_error){
+    body = st.last_error;
+  }
+  if(!body){
+    err.hidden = true;
+    return;
+  }
+  err.hidden = false;
+  label.innerHTML = "";
+  const prefix = document.createElement("span");
+  prefix.textContent = "最近一次出错：";
+  const text = document.createElement("span");
+  text.textContent = body;
+  label.appendChild(prefix);
+  label.appendChild(text);
+}
+
+// failureText 把结构化失败拼成一句人话。kind 决定用哪句，
+// detail 只在 launch/unknown 时附上（那是唯一对用户有信息量的原文）。
+//
+// 整句一次拼成、不拆段：tr() 只匹配整节点文本，把「登录与连接」这类
+// 服务名留在句子里拼，en/ru/ja/fr 页面就会漏出中文。
+// 对应规则见 tools/panel_en.py 里 ^(.+?)没能在预期时间内就绪… 那几条。
+function failureText(fail){
+  const who = SERVICE_LABELS[fail.process] || fail.process || "服务器";
+  if(fail.kind === "timeout"){
+    const port = fail.port ? "（端口 " + fail.port + "）" : "";
+    return who + "没能在预期时间内就绪" + port + "。" + (fail.detail ? "系统返回：" + fail.detail : "");
+  }
+  if(fail.kind === "missing_exe"){
+    return who + "缺少可执行文件，请确认服务端发布包已完整解压到启动器同目录。";
+  }
+  if(fail.kind === "launch"){
+    return who + "启动失败：" + (fail.detail || "未知原因");
+  }
+  return fail.detail || fail.kind;
+}
+
+// ---- 端口占用 ----
+// 只渲染「被外部进程占着」的端口：自己占自己的端口是正常的，
+// 把 8 个端口全列出来只会让用户以为处处都在出错。
+function conflictedPorts(st){
+  const ports = (st && st.ports) || [];
+  return ports.filter(p => p && p.occupied && !p.self);
+}
+
+function renderPorts(st){
+  const panel = document.getElementById("portPanel");
+  const list = document.getElementById("portList");
+  if(!panel || !list) return;
+  const bad = conflictedPorts(st);
+  if(!bad.length){
+    panel.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  panel.hidden = false;
+  const html = bad.map(p => {
+    const name = p.occupied.name || "未知进程";
+    const pid = p.occupied.pid;
+    const pathHtml = p.occupied.path ? '<div class="mono" title="' + esc(p.occupied.path) + '">' + esc(shortSource(p.occupied.path)) + '</div>' : "";
+    // 整句一次拼好再交给语言层：拆成「被」「（PID」「）占用」几段拼接时，
+    // tr() 只认整节点文本，任何一段留在中文都会让 en/ru/ja/fr 页面漏出汉字。
+    // 这里用规则模式（见 tools/panel_en.py 的 ^(.+?) 被 (.+?)（PID (.+?)）占用$）取译文。
+    const line = (p.label || p.role) + " 被 " + name + "（PID " + pid + "）占用";
+    return '<div class="port-row">' +
+      '<span class="port-name">' + esc(String(p.port)) + '</span>' +
+      '<span class="port-who"><b>' + esc(line) + '</b>' + pathHtml + '</span>' +
+      '<span class="port-actions">' +
+        '<button class="btn danger sm" data-kill="' + esc(String(p.port)) + '-' + esc(String(pid)) + '" onclick="killPort(' + Number(p.port) + ',' + Number(pid) + ',\'' + esc(name).replace(/'/g, "\\'") + '\')">强制结束</button>' +
+        '<button class="btn ghost sm" onclick="act(\'restart\',\'\')">重启服务器</button>' +
+      '</span></div>';
+  }).join("");
+  // 轮询每 2 秒重画一次，用 innerHTML 比对避免抢走用户正在点的按钮焦点。
+  if(list.dataset.rendered !== html){
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.kill : "";
+    list.innerHTML = html;
+    list.dataset.rendered = html;
+    if(focused) list.querySelector('[data-kill="' + focused + '"]')?.focus({preventScroll:true});
+  }
+}
+
+// killPort 强制结束占用端口的进程。确认文案里带上端口与进程，避免"手滑杀错"。
+// 强制结束是不可撤销操作，所以必须经过用户明确确认，并且确认框里写清后果。
+async function killPort(port, pid, name){
+  const who = name || "该进程";
+  const msg = "强制结束 " + who + "（PID " + pid + "）来让出端口 " + port + "？\n\n" +
+    "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。\n" +
+    "如果你不确定它是什么，请点「取消」，然后手动关闭那个程序。";
+  if(!confirm(msg)) return;
+  try{
+    const r = await fetch("/api/port/kill", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({port, pid})
+    });
+    if(!r.ok) throw new Error(await readAPIError(r, "结束进程失败"));
+    const data = await r.json().catch(() => ({}));
+    if(data && data.freed){
+      setGameNotice("端口 " + port + " 已经空出来了，正在重新启动服务器。", "ok");
+      await act("restart", "");
+    }else{
+      setGameNotice("已结束进程，但端口 " + port + " 仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。", "bad");
+      await refresh();
+    }
+  }catch(e){
+    setGameNotice("强制结束失败：" + (e.message || String(e)), "bad");
+    await refresh();
+  }
 }
 
 function openProcessLog(name){
@@ -2434,7 +2796,7 @@ function renderGameConfig(st){
   }
   document.getElementById("gameRegion").textContent = st.game_region || "CN";
   const s = serverState(st);
-  const map = {running:["ok","服务器运行中"], init:["warn","正在准备"], starting:["warn","正在启动"], stopped:["bad","服务器已停止"], failed:["bad","有组件异常"], partial:["warn","部分运行"]};
+  const map = {running:["ok","服务器运行中"], external:["ok","服务器运行中"], init:["warn","正在准备"], starting:["warn","正在启动"], stopped:["bad","服务器已停止"], failed:["bad","有组件异常"], partial:["warn","部分运行"]};
   const [tone, text] = map[s.key] || ["bad","连接中断"];
   setHealth(tone, text);
 }

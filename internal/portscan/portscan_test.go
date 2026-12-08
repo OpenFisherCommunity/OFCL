@@ -174,3 +174,52 @@ func TestKillBlockedReasonUnknownNameStaysAllowed(t *testing.T) {
 		t.Fatalf("进程名读不到时不该拒绝：%s", r)
 	}
 }
+
+// Windows 路径的切分必须与宿主 OS 无关：occ.Path 恒来自 Windows 进程 API，
+// 而 CI 在 Linux runner 上跑这个包。用 filepath 会得到空文件名、整条路径当
+// 文件名两种错误结果，归属判定随之失效。
+func TestWindowsPathHelpersIgnoreHostOS(t *testing.T) {
+	cases := []struct {
+		path string
+		base string
+		dir  string
+	}{
+		{`D:\pkg\bin\gateway.exe`, "gateway.exe", `D:\pkg\bin`},
+		{`D:\gateway.exe`, "gateway.exe", `D:\`},
+		{`C:/pkg/bin/admin.exe`, "admin.exe", `C:/pkg/bin`},
+		{`d:\PKG\BiN\GAMESERVER.EXE`, "GAMESERVER.EXE", `d:\PKG\BiN`},
+		{`\\server\share\bin\seed.exe`, "seed.exe", `\\server\share\bin`},
+		{"gateway.exe", "gateway.exe", ""},
+	}
+	for _, c := range cases {
+		if got := winBase(c.path); got != c.base {
+			t.Errorf("winBase(%q)=%q, want %q", c.path, got, c.base)
+		}
+		if got := winDir(c.path); got != c.dir {
+			t.Errorf("winDir(%q)=%q, want %q", c.path, got, c.dir)
+		}
+	}
+}
+
+// 判定「是否位于服务端目录之下」必须容忍分隔符与大小写差异，
+// 并且不能把 srv1 误判成 srv 的子目录。
+func TestWithinDirUsesWindowsSemantics(t *testing.T) {
+	cases := []struct {
+		dir, parent string
+		want        bool
+	}{
+		{`D:\pkg\bin`, `D:\pkg`, true},
+		{`d:\PKG\bin`, `D:\pkg`, true},       // 大小写不敏感
+		{`D:/pkg/bin`, `D:\pkg`, true},       // 混用分隔符
+		{`D:\pkg`, `D:\pkg`, true},           // 相等
+		{`D:\pkg\bin\`, `D:\pkg`, true},      // 尾部分隔符
+		{`D:\pkg\srv1`, `D:\pkg\srv`, false}, // 前缀相同但不同目录
+		{`D:\other\pkg`, `D:\pkg`, false},    // 不同盘内路径
+		{`D:\pkg2\bin`, `D:\pkg`, false},
+	}
+	for _, c := range cases {
+		if got := withinDir(c.dir, c.parent); got != c.want {
+			t.Errorf("withinDir(%q, %q)=%v, want %v", c.dir, c.parent, got, c.want)
+		}
+	}
+}

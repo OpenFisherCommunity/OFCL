@@ -13,7 +13,6 @@ package portscan
 import (
 	"fmt"
 	"net"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -86,7 +85,7 @@ func classify(occ *Occupant, selfPIDs map[int]bool, serverDir string) Ownership 
 	if serverDir == "" || occ.Path == "" {
 		return OwnerExternal
 	}
-	if !serverExeNames[strings.ToLower(filepath.Base(occ.Path))] {
+	if !serverExeNames[strings.ToLower(winBase(occ.Path))] {
 		return OwnerExternal
 	}
 	// 目录判据必须是「serverDir 本身或它的子目录」而不是「完全相等」：
@@ -96,29 +95,78 @@ func classify(occ *Occupant, selfPIDs map[int]bool, serverDir string) Ownership 
 	//
 	// 用「祖先包含」而不是「任意包含」是为了不放过 D:\other-copy\...\gateway.exe
 	// 这类另一个解压副本：它确实占着当前这套要用的端口，杀掉不影响当前部署。
-	if !withinDir(filepath.Dir(occ.Path), serverDir) {
+	if !withinDir(winDir(occ.Path), serverDir) {
 		return OwnerExternal
 	}
 	return OwnerServer
 }
 
-// withinDir 判断 dir 是否等于 parent 或位于 parent 之下（Windows 语义、大小写不敏感）。
+// winBase 取 Windows 路径的最后一段（文件名）。
+//
+// 不用 filepath.Base 是因为它按宿主 OS 的分隔符切分，而 occ.Path 恒来自
+// Windows 进程 API（QueryFullProcessImageName），与宿主无关。在 Linux 上跑
+// 单元测试时 filepath.Base(`D:\pkg\bin\gateway.exe`) 会把整条串原样返回，
+// 于是归属判定把自家服务端全当成外人——面板就会对着一整套正常运行的
+// gateway/gameserver/admin 报冲突并提供强杀按钮。
+func winBase(p string) string {
+	p = strings.TrimRight(p, `\/`)
+	if p == "" {
+		return ""
+	}
+	if i := strings.LastIndexAny(p, `\/`); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}
+
+// winDir 取 Windows 路径的目录部分。
+func winDir(p string) string {
+	p = strings.TrimRight(p, `\/`)
+	if p == "" {
+		return ""
+	}
+	i := strings.LastIndexAny(p, `\/`)
+	if i < 0 {
+		return ""
+	}
+	// 保留盘符根：`D:\a.exe` 的目录是 `D:\` 而不是 `D:`。
+	if i == len(p)-1 {
+		return p
+	}
+	if i == 2 && p[1] == ':' {
+		return p[:3]
+	}
+	return p[:i]
+}
+
+// withinDir 判断 dir 是否等于 parent 或位于 parent 之下。
+//
+// 判据按 Windows 语义：分隔符接受 `\` 与 `/`，大小写不敏感。不直接用
+// filepath.Clean/ToSlash 是因为它们同样按宿主 OS 行事，Linux 上不会把
+// `\` 当分隔符，结果与本包要回答的问题（Windows 上的端口归属）不符。
 func withinDir(dir, parent string) bool {
 	if dir == "" || parent == "" {
 		return false
 	}
 	clean := func(p string) string {
-		return strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
+		p = strings.ReplaceAll(p, `\`, "/")
+		// 折叠重复分隔符与 `.` 段；`..` 保留原样（此处只做逐段比较，不做真实解析）。
+		parts := strings.Split(p, "/")
+		out := make([]string, 0, len(parts))
+		for _, seg := range parts {
+			if seg == "" || seg == "." {
+				continue
+			}
+			out = append(out, strings.ToLower(seg))
+		}
+		return strings.Join(out, "/")
 	}
 	d, p := clean(dir), clean(parent)
 	if d == p {
 		return true
 	}
-	// 补分隔符，避免 /srv1 被当成 /srv 的子目录。
-	if !strings.HasSuffix(p, "/") {
-		p += "/"
-	}
-	return strings.HasPrefix(d, p)
+	// 补分隔符，避免 srv1 被当成 srv 的子目录。
+	return strings.HasPrefix(d, p+"/")
 }
 
 // Scan 把端口清单与当前监听表对成状态列表。

@@ -108,7 +108,8 @@ const (
 
 	tmeLeave = 0x00000002
 
-	spiGetWorkArea = 0x0030
+	spiGetWorkArea          = 0x0030
+	monitorDefaultToNearest = 0x00000002
 
 	cfUnicodeText = 13
 	gmemMoveable  = 0x0042
@@ -336,6 +337,8 @@ var (
 	procSetWindowRgn          = modUser32.NewProc("SetWindowRgn")
 	procSetWindowTextW        = modUser32.NewProc("SetWindowTextW")
 	procSystemParametersInfo  = modUser32.NewProc("SystemParametersInfoW")
+	procMonitorFromWindow     = modUser32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW       = modUser32.NewProc("GetMonitorInfoW")
 	procGetKeyState           = modUser32.NewProc("GetKeyState")
 	procOpenClipboard         = modUser32.NewProc("OpenClipboard")
 	procCloseClipboard        = modUser32.NewProc("CloseClipboard")
@@ -1215,10 +1218,20 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	tabY := d.dip(78)
 	tabH := d.dip(54)
 	tabGap := d.dip(8)
+	modeY := h - d.dip(76)
+	tabAvail := modeY - d.dip(12) - tabY
+	tabNeed := float32(len(l.tabs))*tabH + float32(len(l.tabs)-1)*tabGap
+	if tabAvail > 0 && tabAvail < tabNeed {
+		tabGap = d.dip(4)
+		tabH = (tabAvail - float32(len(l.tabs)-1)*tabGap) / float32(len(l.tabs))
+		if tabH < d.dip(36) {
+			tabH = d.dip(36)
+		}
+	}
 	for i := 0; i < len(l.tabs); i++ {
 		l.tabs[i] = rectF{d.dip(12), tabY + float32(i)*(tabH+tabGap), sbW - d.dip(24), tabH}
 	}
-	l.sidebarMode = rectF{d.dip(16), h - d.dip(76), sbW - d.dip(32), d.dip(22)}
+	l.sidebarMode = rectF{d.dip(16), modeY, sbW - d.dip(32), d.dip(22)}
 	l.sidebarPerm = rectF{d.dip(16), h - d.dip(46), sbW - d.dip(32), d.dip(22)}
 
 	// 顶部栏
@@ -1249,6 +1262,23 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	bodyTop := topH + d.dip(16)
 	footerBtn := h - footH + d.dip(14)
 	btnH := d.dip(38)
+	defaultBodyTop := d.dip(topBarHeight + 16)
+	defaultFooterBtn := d.dip(dialogHeight - footerHeight + 14)
+	contentFactor := float32(1)
+	if footerBtn > bodyTop && defaultFooterBtn > defaultBodyTop &&
+		footerBtn-bodyTop < defaultFooterBtn-defaultBodyTop {
+		contentFactor = (footerBtn - bodyTop) / (defaultFooterBtn - defaultBodyTop)
+	}
+	compactY := func(r rectF) rectF {
+		if contentFactor >= 0.999 || r.H <= 0 || r.Y < bodyTop-0.5 {
+			return r
+		}
+		h := r.H * contentFactor
+		if h < d.scale {
+			h = d.scale
+		}
+		return rectF{r.X, bodyTop + (r.Y-bodyTop)*contentFactor, r.W, h}
+	}
 
 	// ---- Tab 0: 启动台 ----
 	l.heroCard = rectF{contentX, bodyTop, contentW, d.dip(84)}
@@ -1422,6 +1452,65 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	}
 	l.creditsGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
 
+	if contentFactor < 0.999 {
+		l.heroCard = compactY(l.heroCard)
+		l.start = compactY(l.start)
+		for i := range l.stepCircles {
+			l.stepCircles[i] = compactY(l.stepCircles[i])
+			l.stepLabels[i] = compactY(l.stepLabels[i])
+		}
+		l.formCard = compactY(l.formCard)
+		l.serverLabel, l.serverField = compactY(l.serverLabel), compactY(l.serverField)
+		l.accountLabel, l.accountField = compactY(l.accountLabel), compactY(l.accountField)
+		l.passwordLabel, l.passwordField = compactY(l.passwordLabel), compactY(l.passwordField)
+		l.gameLabel, l.gameField = compactY(l.gameLabel), compactY(l.gameField)
+		l.auto, l.note = compactY(l.auto), compactY(l.note)
+		l.statusCard, l.statusTitle, l.statusRow = compactY(l.statusCard), compactY(l.statusTitle), compactY(l.statusRow)
+		l.statusDivider, l.statusDivider2 = compactY(l.statusDivider), compactY(l.statusDivider2)
+		for i := range l.statusLabels {
+			l.statusLabels[i] = compactY(l.statusLabels[i])
+			l.statusValues[i] = compactY(l.statusValues[i])
+		}
+		for i := range l.statusServices {
+			l.statusServices[i] = compactY(l.statusServices[i])
+		}
+		l.goServer, l.openSource = compactY(l.goServer), compactY(l.openSource)
+
+		l.serverHeaderCard = compactY(l.serverHeaderCard)
+		l.serverStart, l.serverStop, l.serverRestart = compactY(l.serverStart), compactY(l.serverStop), compactY(l.serverRestart)
+		for i := range l.compCards {
+			l.compCards[i] = compactY(l.compCards[i])
+			l.compPrimary[i] = compactY(l.compPrimary[i])
+			l.compRestart[i] = compactY(l.compRestart[i])
+		}
+		l.openAdmin, l.openLauncher = compactY(l.openAdmin), compactY(l.openLauncher)
+		l.serverNoteRect = compactY(l.serverNoteRect)
+
+		l.diagSummaryCard = compactY(l.diagSummaryCard)
+		for i := range l.diagRows {
+			l.diagRows[i] = compactY(l.diagRows[i])
+		}
+
+		for i := range l.restoreCards {
+			l.restoreCards[i] = compactY(l.restoreCards[i])
+		}
+
+		l.themeHeaderCard = compactY(l.themeHeaderCard)
+		for i := range l.themePresets {
+			l.themePresets[i] = compactY(l.themePresets[i])
+		}
+		l.themeAccentCard = compactY(l.themeAccentCard)
+		for i := range l.accentSwatches {
+			l.accentSwatches[i] = compactY(l.accentSwatches[i])
+		}
+		l.accentCustomBtn = compactY(l.accentCustomBtn)
+		l.themePreviewCard = compactY(l.themePreviewCard)
+
+		for i := range l.accountCards {
+			l.accountCards[i] = compactY(l.accountCards[i])
+		}
+	}
+
 	return l
 }
 
@@ -1434,7 +1523,10 @@ func (d *joinDialog) currentLayout() dialogLayout {
 }
 
 func (d *joinDialog) hitTarget(x, y float32) int {
-	l := d.currentLayout()
+	return d.hitTargetInLayout(d.currentLayout(), x, y)
+}
+
+func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 	// 语言弹出菜单展开时优先截取点击，防止穿透到下层控件。
 	if d.langMenuOpen {
 		for i := 0; i < len(l.langOptions); i++ {
@@ -1558,6 +1650,10 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		case l.accountGoLaunch.contains(x, y):
 			return targetAccountGoLaunch
 		}
+	case tabCredits:
+		if l.creditsGoLaunch.contains(x, y) {
+			return targetAccountGoLaunch
+		}
 	default: // tabLaunch
 		switch {
 		case l.start.contains(x, y):
@@ -1597,6 +1693,13 @@ type minMaxInfo struct {
 }
 
 type winPoint struct{ X, Y int32 }
+
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor winRect
+	RcWork    winRect
+	DwFlags   uint32
+}
 
 type paintStruct struct {
 	Hdc         uintptr
@@ -1664,6 +1767,47 @@ func windowDPI(hwnd uintptr) float32 {
 		}
 	}
 	return 1
+}
+
+// windowWorkArea 返回窗口所在显示器的工作区；取不到时退回主显示器工作区。
+func windowWorkArea(hwnd uintptr) (winRect, bool) {
+	if hwnd != 0 {
+		monitor, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+		if monitor != 0 {
+			mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+			if ok, _, _ := procGetMonitorInfoW.Call(monitor, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+				return mi.RcWork, true
+			}
+		}
+	}
+	var work winRect
+	if ok, _, _ := procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&work)), 0); ok != 0 {
+		return work, true
+	}
+	return winRect{}, false
+}
+
+// fitMinTrackToWorkArea 将用户可拖出的最小窗口限制在显示器工作区内。
+// 内容本身会按高度压缩；如果不封顶，125%/150% 缩放的 1366×768 屏幕会得到
+// 比工作区还高的最小窗口，底部按钮永远无法完整显示。
+func fitMinTrackToWorkArea(minW, minH, workW, workH, margin int32) (int32, int32) {
+	if workW > 0 && workH > 0 {
+		maxW := workW - margin*2
+		maxH := workH - margin*2
+		if maxW > 0 && minW > maxW {
+			minW = maxW
+		}
+		if maxH > 0 && minH > maxH {
+			minH = maxH
+		}
+	}
+	if minW < 1 {
+		minW = 1
+	}
+	if minH < 1 {
+		minH = 1
+	}
+	return minW, minH
 }
 
 func loadAppIcon(inst uintptr, w, h int32) windows.Handle {
@@ -1821,9 +1965,8 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	// 居中到工作区
 	w := int32(d.dip(dialogWidth))
 	hh := int32(d.dip(prefH))
-	var work winRect
-	procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&work)), 0)
-	if work.Right <= work.Left || work.Bottom <= work.Top {
+	work, ok := windowWorkArea(h)
+	if !ok || work.Right <= work.Left || work.Bottom <= work.Top {
 		work = winRect{0, 0, 1920, 1080}
 	}
 	// 高 DPI 小屏（如 1366×768@125%）要保证整窗落在工作区内，否则底部按钮会跑到屏幕外。
@@ -2912,11 +3055,14 @@ func (d *joinDialog) setFieldText(idx int, text string) {
 func (d *joinDialog) resizeHit(x, y int32) uintptr {
 	var rc winRect
 	procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
-	w, h := rc.Right, rc.Bottom
+	return resizeHitForClient(rc.Right, rc.Bottom, x, y, int32(d.dip(6)))
+}
+
+// resizeHitForClient 是 resizeHit 的纯几何核心，生产路径与测试共用。
+func resizeHitForClient(w, h, x, y, margin int32) uintptr {
 	if w <= 0 || h <= 0 {
 		return 0
 	}
-	margin := int32(d.dip(6))
 	if margin < 3 {
 		margin = 3
 	}
@@ -3294,8 +3440,14 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		// 与表单卡片互相压叠。上限交给系统（不干预）。
 		mmi := (*minMaxInfo)(ptrFromUintptr(lparam))
 		if mmi != nil {
-			mmi.PtMinTrackSize.X = int32(d.dip(minDialogWidth))
-			mmi.PtMinTrackSize.Y = int32(d.dip(minDialogHeight))
+			minW := int32(d.dip(minDialogWidth))
+			minH := int32(d.dip(minDialogHeight))
+			if work, ok := windowWorkArea(d.hwnd); ok {
+				minW, minH = fitMinTrackToWorkArea(minW, minH,
+					work.Right-work.Left, work.Bottom-work.Top, int32(d.dip(8)))
+			}
+			mmi.PtMinTrackSize.X = minW
+			mmi.PtMinTrackSize.Y = minH
 		}
 		return 0
 
@@ -3876,6 +4028,11 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 
 		tx := r.X + d.dip(36)
 		tw := r.W - d.dip(44) - badgeW
+		if r.H < d.dip(50) {
+			g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
+				rectF{tx, r.Y + (r.H-d.dip(20))/2, tw, d.dip(20)}, false)
+			continue
+		}
 		g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
 			rectF{tx, r.Y + d.dip(8), tw, d.dip(20)}, false)
 		g.textRect(d.fitText(g, fs.small, joinText(it.sub), tw), fs.small, colHint,

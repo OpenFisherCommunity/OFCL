@@ -52,33 +52,6 @@ func TestLayoutFitsAtMinimumSize(t *testing.T) {
 func TestResizeHitEdgesOnly(t *testing.T) {
 	const w, h = 1000, 740
 
-	// 与 resizeHit 内部的几何判定保持一致（hwnd 无关的那部分）。
-	hit := func(x, y int32, margin int32) uintptr {
-		left := x < margin
-		right := x >= w-margin
-		top := y < margin
-		bottom := y >= h-margin
-		switch {
-		case top && left:
-			return htTopLeft
-		case top && right:
-			return htTopRight
-		case bottom && left:
-			return htBottomLeft
-		case bottom && right:
-			return htBottomRight
-		case left:
-			return htLeft
-		case right:
-			return htRight
-		case top:
-			return htTop
-		case bottom:
-			return htBottom
-		}
-		return 0
-	}
-
 	cases := []struct {
 		name string
 		x, y int32
@@ -96,8 +69,54 @@ func TestResizeHitEdgesOnly(t *testing.T) {
 		{"顶部栏按钮区", w / 2, 20, 0},
 	}
 	for _, c := range cases {
-		if got := hit(c.x, c.y, 6); got != c.want {
+		if got := resizeHitForClient(w, h, c.x, c.y, 6); got != c.want {
 			t.Errorf("%s (%d,%d): got=%d want=%d", c.name, c.x, c.y, got, c.want)
+		}
+	}
+}
+
+func TestFitMinTrackToWorkArea(t *testing.T) {
+	gotW, gotH := fitMinTrackToWorkArea(1410, 930, 1366, 728, 10)
+	if gotW != 1346 || gotH != 708 {
+		t.Fatalf("工作区封顶=(%d,%d), want (1346,708)", gotW, gotH)
+	}
+	gotW, gotH = fitMinTrackToWorkArea(900, 600, 1920, 1080, 10)
+	if gotW != 900 || gotH != 600 {
+		t.Fatalf("大于工作区时不应放大最小尺寸: (%d,%d)", gotW, gotH)
+	}
+}
+
+// 高 DPI 小屏下，最小窗口必须落在工作区内，主体卡片也不能压到页脚。
+func TestCompactLayoutFitsHighDPIWorkArea(t *testing.T) {
+	for _, scale := range []float32{1.25, 1.5} {
+		d := &joinDialog{scale: scale}
+		d.corner = d.dip(8)
+		workW, workH := int32(1366), int32(728)
+		w, h := fitMinTrackToWorkArea(
+			int32(d.dip(minDialogWidth)), int32(d.dip(minDialogHeight)),
+			workW, workH, int32(d.dip(8)),
+		)
+		l := d.layout(float32(w), float32(h))
+		footerBtn := float32(h) - d.dip(footerHeight) + d.dip(14)
+
+		bottoms := map[string]float32{
+			"启动台表单":   l.formCard.Y + l.formCard.H,
+			"启动台状态卡":  l.statusCard.Y + l.statusCard.H,
+			"服务端提示卡":  l.serverNoteRect.Y + l.serverNoteRect.H,
+			"诊断最后一行":  l.diagRows[5].Y + l.diagRows[5].H,
+			"还原最后一张卡": l.restoreCards[len(l.restoreCards)-1].Y + l.restoreCards[len(l.restoreCards)-1].H,
+			"主题预览卡":   l.themePreviewCard.Y + l.themePreviewCard.H,
+			"账号最后一张卡": l.accountCards[len(l.accountCards)-1].Y + l.accountCards[len(l.accountCards)-1].H,
+		}
+		for name, bottom := range bottoms {
+			if bottom > footerBtn+0.5 {
+				t.Errorf("scale=%.2f %s底部 %.1f 压到页脚 %.1f", scale, name, bottom, footerBtn)
+			}
+		}
+		lastTab := l.tabs[len(l.tabs)-1]
+		if lastTab.Y+lastTab.H >= l.sidebarMode.Y {
+			t.Errorf("scale=%.2f 最后一个 Tab 与运行状态重叠: tabBottom=%.1f modeTop=%.1f",
+				scale, lastTab.Y+lastTab.H, l.sidebarMode.Y)
 		}
 	}
 }

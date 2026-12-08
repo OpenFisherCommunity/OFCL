@@ -67,6 +67,24 @@ func TestCreditsTabConstants(t *testing.T) {
 	}
 }
 
+func TestCreditsHitTargetsOnlyReturnButton(t *testing.T) {
+	d := &joinDialog{scale: 1, activeTab: tabCredits}
+	d.corner = d.dip(8)
+	l := d.layout(d.dip(dialogWidth), d.dip(dialogHeight))
+
+	btn := l.creditsGoLaunch
+	if got := d.hitTargetInLayout(l, btn.X+btn.W/2, btn.Y+btn.H/2); got != targetAccountGoLaunch {
+		t.Fatalf("贡献者页返回按钮命中=%d, want targetAccountGoLaunch", got)
+	}
+	// 启动台按钮仍保留在布局中，但贡献者页不能命中这些隐藏区域。
+	if got := d.hitTargetInLayout(l, l.start.X+l.start.W/2, l.start.Y+l.start.H/2); got != targetNone {
+		t.Fatalf("贡献者页标题区误命中启动台控件: %d", got)
+	}
+	if got := d.hitTargetInLayout(l, l.creditsGrid.X+20, l.creditsGrid.Y+20); got != targetNone {
+		t.Fatalf("贡献者名单区域误命中其他控件: %d", got)
+	}
+}
+
 // 名单不排名次，且上下两处文案各说一件事、不重复。
 func TestCreditsShowNoRanking(t *testing.T) {
 	if !containsFold(creditsOrderNote, "不分先后") {

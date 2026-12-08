@@ -940,7 +940,7 @@ func TestDialogDrawAllTabsSmoke(t *testing.T) {
 	fs := d.ensureFonts()
 	defer d.freeFonts()
 	t.Cleanup(func() { applyTheme(defaultThemeID, "") })
-	for _, tab := range []int{tabLaunch, tabServer, tabDiagnose, tabRestore, tabTheme, tabAccount} {
+	for _, tab := range []int{tabLaunch, tabServer, tabDiagnose, tabRestore, tabTheme, tabAccount, tabCredits} {
 		d.activeTab = tab
 		d.draw(g, fs, dialogWidth, dialogHeight)
 	}

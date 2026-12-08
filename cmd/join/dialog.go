@@ -27,9 +27,16 @@ import (
 // 窗口本身是无系统边框的 WS_POPUP（圆角 + 阴影），按 DPI 缩放布局。
 
 const (
-	wsPopup      = 0x80000000
-	wsVisible    = 0x10000000
-	csDropShadow = 0x00020000
+	wsPopup       = 0x80000000
+	wsVisible     = 0x10000000
+	wsMinimizeBox = 0x00020000 // WS_MINIMIZEBOX：允许最小化到任务栏
+	wsThickFrame  = 0x00040000 // WS_THICKFRAME：允许拖动边框调整窗口大小
+	csDropShadow  = 0x00020000
+	// CS_HREDRAW|CS_VREDRAW：宽或高变化时让系统重绘整个客户区。
+	// 自绘窗口在尺寸变化后若只重绘新增的条带，标题栏与卡片边缘会留下旧像素；
+	// 与 WM_SIZE 里的整窗 InvalidateRect 配合，拖动缩放/切屏回来都不会有残影。
+	csHredraw = 0x0002
+	csVredraw = 0x0001
 
 	// 普通窗口扩展样式 + 任务栏按钮：不强制置顶，避免遮挡其他应用窗口，同时在任务栏/Alt+Tab 中可见。
 	wsExAppWindow = 0x00040000
@@ -42,6 +49,8 @@ const (
 	wmClose           = 0x0010
 	wmEraseBkgnd      = 0x0014
 	wmSetCursor       = 0x0020
+	wmGetMinMaxInfo   = 0x0024
+	wmNCCalcSize      = 0x0083
 	wmNCHitTest       = 0x0084
 	wmDpiChanged      = 0x02E0
 	wmAppRestoreDone  = 0x8001 // WM_APP+1：后台还原完成
@@ -74,12 +83,21 @@ const (
 	smCySmIcon = 50
 
 	swShow           = 5
+	swMinimize       = 6
 	swpNoZOrder      = 0x0004
 	swpNoActivate    = 0x0010
 	swpNoOwnerZOrder = 0x0200
 
-	htClient  = 1
-	htCaption = 2
+	htClient      = 1
+	htCaption     = 2
+	htLeft        = 10
+	htRight       = 11
+	htTop         = 12
+	htTopLeft     = 13
+	htTopRight    = 14
+	htBottom      = 15
+	htBottomLeft  = 16
+	htBottomRight = 17
 
 	srccopy      = 0x00CC0020
 	idtimerAnim  = 1
@@ -90,7 +108,8 @@ const (
 
 	tmeLeave = 0x00000002
 
-	spiGetWorkArea = 0x0030
+	spiGetWorkArea          = 0x0030
+	monitorDefaultToNearest = 0x00000002
 
 	cfUnicodeText = 13
 	gmemMoveable  = 0x0042
@@ -183,8 +202,12 @@ const (
 	targetAccentCustom    = 60
 	targetThemeReset      = 61
 
+	// 标题栏最小化键与贡献者页。
+	targetMinimize   = 62
+	targetTabCredits = 63
+
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 62
+	targetCount = 64
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -192,12 +215,18 @@ const (
 	tabRestore  = 3
 	tabTheme    = 4
 	tabAccount  = 5
+	tabCredits  = 6
+	tabTotal    = 7
 
 	connModeLocal = 0
 	connModeLAN   = 1
 
 	dialogWidth  = 1120
 	dialogHeight = 740
+
+	// 窗口可拖动调整大小，但不能小到布局互相挤压。
+	minDialogWidth  = 940
+	minDialogHeight = 620
 
 	sidebarWidth = 224
 	topBarHeight = 58
@@ -308,6 +337,8 @@ var (
 	procSetWindowRgn          = modUser32.NewProc("SetWindowRgn")
 	procSetWindowTextW        = modUser32.NewProc("SetWindowTextW")
 	procSystemParametersInfo  = modUser32.NewProc("SystemParametersInfoW")
+	procMonitorFromWindow     = modUser32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW       = modUser32.NewProc("GetMonitorInfoW")
 	procGetKeyState           = modUser32.NewProc("GetKeyState")
 	procOpenClipboard         = modUser32.NewProc("OpenClipboard")
 	procCloseClipboard        = modUser32.NewProc("CloseClipboard")
@@ -893,7 +924,7 @@ type dialogLayout struct {
 	// 左侧边栏
 	sidebar                  rectF
 	badge, title, subtitle   rectF
-	tabs                     [6]rectF
+	tabs                     [tabTotal]rectF
 	sidebarMode, sidebarPerm rectF
 
 	// 顶部栏
@@ -906,6 +937,7 @@ type dialogLayout struct {
 	langMenu      rectF
 	langOptions   [5]rectF
 	close         rectF
+	minimize      rectF
 
 	// 启动台 Tab
 	heroCard                     rectF
@@ -971,6 +1003,12 @@ type dialogLayout struct {
 	accountCards    [4]rectF
 	accountAdmin    rectF
 	accountGoLaunch rectF
+
+	// 贡献者名单 Tab
+	creditsHeader   rectF
+	creditsGrid     rectF
+	creditsNote     rectF
+	creditsGoLaunch rectF
 }
 
 type dialogResult struct {
@@ -1180,10 +1218,20 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	tabY := d.dip(78)
 	tabH := d.dip(54)
 	tabGap := d.dip(8)
+	modeY := h - d.dip(76)
+	tabAvail := modeY - d.dip(12) - tabY
+	tabNeed := float32(len(l.tabs))*tabH + float32(len(l.tabs)-1)*tabGap
+	if tabAvail > 0 && tabAvail < tabNeed {
+		tabGap = d.dip(4)
+		tabH = (tabAvail - float32(len(l.tabs)-1)*tabGap) / float32(len(l.tabs))
+		if tabH < d.dip(36) {
+			tabH = d.dip(36)
+		}
+	}
 	for i := 0; i < len(l.tabs); i++ {
 		l.tabs[i] = rectF{d.dip(12), tabY + float32(i)*(tabH+tabGap), sbW - d.dip(24), tabH}
 	}
-	l.sidebarMode = rectF{d.dip(16), h - d.dip(76), sbW - d.dip(32), d.dip(22)}
+	l.sidebarMode = rectF{d.dip(16), modeY, sbW - d.dip(32), d.dip(22)}
 	l.sidebarPerm = rectF{d.dip(16), h - d.dip(46), sbW - d.dip(32), d.dip(22)}
 
 	// 顶部栏
@@ -1196,7 +1244,8 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.modeLAN = rectF{l.modeSwitch.X + halfMode, l.modeSwitch.Y, l.modeSwitch.W - halfMode, l.modeSwitch.H}
 
 	l.close = rectF{w - d.dip(50), d.dip(14), d.dip(38), d.dip(30)}
-	l.language = rectF{l.close.X - d.dip(10) - d.dip(142), d.dip(14), d.dip(142), d.dip(30)}
+	l.minimize = rectF{l.close.X - d.dip(6) - d.dip(38), d.dip(14), d.dip(38), d.dip(30)}
+	l.language = rectF{l.minimize.X - d.dip(10) - d.dip(142), d.dip(14), d.dip(142), d.dip(30)}
 	menuW := d.dip(172)
 	menuItemH := d.dip(36)
 	l.langMenu = rectF{l.language.X + l.language.W - menuW, l.language.Y + l.language.H + d.dip(6), menuW, d.dip(12) + float32(len(l.langOptions))*menuItemH}
@@ -1213,6 +1262,23 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	bodyTop := topH + d.dip(16)
 	footerBtn := h - footH + d.dip(14)
 	btnH := d.dip(38)
+	defaultBodyTop := d.dip(topBarHeight + 16)
+	defaultFooterBtn := d.dip(dialogHeight - footerHeight + 14)
+	contentFactor := float32(1)
+	if footerBtn > bodyTop && defaultFooterBtn > defaultBodyTop &&
+		footerBtn-bodyTop < defaultFooterBtn-defaultBodyTop {
+		contentFactor = (footerBtn - bodyTop) / (defaultFooterBtn - defaultBodyTop)
+	}
+	compactY := func(r rectF) rectF {
+		if contentFactor >= 0.999 || r.H <= 0 || r.Y < bodyTop-0.5 {
+			return r
+		}
+		h := r.H * contentFactor
+		if h < d.scale {
+			h = d.scale
+		}
+		return rectF{r.X, bodyTop + (r.Y-bodyTop)*contentFactor, r.W, h}
+	}
 
 	// ---- Tab 0: 启动台 ----
 	l.heroCard = rectF{contentX, bodyTop, contentW, d.dip(84)}
@@ -1373,6 +1439,78 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.accountGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
 	l.accountAdmin = rectF{l.accountGoLaunch.X - d.dip(12) - d.dip(146), footerBtn, d.dip(146), btnH}
 
+	// ---- Tab 6: 贡献者名单 ----
+	// 名单用多列网格铺开：47 人单列放不下一页，而自绘窗口没有滚动条机制，
+	// 所以按可用高度算出列数与行数，确保全部名单都能落进网格。
+	l.creditsHeader = rectF{contentX, bodyTop, contentW, d.dip(92)}
+	gridTop := l.creditsHeader.Y + l.creditsHeader.H + d.dip(14)
+	l.creditsNote = rectF{contentX, footerBtn - d.dip(100), contentW, d.dip(92)}
+	gridBottom := l.creditsNote.Y - d.dip(12)
+	l.creditsGrid = rectF{contentX, gridTop, contentW, gridBottom - gridTop}
+	if l.creditsGrid.H < d.dip(80) {
+		l.creditsGrid.H = d.dip(80)
+	}
+	l.creditsGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
+
+	if contentFactor < 0.999 {
+		l.heroCard = compactY(l.heroCard)
+		l.start = compactY(l.start)
+		for i := range l.stepCircles {
+			l.stepCircles[i] = compactY(l.stepCircles[i])
+			l.stepLabels[i] = compactY(l.stepLabels[i])
+		}
+		l.formCard = compactY(l.formCard)
+		l.serverLabel, l.serverField = compactY(l.serverLabel), compactY(l.serverField)
+		l.accountLabel, l.accountField = compactY(l.accountLabel), compactY(l.accountField)
+		l.passwordLabel, l.passwordField = compactY(l.passwordLabel), compactY(l.passwordField)
+		l.gameLabel, l.gameField = compactY(l.gameLabel), compactY(l.gameField)
+		l.auto, l.note = compactY(l.auto), compactY(l.note)
+		l.statusCard, l.statusTitle, l.statusRow = compactY(l.statusCard), compactY(l.statusTitle), compactY(l.statusRow)
+		l.statusDivider, l.statusDivider2 = compactY(l.statusDivider), compactY(l.statusDivider2)
+		for i := range l.statusLabels {
+			l.statusLabels[i] = compactY(l.statusLabels[i])
+			l.statusValues[i] = compactY(l.statusValues[i])
+		}
+		for i := range l.statusServices {
+			l.statusServices[i] = compactY(l.statusServices[i])
+		}
+		l.goServer, l.openSource = compactY(l.goServer), compactY(l.openSource)
+
+		l.serverHeaderCard = compactY(l.serverHeaderCard)
+		l.serverStart, l.serverStop, l.serverRestart = compactY(l.serverStart), compactY(l.serverStop), compactY(l.serverRestart)
+		for i := range l.compCards {
+			l.compCards[i] = compactY(l.compCards[i])
+			l.compPrimary[i] = compactY(l.compPrimary[i])
+			l.compRestart[i] = compactY(l.compRestart[i])
+		}
+		l.openAdmin, l.openLauncher = compactY(l.openAdmin), compactY(l.openLauncher)
+		l.serverNoteRect = compactY(l.serverNoteRect)
+
+		l.diagSummaryCard = compactY(l.diagSummaryCard)
+		for i := range l.diagRows {
+			l.diagRows[i] = compactY(l.diagRows[i])
+		}
+
+		for i := range l.restoreCards {
+			l.restoreCards[i] = compactY(l.restoreCards[i])
+		}
+
+		l.themeHeaderCard = compactY(l.themeHeaderCard)
+		for i := range l.themePresets {
+			l.themePresets[i] = compactY(l.themePresets[i])
+		}
+		l.themeAccentCard = compactY(l.themeAccentCard)
+		for i := range l.accentSwatches {
+			l.accentSwatches[i] = compactY(l.accentSwatches[i])
+		}
+		l.accentCustomBtn = compactY(l.accentCustomBtn)
+		l.themePreviewCard = compactY(l.themePreviewCard)
+
+		for i := range l.accountCards {
+			l.accountCards[i] = compactY(l.accountCards[i])
+		}
+	}
+
 	return l
 }
 
@@ -1385,7 +1523,10 @@ func (d *joinDialog) currentLayout() dialogLayout {
 }
 
 func (d *joinDialog) hitTarget(x, y float32) int {
-	l := d.currentLayout()
+	return d.hitTargetInLayout(d.currentLayout(), x, y)
+}
+
+func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 	// 语言弹出菜单展开时优先截取点击，防止穿透到下层控件。
 	if d.langMenuOpen {
 		for i := 0; i < len(l.langOptions); i++ {
@@ -1403,6 +1544,8 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 	switch {
 	case l.close.contains(x, y):
 		return targetClose
+	case l.minimize.contains(x, y):
+		return targetMinimize
 	case l.language.contains(x, y):
 		return targetLanguage
 	case l.modeLocal.contains(x, y):
@@ -1423,6 +1566,8 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		return targetTabTheme
 	case l.tabs[tabAccount].contains(x, y):
 		return targetTabAccount
+	case l.tabs[tabCredits].contains(x, y):
+		return targetTabCredits
 	}
 
 	switch d.activeTab {
@@ -1505,6 +1650,10 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		case l.accountGoLaunch.contains(x, y):
 			return targetAccountGoLaunch
 		}
+	case tabCredits:
+		if l.creditsGoLaunch.contains(x, y) {
+			return targetAccountGoLaunch
+		}
 	default: // tabLaunch
 		switch {
 		case l.start.contains(x, y):
@@ -1533,6 +1682,24 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 // ---------------------------------------------------------------------------
 
 type winRect struct{ Left, Top, Right, Bottom int32 }
+
+// minMaxInfo 对应 MINMAXINFO。这里只用 PtMinTrackSize 限制拖动缩小的下限。
+type minMaxInfo struct {
+	PtReserved     winPoint
+	PtMaxSize      winPoint
+	PtMaxPosition  winPoint
+	PtMinTrackSize winPoint
+	PtMaxTrackSize winPoint
+}
+
+type winPoint struct{ X, Y int32 }
+
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor winRect
+	RcWork    winRect
+	DwFlags   uint32
+}
 
 type paintStruct struct {
 	Hdc         uintptr
@@ -1600,6 +1767,47 @@ func windowDPI(hwnd uintptr) float32 {
 		}
 	}
 	return 1
+}
+
+// windowWorkArea 返回窗口所在显示器的工作区；取不到时退回主显示器工作区。
+func windowWorkArea(hwnd uintptr) (winRect, bool) {
+	if hwnd != 0 {
+		monitor, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+		if monitor != 0 {
+			mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+			if ok, _, _ := procGetMonitorInfoW.Call(monitor, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+				return mi.RcWork, true
+			}
+		}
+	}
+	var work winRect
+	if ok, _, _ := procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&work)), 0); ok != 0 {
+		return work, true
+	}
+	return winRect{}, false
+}
+
+// fitMinTrackToWorkArea 将用户可拖出的最小窗口限制在显示器工作区内。
+// 内容本身会按高度压缩；如果不封顶，125%/150% 缩放的 1366×768 屏幕会得到
+// 比工作区还高的最小窗口，底部按钮永远无法完整显示。
+func fitMinTrackToWorkArea(minW, minH, workW, workH, margin int32) (int32, int32) {
+	if workW > 0 && workH > 0 {
+		maxW := workW - margin*2
+		maxH := workH - margin*2
+		if maxW > 0 && minW > maxW {
+			minW = maxW
+		}
+		if maxH > 0 && minH > maxH {
+			minH = maxH
+		}
+	}
+	if minW < 1 {
+		minW = 1
+	}
+	if minH < 1 {
+		minH = 1
+	}
+	return minW, minH
 }
 
 func loadAppIcon(inst uintptr, w, h int32) windows.Handle {
@@ -1708,7 +1916,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	}
 	cursor, _, _ := procLoadCursorW.Call(0, 32512) // IDC_ARROW
 	wc := wndClassExW{
-		Style:         csDropShadow,
+		Style:         csDropShadow | csHredraw | csVredraw,
 		LpfnWndProc:   wndProc,
 		HInstance:     windows.Handle(inst),
 		HIcon:         bigIcon,
@@ -1725,11 +1933,14 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 
 	title, _ := windows.UTF16PtrFromString(joinText(appTitle))
 	prefH := float32(d.preferredHeight())
+	// WS_THICKFRAME 让用户能拖窗口边缘改大小（自绘圆角仍在 WM_NCCALCSIZE 之外生效）；
+	// WS_MINIMIZEBOX 让标题栏的自绘最小化键有对应语义，也让任务栏右键菜单可用。
+	// 两者都要求窗口不是纯 WS_POPUP 的「无边框」语义，因此与 CAPTION 一起给出。
 	h, _, createErr := procCreateWindowExW.Call(
 		dialogExStyle,
 		uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(title)),
-		wsPopup,
+		wsPopup|wsMinimizeBox|wsThickFrame,
 		0, 0, uintptr(dialogWidth), uintptr(prefH),
 		0, 0, inst, 0,
 	)
@@ -1754,9 +1965,8 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	// 居中到工作区
 	w := int32(d.dip(dialogWidth))
 	hh := int32(d.dip(prefH))
-	var work winRect
-	procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&work)), 0)
-	if work.Right <= work.Left || work.Bottom <= work.Top {
+	work, ok := windowWorkArea(h)
+	if !ok || work.Right <= work.Left || work.Bottom <= work.Top {
 		work = winRect{0, 0, 1920, 1080}
 	}
 	// 高 DPI 小屏（如 1366×768@125%）要保证整窗落在工作区内，否则底部按钮会跑到屏幕外。
@@ -1924,8 +2134,8 @@ func (d *joinDialog) targetEnabled(target int) bool {
 		return true
 	}
 	switch target {
-	case targetClose, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
-		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
+	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
+		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount, targetTabCredits,
 		targetTopStatus, targetGoServer, targetAccountGoLaunch:
 		return true
 	case targetServer, targetAccount, targetPassword, targetGame:
@@ -2837,8 +3047,68 @@ func (d *joinDialog) setFieldText(idx int, text string) {
 	d.startAnim()
 }
 
+// resizeHit 判断鼠标是否落在窗口边缘的缩放热区，返回对应的 HT* 值（0 表示不在热区）。
+//
+// 窗口是无系统边框的自绘窗，DefWindowProc 不会自己给出缩放热区，必须在
+// WM_NCHITTEST 里手工返回 HTLEFT/HTBOTTOMRIGHT 等值，系统才会接管拖动改大小。
+// 热区取 6 DIP：太窄用户抓不住，太宽会吃掉顶部栏的按钮点击。
+func (d *joinDialog) resizeHit(x, y int32) uintptr {
+	var rc winRect
+	procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
+	return resizeHitForClient(rc.Right, rc.Bottom, x, y, int32(d.dip(6)))
+}
+
+// resizeHitForClient 是 resizeHit 的纯几何核心，生产路径与测试共用。
+func resizeHitForClient(w, h, x, y, margin int32) uintptr {
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	if margin < 3 {
+		margin = 3
+	}
+	// 窗口太小（例如高 DPI 小屏）时缩窄热区，避免整个窗口都变成缩放区、点不到任何按钮。
+	if w < margin*6 {
+		margin = w / 6
+	}
+	if h < margin*6 {
+		margin = h / 6
+	}
+	if margin < 2 {
+		margin = 2
+	}
+
+	left := x < margin
+	right := x >= w-margin
+	top := y < margin
+	bottom := y >= h-margin
+
+	switch {
+	case top && left:
+		return htTopLeft
+	case top && right:
+		return htTopRight
+	case bottom && left:
+		return htBottomLeft
+	case bottom && right:
+		return htBottomRight
+	case left:
+		return htLeft
+	case right:
+		return htRight
+	case top:
+		return htTop
+	case bottom:
+		return htBottom
+	}
+	return 0
+}
+
 // applyShape 让窗口变成圆角：Win11 交给 DWM（带抗锯齿），老系统退回窗口区域裁剪。
-func (d *joinDialog) applyShape() {
+//
+// 返回 true 表示用 SetWindowRgn 裁剪了窗口形状。窗口一旦被 SetWindowRgn 裁剪，
+// 区域就是静态的：用户拖动边框改大小时区域不会跟着变，右侧/底部会被裁掉。
+// 因此缩放路径上必须重新调用本函数（见 WM_SIZE）。
+func (d *joinDialog) applyShape() bool {
 	const dwmwaWindowCornerPreference = 33
 	pref := uint32(2) // DWMWCP_ROUND
 	status, _, _ := procDwmSetWindowAttribute.Call(d.hwnd,
@@ -2846,16 +3116,21 @@ func (d *joinDialog) applyShape() {
 		uintptr(unsafe.Pointer(&pref)),
 		uintptr(unsafe.Sizeof(pref)))
 	if status == 0 {
-		return
+		return false
 	}
 	var rc winRect
 	procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
+	if rc.Right <= 0 || rc.Bottom <= 0 {
+		return false
+	}
 	rgn, _, _ := procCreateRoundRectRgn.Call(0, 0,
 		uintptr(rc.Right+1), uintptr(rc.Bottom+1),
 		uintptr(int32(2*d.corner)), uintptr(int32(2*d.corner)))
 	if rgn != 0 {
 		procSetWindowRgn.Call(d.hwnd, rgn, 1)
+		return true
 	}
+	return false
 }
 
 // ---------------------------------------------------------------------------
@@ -2864,12 +3139,30 @@ func (d *joinDialog) applyShape() {
 
 func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 	switch msg {
+	case wmNCCalcSize:
+		// 客户区占满整个窗口，系统不要替我们留标题栏/边框。
+		//
+		// 为了让用户能拖边框改大小，窗口带了 WS_THICKFRAME；而 DefWindowProc 遇到
+		// 带边框样式会按原生非客户区扣掉一圈，于是自绘内容会被挤小、四角圆角处
+		// 露出一条系统边框，视觉上就是「自绘窗口外面套了个系统窗口」。
+		//
+		// 这里必须「原样返回 0」：进入本消息时 rgrc[0] 已经是本次改变后的新窗口矩形，
+		// 不动它就是「客户区=整窗」。不能把 rgrc[0] 赋成 rgrc[1]——rgrc[1] 是改变
+		// 之前的旧窗口矩形，拖大窗口时那样写会让客户区停在旧尺寸，新露出的边缘由
+		// 系统原生绘制，表现为拖动时边缘闪烁、切到别的窗口再切回来时整块不刷新。
+		return 0
+
 	case wmNCHitTest:
 		x := int32(int16(lparam & 0xFFFF))
 		y := int32(int16((lparam >> 16) & 0xFFFF))
 		var pt struct{ X, Y int32 }
 		pt.X, pt.Y = x, y
 		procScreenToClient.Call(d.hwnd, uintptr(unsafe.Pointer(&pt)))
+
+		// 边框优先：缩放手柄必须盖过标题栏拖动，否则贴边时抓不到。
+		if hit := d.resizeHit(int32(pt.X), int32(pt.Y)); hit != 0 {
+			return hit
+		}
 		if d.langMenuOpen || d.hitTarget(float32(pt.X), float32(pt.Y)) != targetNone {
 			return htClient
 		}
@@ -3019,6 +3312,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		switch tr {
 		case targetClose:
 			procDestroyWindow.Call(d.hwnd)
+		case targetMinimize:
+			// SC_MINIMIZE 交给系统：它负责还原动画、任务栏状态与后续恢复。
+			procShowWindow.Call(d.hwnd, swMinimize)
 		default:
 			if d.targetEnabled(tr) {
 				d.pressBtn = tr
@@ -3066,6 +3362,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					d.switchTab(tabTheme)
 				case targetTabAccount:
 					d.switchTab(tabAccount)
+				case targetTabCredits:
+					d.switchTab(tabCredits)
 				case targetThemePreset0, targetThemePreset1, targetThemePreset2, targetThemePreset3, targetThemePreset4, targetThemePreset5:
 					idx := btn - targetThemePreset0
 					if idx >= 0 && idx < len(builtinThemes) {
@@ -3135,6 +3433,32 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			}
 			procInvalidateRect.Call(d.hwnd, 0, 0)
 		}
+		return 0
+
+	case wmGetMinMaxInfo:
+		// 限制最小尺寸：布局在 1120x740 下按 DIP 排布，缩得太小会让页脚按钮
+		// 与表单卡片互相压叠。上限交给系统（不干预）。
+		mmi := (*minMaxInfo)(ptrFromUintptr(lparam))
+		if mmi != nil {
+			minW := int32(d.dip(minDialogWidth))
+			minH := int32(d.dip(minDialogHeight))
+			if work, ok := windowWorkArea(d.hwnd); ok {
+				minW, minH = fitMinTrackToWorkArea(minW, minH,
+					work.Right-work.Left, work.Bottom-work.Top, int32(d.dip(8)))
+			}
+			mmi.PtMinTrackSize.X = minW
+			mmi.PtMinTrackSize.Y = minH
+		}
+		return 0
+
+	case wmSize:
+		// 拖动缩放、从最小化还原、切回屏幕都会走到这里。
+		//
+		// 老系统上圆角是靠 SetWindowRgn 裁剪窗口实现的，而区域是静态的：
+		// 窗口变大后区域仍是旧尺寸，右侧与底部会被裁掉不显示。所以每次尺寸变化
+		// 都要按新客户区重算一次形状。Win11 上 applyShape 走 DWM，不产生区域。
+		d.applyShape()
+		procInvalidateRect.Call(d.hwnd, 0, 0)
 		return 0
 
 	case wmCaptureChanged:
@@ -3537,6 +3861,8 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 		d.drawThemeTab(g, fs, l, w, h)
 	case tabAccount:
 		d.drawAccountTab(g, fs, l, w, h)
+	case tabCredits:
+		d.drawCreditsTab(g, fs, l, w, h)
 	default:
 		d.drawLaunchTab(g, fs, l, w, h)
 	}
@@ -3549,7 +3875,7 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 }
 
 func (d *joinDialog) switchTab(tab int) {
-	if tab < tabLaunch || tab > tabAccount {
+	if tab < tabLaunch || tab >= tabTotal {
 		return
 	}
 	d.langMenuOpen = false
@@ -3604,6 +3930,14 @@ func (d *joinDialog) drawTabIcon(g *gfx, idx int, cx, cy float32, color uint32) 
 		r := d.dip(3)
 		g.strokeRound(rectF{cx - r, cy - d.dip(5.5), r * 2, r * 2}, r, color, w)
 		g.strokeRound(rectF{cx - d.dip(5.5), cy + d.dip(1), d.dip(11), d.dip(5)}, d.dip(2.5), color, w)
+	case tabCredits: // 贡献者：三颗星的奖章轮廓
+		starY := cy - d.dip(1.5)
+		for i := -1; i <= 1; i++ {
+			sx := cx + float32(i)*d.dip(4.6)
+			g.line(sx, starY-d.dip(2.6), sx, starY+d.dip(2.6), color, w)
+			g.line(sx-d.dip(2), starY-d.dip(0.8), sx+d.dip(2), starY-d.dip(0.8), color, w)
+			g.line(sx-d.dip(1.4), starY+d.dip(2.2), sx+d.dip(1.4), starY+d.dip(2.2), color, w)
+		}
 	}
 }
 
@@ -3618,7 +3952,7 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 	g.textRect(d.fitText(g, fs.small, joinText("本地与联机控制台"), l.subtitle.W), fs.small, colTextMuted, l.subtitle, false)
 	g.line(d.dip(14), d.dip(64), sb.W-d.dip(14), d.dip(64), colDivider, d.scale)
 
-	tabItems := [6]struct {
+	tabItems := [tabTotal]struct {
 		target int
 		title  string
 		sub    string
@@ -3629,6 +3963,7 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 		{targetTabRestore, "还原官方配置", "一键还原官方配置"},
 		{targetTabTheme, "主题设置", "配色方案与自定义"},
 		{targetTabAccount, "账号与说明", "账号来源与日志"},
+		{targetTabCredits, "贡献者名单", "致谢开源贡献者"},
 	}
 
 	// 计算诊断问题数与运行中组件数用于胶囊提示。
@@ -3693,6 +4028,11 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 
 		tx := r.X + d.dip(36)
 		tw := r.W - d.dip(44) - badgeW
+		if r.H < d.dip(50) {
+			g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
+				rectF{tx, r.Y + (r.H-d.dip(20))/2, tw, d.dip(20)}, false)
+			continue
+		}
 		g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
 			rectF{tx, r.Y + d.dip(8), tw, d.dip(20)}, false)
 		g.textRect(d.fitText(g, fs.small, joinText(it.sub), tw), fs.small, colHint,
@@ -3727,6 +4067,7 @@ func (d *joinDialog) drawTopBar(g *gfx, fs *fontSet, l dialogLayout, w float32) 
 	d.drawTopStatusPills(g, fs, l)
 
 	d.drawLanguageButton(g, fs, l)
+	d.drawMinimize(g, l.minimize)
 	d.drawClose(g, l.close)
 }
 
@@ -4935,6 +5276,81 @@ func (d *joinDialog) drawCard(g *gfx, r rectF) {
 		d.dip(8), colCardBorder, d.scale)
 }
 
+// drawCreditsTab 画「贡献者名单」页：标题卡片 + 排序说明 + 名单网格 + 致谢文案。
+//
+// 名单按「列优先」铺开（先填满一列再换下一列），保持与数据源一致的顺序，
+// 让每次打开看到的排列都一样。名单不显示序号：这里不排名次。
+func (d *joinDialog) drawCreditsTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	// 标题卡片
+	d.drawCard(g, l.creditsHeader)
+	hx := l.creditsHeader.X + d.dip(20)
+	hw := l.creditsHeader.W - d.dip(40)
+	g.textRect(d.fitText(g, fs.section, joinText("贡献者名单"), hw), fs.section, colText,
+		rectF{hx, l.creditsHeader.Y + d.dip(12), hw, d.dip(22)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(creditsSubtitle), hw),
+		fs.small, colTextMuted, rectF{hx, l.creditsHeader.Y + d.dip(36), hw, d.dip(18)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(creditsOrderNote), hw),
+		fs.small, colInfo, rectF{hx, l.creditsHeader.Y + d.dip(54), hw, d.dip(18)}, false)
+
+	// 名单网格：列优先填充。行高固定，列宽均分。
+	grid := l.creditsGrid
+	rowH := d.dip(22)
+	if rowH <= 0 {
+		rowH = 22
+	}
+	rows := int(grid.H / rowH)
+	if rows < 1 {
+		rows = 1
+	}
+	total := len(projectCredits)
+	cols := (total + rows - 1) / rows
+	if cols < 1 {
+		cols = 1
+	}
+	colW := grid.W / float32(cols)
+	if colW < d.dip(80) {
+		colW = d.dip(80)
+	}
+
+	for i, entry := range projectCredits {
+		col := i / rows
+		row := i % rows
+		if col >= cols {
+			break
+		}
+		x := grid.X + float32(col)*colW
+		y := grid.Y + float32(row)*rowH
+		if y+rowH > grid.Y+grid.H+d.dip(2) {
+			continue
+		}
+		nameW := colW - d.dip(12)
+		if nameW < d.dip(40) {
+			nameW = d.dip(40)
+		}
+		g.textRect(d.fitText(g, fs.small, entry.Login, nameW), fs.small, colText,
+			rectF{x + d.dip(4), y, nameW, rowH}, false)
+	}
+
+	// 致谢文案：说明名单来源、无 git 记录的贡献者与玩家反馈。
+	d.drawCard(g, l.creditsNote)
+	nx := l.creditsNote.X + d.dip(18)
+	nw := l.creditsNote.W - d.dip(36)
+	py := l.creditsNote.Y + d.dip(10)
+	lineH := d.dip(17)
+	for _, line := range wrapByWidth(g, fs.small, joinText(creditsNote), nw, 3) {
+		if py+lineH > l.creditsNote.Y+l.creditsNote.H-d.dip(6) {
+			break
+		}
+		g.textRect(line, fs.small, colTextMuted, rectF{nx, py, nw, lineH}, false)
+		py += lineH
+	}
+	g.textRect(d.fitText(g, fs.small, creditsRepoURL, nw), fs.small, colInfo,
+		rectF{nx, py, nw, lineH}, false)
+
+	d.drawButton(g, fs, l.creditsGoLaunch, joinText("返回启动台"), btnPrimary, false,
+		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
+}
+
 func (d *joinDialog) refreshServerSnapshotAsync() {
 	if d.server == nil || d.statusBusy || d.hwnd == 0 {
 		return
@@ -5369,6 +5785,26 @@ func (d *joinDialog) fitText(g *gfx, font uintptr, text string, width float32) s
 		}
 	}
 	return "…"
+}
+
+// drawMinimize 画 Windows 标题栏样式的最小化键：悬停才出底色，图形是一条横线。
+// 与关闭键同一套语汇（同一尺寸、同一圆角、同一悬停底色强度），避免两种键风格不一。
+func (d *joinDialog) drawMinimize(g *gfx, r rectF) {
+	hover := d.hover[targetMinimize]
+	if hover > 0.01 {
+		fill := uint32(colSecHover)
+		if hover > 0.5 {
+			fill = colCloseHover
+		}
+		if d.pressBtn == targetMinimize {
+			fill = colClosePress
+		}
+		g.fillRound(r, d.dip(4), fill)
+	}
+	color := mixColor(colTextMuted, colText, hover)
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	s := d.dip(4.6)
+	g.line(cx-s, cy, cx+s, cy, color, d.dip(1.2))
 }
 
 // drawClose 画 Windows 标题栏样式的关闭键：悬停/按下才出现底色，图形是两条线。

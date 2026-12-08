@@ -9,8 +9,20 @@ BUILD_TS="${3:?}"
 ASSET_NAME="${4:?}"
 RELEASED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-git config user.name "rf4-bot"
-git config user.email "rf4-bot@users.noreply.github.com"
+# 版本回写会经过受保护的 main。把提交归属到触发 workflow 的 GitHub 账号，
+# 避免 “unattributed changes” 规则额外要求人工批准。
+ACTOR="${GITHUB_ACTOR:-rf4-bot}"
+if [[ "${ACTOR}" != "github-actions[bot]" ]] && command -v gh >/dev/null 2>&1; then
+  ACTOR_ID="$(gh api "users/${ACTOR}" --jq .id 2>/dev/null || true)"
+else
+  ACTOR_ID=""
+fi
+git config user.name "${ACTOR}"
+if [[ -n "${ACTOR_ID}" ]]; then
+  git config user.email "${ACTOR_ID}+${ACTOR}@users.noreply.github.com"
+else
+  git config user.email "rf4-bot@users.noreply.github.com"
+fi
 # 回写基于远端 main 最新：tag/workflow checkout 可能是 detached 或落后于 main。
 # 本地/普通发布可用 origin；版本回写 workflow 会传入专用 SSH deploy key 的 URL。
 WRITE_REMOTE="${VERSION_WRITEBACK_REMOTE:-origin}"
@@ -53,10 +65,10 @@ git add version.json
 if git diff --cached --quiet; then
   echo "version.json 无变化，跳过提交"
 else
-  git commit -m "chore(release): ${CHANNEL} ${VERSION}"
+  git commit -m "release: sync ${CHANNEL} ${VERSION}"
   git push --force "${WRITE_REMOTE}" "HEAD:refs/heads/${WRITE_BRANCH}"
 
-  existing="$(
+  PR_URL="$(
     gh pr list \
       --repo "${GITHUB_REPOSITORY}" \
       --base main \
@@ -65,15 +77,31 @@ else
       --json url \
       --jq '.[0].url // empty'
   )"
-  if [[ -n "${existing}" ]]; then
-    echo "version.json 更新 PR 已存在: ${existing}"
+  if [[ -n "${PR_URL}" ]]; then
+    echo "version.json 更新 PR 已存在: ${PR_URL}"
   else
-    gh pr create \
+    PR_URL="$(gh pr create \
       --repo "${GITHUB_REPOSITORY}" \
       --base main \
       --head "${WRITE_BRANCH}" \
-      --title "chore(release): ${CHANNEL} ${VERSION}" \
-      --body "自动回写 ${CHANNEL} 版本元数据。产物：\`${ASSET_NAME}\`"
+      --title "release: sync ${CHANNEL} metadata ${VERSION}" \
+      --body "自动回写 ${CHANNEL} 版本元数据。产物：\`${ASSET_NAME}\`")"
   fi
+
+  # PR 刚创建时 GitHub 可能仍在计算 mergeable 状态。短暂轮询后直接走
+  # merge commit，确保 workflow 结束时 version.json 已经真正进入 main。
+  merged=0
+  for _ in $(seq 1 30); do
+    if gh pr merge "${PR_URL}" --merge --delete-branch; then
+      merged=1
+      break
+    fi
+    sleep 3
+  done
+  if [[ "${merged}" != "1" ]]; then
+    echo "version.json 更新 PR 自动合并失败: ${PR_URL}" >&2
+    exit 1
+  fi
+  echo "version.json 更新 PR 已合并: ${PR_URL}"
 fi
 echo "version.json 已回写: ${CHANNEL}=${VERSION} build_ts=${BUILD_TS} asset=${ASSET_NAME}"

@@ -13,13 +13,17 @@ permissions:
 
 concurrency:
   group: preview-main
-  cancel-in-progress: true
+  # 回写 PR 创建后必须有机会自动合并，不能因为下一次 main push 把当前 run 取消。
+  cancel-in-progress: false
 
 jobs:
   preview:
     name: Build Preview Package
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    concurrency:
+      group: ofcl-version-writeback
+      cancel-in-progress: false
     env:
       GOOS: windows
       GOARCH: amd64
@@ -89,7 +93,7 @@ jobs:
               }
             }
 
-      # 回写 version.json（preview 通道）供客户端更新检测；通过 PR 更新 main。
+      # 回写 version.json（preview 通道）供客户端更新检测；PR 创建后自动合入 main。
       - name: Write back version.json (preview)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -19,7 +19,7 @@ func TestLauncherAndSupervisorShareLogHandle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenFileWithLimit: %v", err)
 	}
-	sup := newSupervisor(t.TempDir(), "config.yaml", logDir, f)
+	sup := newSupervisor(t.TempDir(), "config.yaml", logDir, f, nil)
 	defer sup.Close()
 
 	for i := 0; i < 6; i++ {

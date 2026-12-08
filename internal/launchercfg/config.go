@@ -23,6 +23,7 @@ type Config struct {
 	Launcher Launcher `yaml:"launcher"`
 	Gateway  Gateway  `yaml:"gateway"`
 	Admin    Admin    `yaml:"admin"`
+	Game     Game     `yaml:"game"`
 }
 
 type Launcher struct {
@@ -37,6 +38,11 @@ type Gateway struct {
 	LoginCompatAddr string `yaml:"login_compat_addr"`
 	RealtimeAddr    string `yaml:"realtime_addr"`
 	ObsAddr         string `yaml:"obs_addr"`
+	PortalAddr      string `yaml:"portal_addr"`
+	TunnelAddr      string `yaml:"tunnel_addr"`
+	Tunnel          struct {
+		Addr string `yaml:"addr"`
+	} `yaml:"tunnel"`
 }
 
 type Admin struct {
@@ -44,6 +50,15 @@ type Admin struct {
 	ObsAddr  string `yaml:"obs_addr"`
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
+}
+
+// Game 只读 launcher 诊断需要的字段：隧道口与观测口在游戏逻辑进程上，
+// 而它们恰好是最容易和别的程序撞车的两个（9401 隧道、9502 观测）。
+type Game struct {
+	ObsAddr string `yaml:"obs_addr"`
+	Tunnel  struct {
+		Addr string `yaml:"addr"`
+	} `yaml:"tunnel"`
 }
 
 func Defaults() *Config {
@@ -150,4 +165,38 @@ func (c *Config) RealtimeAddr() string {
 		return ":9341"
 	}
 	return c.Gateway.RealtimeAddr
+}
+
+// GameTunnelAddr 是游戏逻辑进程的内部隧道口。旧配置把它写在 gateway.tunnel.addr，
+// 新配置写在 game.tunnel.addr；两处都要认，否则换了写法的配置会让面板漏报 9401。
+func (c *Config) GameTunnelAddr() string {
+	if v := strings.TrimSpace(c.Game.Tunnel.Addr); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(c.Gateway.Tunnel.Addr); v != "" {
+		return v
+	}
+	return "127.0.0.1:9401"
+}
+
+// GatewayObsAddr / GameObsAddr / AdminObsAddr 是三个进程的观测口，健康检查就打在这里。
+func (c *Config) GatewayObsAddr() string {
+	if strings.TrimSpace(c.Gateway.ObsAddr) == "" {
+		return ":9501"
+	}
+	return c.Gateway.ObsAddr
+}
+
+func (c *Config) GameObsAddr() string {
+	if strings.TrimSpace(c.Game.ObsAddr) == "" {
+		return ":9502"
+	}
+	return c.Game.ObsAddr
+}
+
+func (c *Config) AdminObsAddr() string {
+	if strings.TrimSpace(c.Admin.ObsAddr) == "" {
+		return ":9503"
+	}
+	return c.Admin.ObsAddr
 }

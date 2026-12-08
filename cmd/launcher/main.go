@@ -134,6 +134,7 @@ func main() {
 	mux.HandleFunc("/api/game/config", a.handleGameConfig)
 	mux.HandleFunc("/api/game/launch", a.handleGameLaunch)
 	mux.HandleFunc("/api/hosts", a.handleHosts)
+	mux.HandleFunc("POST /api/port/kill", a.handlePortKill)
 	mux.HandleFunc("POST /api/update/dismiss", a.handleUpdateDismiss)
 	mux.HandleFunc("/api/open-admin", func(w http.ResponseWriter, r *http.Request) {
 		openBrowser(a.panelURL + "#admin")
@@ -155,9 +156,9 @@ func main() {
 
 	binDir := strings.TrimSpace(*binDirFlag)
 	if binDir == "" {
-		binDir = filepath.Dir(mustExePath())
+		binDir = resolveBinDir()
 	}
-	a.sup = newSupervisor(binDir, *configPath, "logs", launcherLog)
+	a.sup = newSupervisor(binDir, *configPath, "logs", launcherLog, cfg)
 	a.sup.SetStateCallback(func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -358,8 +359,10 @@ func applyTrayLocked(color int, tip string) {
 func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	procs := []supervisor.ProcInfo{}
 	lastErr := a.runError()
+	var lastFail *supervisor.Failure
 	if a.sup != nil {
 		procs = a.sup.Status()
+		lastFail = a.sup.LastFailure()
 		if lastErr == "" {
 			lastErr = a.sup.LastError()
 		}
@@ -392,6 +395,12 @@ func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"current_version": buildinfo.Version,
 		"update":          update,
 		"update_status":   a.updateHealthSnapshot(),
+		// ports 是「端口 → 占用进程」的现场快照。单独成字段而不塞进 last_error，
+		// 是因为端口冲突常常还没变成错误（服务正在退避重启），但用户已经该看到它了。
+		"ports": a.portStates(),
+		// last_failure 是 last_error 的结构化版本：面板按 kind 选本地化文案，
+		// detail 原样展示（它来自操作系统，翻译只会失真）。
+		"last_failure": lastFail,
 	})
 }
 
@@ -484,7 +493,13 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 				err = a.sup.StopOne(name)
 			}
 		case "restart":
+			// 「接管并重启」是面板首页对「服务端在跑但不由本控制器托管」给出的动作。
+			// 这种情况下要先把遗留的外部服务端结束掉：StopAll 只停 supervisor 自己
+			// 句柄里的进程，管不了 join.exe / cmd 脚本 / 上次会话留下的那一组，
+			// 而那些进程仍占着 443/9401/9501-9503。不结束就直接 StartAll，
+			// 新进程抢不到端口只会进 backoff 无限重试。
 			if name == "" {
+				a.adoptExternalServers()
 				a.sup.StopAll()
 				time.Sleep(500 * time.Millisecond)
 				err = a.sup.StartAll()
@@ -563,8 +578,13 @@ func buildVersionOf(b *supervisor.BuildInfo) string {
 	return b.Version
 }
 
-func newSupervisor(binDir, configPath, logDir string, launcherLog *logging.File) *supervisor.Supervisor {
+func newSupervisor(binDir, configPath, logDir string, launcherLog *logging.File, cfg *launchercfg.Config) *supervisor.Supervisor {
 	sup := supervisor.New(binDir, configPath, logDir)
+	// 健康检查必须打配置里真正的观测端口：端口被平移或改写过以后，
+	// 用写死的默认值会把已经起来的进程判成「健康检查超时」。
+	if cfg != nil {
+		sup.SetObsAddrs(cfg.GatewayObsAddr(), cfg.GameObsAddr(), cfg.AdminObsAddr())
+	}
 	sup.SetLauncherLog(launcherLog)
 	return sup
 }
@@ -672,4 +692,54 @@ func resolveWorkDir(configPath string) string {
 		}
 	}
 	return ""
+}
+
+// serverExeNames 是 launcher 需要找的服务端程序（由 rf4ss 发布包提供）。
+// 用 seed.exe 作为探针：它在四个里一定存在，且不像 gateway/gameserver 那样
+// 可能被别的软件同名占用。
+const serverProbeExe = "seed.exe"
+
+// resolveBinDir 决定去哪里找 rf4ss 的四个服务端程序。
+//
+// 为什么不能只看 launcher 同目录：两个仓库各自的标准布局不一样，而且方向是双向的。
+//   - rf4ss 自己打的包（package-server.ps1）：服务端与 launcher 平铺在同一层；
+//   - OFCL 的标准包（package-launcher.ps1）：客户端工具在 bin\ 下，服务端不在包里；
+//   - rf4ss 嵌入 OFCL 的完整包（stage_ofcl_package.py）：launcher 在 bin\、服务端在上一层；
+//   - 反过来把 launcher 放在根、服务端放 bin\：
+//     服务端在 exeDir\bin\。
+//
+// 只认「平铺」这一种布局时，后两种会直接在启动第一步报「找不到 seed.exe」，
+// 而那时面板还没起来，用户只看得到 [gateway] 之类的重启日志。
+// 因此候选清单必须同时覆盖「往下找 bin\」和「往上找一层」两个方向。
+func resolveBinDir() string {
+	exeDir := filepath.Dir(mustExePath())
+	parent := filepath.Dir(exeDir)
+	candidates := []string{
+		exeDir,                       // 平铺：  <dir>\launcher.exe + <dir>\seed.exe
+		filepath.Join(exeDir, "bin"), // 下探：<dir>\launcher.exe + <dir>\bin\seed.exe
+		parent,                       // 上探：  <dir>\bin\launcher.exe + <dir>\seed.exe
+		filepath.Join(parent, "bin"), // 斜上：<dir>\x\launcher.exe + <dir>\bin\seed.exe
+		".",
+	}
+	seen := map[string]bool{}
+	for _, dir := range candidates {
+		if dir == "" {
+			continue
+		}
+		key := filepath.Clean(dir)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if _, err := os.Stat(filepath.Join(dir, serverProbeExe)); err == nil {
+			if dir == "." {
+				if wd, err := os.Getwd(); err == nil {
+					return wd
+				}
+				return exeDir
+			}
+			return dir
+		}
+	}
+	return exeDir
 }

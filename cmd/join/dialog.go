@@ -27,9 +27,16 @@ import (
 // 窗口本身是无系统边框的 WS_POPUP（圆角 + 阴影），按 DPI 缩放布局。
 
 const (
-	wsPopup      = 0x80000000
-	wsVisible    = 0x10000000
-	csDropShadow = 0x00020000
+	wsPopup       = 0x80000000
+	wsVisible     = 0x10000000
+	wsMinimizeBox = 0x00020000 // WS_MINIMIZEBOX：允许最小化到任务栏
+	wsThickFrame  = 0x00040000 // WS_THICKFRAME：允许拖动边框调整窗口大小
+	csDropShadow  = 0x00020000
+	// CS_HREDRAW|CS_VREDRAW：宽或高变化时让系统重绘整个客户区。
+	// 自绘窗口在尺寸变化后若只重绘新增的条带，标题栏与卡片边缘会留下旧像素；
+	// 与 WM_SIZE 里的整窗 InvalidateRect 配合，拖动缩放/切屏回来都不会有残影。
+	csHredraw = 0x0002
+	csVredraw = 0x0001
 
 	// 普通窗口扩展样式 + 任务栏按钮：不强制置顶，避免遮挡其他应用窗口，同时在任务栏/Alt+Tab 中可见。
 	wsExAppWindow = 0x00040000
@@ -42,6 +49,8 @@ const (
 	wmClose           = 0x0010
 	wmEraseBkgnd      = 0x0014
 	wmSetCursor       = 0x0020
+	wmGetMinMaxInfo   = 0x0024
+	wmNCCalcSize      = 0x0083
 	wmNCHitTest       = 0x0084
 	wmDpiChanged      = 0x02E0
 	wmAppRestoreDone  = 0x8001 // WM_APP+1：后台还原完成
@@ -74,12 +83,21 @@ const (
 	smCySmIcon = 50
 
 	swShow           = 5
+	swMinimize       = 6
 	swpNoZOrder      = 0x0004
 	swpNoActivate    = 0x0010
 	swpNoOwnerZOrder = 0x0200
 
-	htClient  = 1
-	htCaption = 2
+	htClient      = 1
+	htCaption     = 2
+	htLeft        = 10
+	htRight       = 11
+	htTop         = 12
+	htTopLeft     = 13
+	htTopRight    = 14
+	htBottom      = 15
+	htBottomLeft  = 16
+	htBottomRight = 17
 
 	srccopy      = 0x00CC0020
 	idtimerAnim  = 1
@@ -183,8 +201,11 @@ const (
 	targetAccentCustom    = 60
 	targetThemeReset      = 61
 
+	// 标题栏最小化键。
+	targetMinimize = 62
+
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 62
+	targetCount = 63
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -198,6 +219,10 @@ const (
 
 	dialogWidth  = 1120
 	dialogHeight = 740
+
+	// 窗口可拖动调整大小，但不能小到布局互相挤压。
+	minDialogWidth  = 940
+	minDialogHeight = 620
 
 	sidebarWidth = 224
 	topBarHeight = 58
@@ -906,6 +931,7 @@ type dialogLayout struct {
 	langMenu      rectF
 	langOptions   [5]rectF
 	close         rectF
+	minimize      rectF
 
 	// 启动台 Tab
 	heroCard                     rectF
@@ -1196,7 +1222,8 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.modeLAN = rectF{l.modeSwitch.X + halfMode, l.modeSwitch.Y, l.modeSwitch.W - halfMode, l.modeSwitch.H}
 
 	l.close = rectF{w - d.dip(50), d.dip(14), d.dip(38), d.dip(30)}
-	l.language = rectF{l.close.X - d.dip(10) - d.dip(142), d.dip(14), d.dip(142), d.dip(30)}
+	l.minimize = rectF{l.close.X - d.dip(6) - d.dip(38), d.dip(14), d.dip(38), d.dip(30)}
+	l.language = rectF{l.minimize.X - d.dip(10) - d.dip(142), d.dip(14), d.dip(142), d.dip(30)}
 	menuW := d.dip(172)
 	menuItemH := d.dip(36)
 	l.langMenu = rectF{l.language.X + l.language.W - menuW, l.language.Y + l.language.H + d.dip(6), menuW, d.dip(12) + float32(len(l.langOptions))*menuItemH}
@@ -1403,6 +1430,8 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 	switch {
 	case l.close.contains(x, y):
 		return targetClose
+	case l.minimize.contains(x, y):
+		return targetMinimize
 	case l.language.contains(x, y):
 		return targetLanguage
 	case l.modeLocal.contains(x, y):
@@ -1533,6 +1562,17 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 // ---------------------------------------------------------------------------
 
 type winRect struct{ Left, Top, Right, Bottom int32 }
+
+// minMaxInfo 对应 MINMAXINFO。这里只用 PtMinTrackSize 限制拖动缩小的下限。
+type minMaxInfo struct {
+	PtReserved     winPoint
+	PtMaxSize      winPoint
+	PtMaxPosition  winPoint
+	PtMinTrackSize winPoint
+	PtMaxTrackSize winPoint
+}
+
+type winPoint struct{ X, Y int32 }
 
 type paintStruct struct {
 	Hdc         uintptr
@@ -1708,7 +1748,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	}
 	cursor, _, _ := procLoadCursorW.Call(0, 32512) // IDC_ARROW
 	wc := wndClassExW{
-		Style:         csDropShadow,
+		Style:         csDropShadow | csHredraw | csVredraw,
 		LpfnWndProc:   wndProc,
 		HInstance:     windows.Handle(inst),
 		HIcon:         bigIcon,
@@ -1725,11 +1765,14 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 
 	title, _ := windows.UTF16PtrFromString(joinText(appTitle))
 	prefH := float32(d.preferredHeight())
+	// WS_THICKFRAME 让用户能拖窗口边缘改大小（自绘圆角仍在 WM_NCCALCSIZE 之外生效）；
+	// WS_MINIMIZEBOX 让标题栏的自绘最小化键有对应语义，也让任务栏右键菜单可用。
+	// 两者都要求窗口不是纯 WS_POPUP 的「无边框」语义，因此与 CAPTION 一起给出。
 	h, _, createErr := procCreateWindowExW.Call(
 		dialogExStyle,
 		uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(title)),
-		wsPopup,
+		wsPopup|wsMinimizeBox|wsThickFrame,
 		0, 0, uintptr(dialogWidth), uintptr(prefH),
 		0, 0, inst, 0,
 	)
@@ -1924,7 +1967,7 @@ func (d *joinDialog) targetEnabled(target int) bool {
 		return true
 	}
 	switch target {
-	case targetClose, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
+	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
 		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
 		targetTopStatus, targetGoServer, targetAccountGoLaunch:
 		return true
@@ -2837,8 +2880,65 @@ func (d *joinDialog) setFieldText(idx int, text string) {
 	d.startAnim()
 }
 
+// resizeHit 判断鼠标是否落在窗口边缘的缩放热区，返回对应的 HT* 值（0 表示不在热区）。
+//
+// 窗口是无系统边框的自绘窗，DefWindowProc 不会自己给出缩放热区，必须在
+// WM_NCHITTEST 里手工返回 HTLEFT/HTBOTTOMRIGHT 等值，系统才会接管拖动改大小。
+// 热区取 6 DIP：太窄用户抓不住，太宽会吃掉顶部栏的按钮点击。
+func (d *joinDialog) resizeHit(x, y int32) uintptr {
+	var rc winRect
+	procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
+	w, h := rc.Right, rc.Bottom
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	margin := int32(d.dip(6))
+	if margin < 3 {
+		margin = 3
+	}
+	// 窗口太小（例如高 DPI 小屏）时缩窄热区，避免整个窗口都变成缩放区、点不到任何按钮。
+	if w < margin*6 {
+		margin = w / 6
+	}
+	if h < margin*6 {
+		margin = h / 6
+	}
+	if margin < 2 {
+		margin = 2
+	}
+
+	left := x < margin
+	right := x >= w-margin
+	top := y < margin
+	bottom := y >= h-margin
+
+	switch {
+	case top && left:
+		return htTopLeft
+	case top && right:
+		return htTopRight
+	case bottom && left:
+		return htBottomLeft
+	case bottom && right:
+		return htBottomRight
+	case left:
+		return htLeft
+	case right:
+		return htRight
+	case top:
+		return htTop
+	case bottom:
+		return htBottom
+	}
+	return 0
+}
+
 // applyShape 让窗口变成圆角：Win11 交给 DWM（带抗锯齿），老系统退回窗口区域裁剪。
-func (d *joinDialog) applyShape() {
+//
+// 返回 true 表示用 SetWindowRgn 裁剪了窗口形状。窗口一旦被 SetWindowRgn 裁剪，
+// 区域就是静态的：用户拖动边框改大小时区域不会跟着变，右侧/底部会被裁掉。
+// 因此缩放路径上必须重新调用本函数（见 WM_SIZE）。
+func (d *joinDialog) applyShape() bool {
 	const dwmwaWindowCornerPreference = 33
 	pref := uint32(2) // DWMWCP_ROUND
 	status, _, _ := procDwmSetWindowAttribute.Call(d.hwnd,
@@ -2846,16 +2946,21 @@ func (d *joinDialog) applyShape() {
 		uintptr(unsafe.Pointer(&pref)),
 		uintptr(unsafe.Sizeof(pref)))
 	if status == 0 {
-		return
+		return false
 	}
 	var rc winRect
 	procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
+	if rc.Right <= 0 || rc.Bottom <= 0 {
+		return false
+	}
 	rgn, _, _ := procCreateRoundRectRgn.Call(0, 0,
 		uintptr(rc.Right+1), uintptr(rc.Bottom+1),
 		uintptr(int32(2*d.corner)), uintptr(int32(2*d.corner)))
 	if rgn != 0 {
 		procSetWindowRgn.Call(d.hwnd, rgn, 1)
+		return true
 	}
+	return false
 }
 
 // ---------------------------------------------------------------------------
@@ -2864,12 +2969,30 @@ func (d *joinDialog) applyShape() {
 
 func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 	switch msg {
+	case wmNCCalcSize:
+		// 客户区占满整个窗口，系统不要替我们留标题栏/边框。
+		//
+		// 为了让用户能拖边框改大小，窗口带了 WS_THICKFRAME；而 DefWindowProc 遇到
+		// 带边框样式会按原生非客户区扣掉一圈，于是自绘内容会被挤小、四角圆角处
+		// 露出一条系统边框，视觉上就是「自绘窗口外面套了个系统窗口」。
+		//
+		// 这里必须「原样返回 0」：进入本消息时 rgrc[0] 已经是本次改变后的新窗口矩形，
+		// 不动它就是「客户区=整窗」。不能把 rgrc[0] 赋成 rgrc[1]——rgrc[1] 是改变
+		// 之前的旧窗口矩形，拖大窗口时那样写会让客户区停在旧尺寸，新露出的边缘由
+		// 系统原生绘制，表现为拖动时边缘闪烁、切到别的窗口再切回来时整块不刷新。
+		return 0
+
 	case wmNCHitTest:
 		x := int32(int16(lparam & 0xFFFF))
 		y := int32(int16((lparam >> 16) & 0xFFFF))
 		var pt struct{ X, Y int32 }
 		pt.X, pt.Y = x, y
 		procScreenToClient.Call(d.hwnd, uintptr(unsafe.Pointer(&pt)))
+
+		// 边框优先：缩放手柄必须盖过标题栏拖动，否则贴边时抓不到。
+		if hit := d.resizeHit(int32(pt.X), int32(pt.Y)); hit != 0 {
+			return hit
+		}
 		if d.langMenuOpen || d.hitTarget(float32(pt.X), float32(pt.Y)) != targetNone {
 			return htClient
 		}
@@ -3019,6 +3142,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		switch tr {
 		case targetClose:
 			procDestroyWindow.Call(d.hwnd)
+		case targetMinimize:
+			// SC_MINIMIZE 交给系统：它负责还原动画、任务栏状态与后续恢复。
+			procShowWindow.Call(d.hwnd, swMinimize)
 		default:
 			if d.targetEnabled(tr) {
 				d.pressBtn = tr
@@ -3135,6 +3261,26 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			}
 			procInvalidateRect.Call(d.hwnd, 0, 0)
 		}
+		return 0
+
+	case wmGetMinMaxInfo:
+		// 限制最小尺寸：布局在 1120x740 下按 DIP 排布，缩得太小会让页脚按钮
+		// 与表单卡片互相压叠。上限交给系统（不干预）。
+		mmi := (*minMaxInfo)(ptrFromUintptr(lparam))
+		if mmi != nil {
+			mmi.PtMinTrackSize.X = int32(d.dip(minDialogWidth))
+			mmi.PtMinTrackSize.Y = int32(d.dip(minDialogHeight))
+		}
+		return 0
+
+	case wmSize:
+		// 拖动缩放、从最小化还原、切回屏幕都会走到这里。
+		//
+		// 老系统上圆角是靠 SetWindowRgn 裁剪窗口实现的，而区域是静态的：
+		// 窗口变大后区域仍是旧尺寸，右侧与底部会被裁掉不显示。所以每次尺寸变化
+		// 都要按新客户区重算一次形状。Win11 上 applyShape 走 DWM，不产生区域。
+		d.applyShape()
+		procInvalidateRect.Call(d.hwnd, 0, 0)
 		return 0
 
 	case wmCaptureChanged:
@@ -3727,6 +3873,7 @@ func (d *joinDialog) drawTopBar(g *gfx, fs *fontSet, l dialogLayout, w float32) 
 	d.drawTopStatusPills(g, fs, l)
 
 	d.drawLanguageButton(g, fs, l)
+	d.drawMinimize(g, l.minimize)
 	d.drawClose(g, l.close)
 }
 
@@ -5369,6 +5516,26 @@ func (d *joinDialog) fitText(g *gfx, font uintptr, text string, width float32) s
 		}
 	}
 	return "…"
+}
+
+// drawMinimize 画 Windows 标题栏样式的最小化键：悬停才出底色，图形是一条横线。
+// 与关闭键同一套语汇（同一尺寸、同一圆角、同一悬停底色强度），避免两种键风格不一。
+func (d *joinDialog) drawMinimize(g *gfx, r rectF) {
+	hover := d.hover[targetMinimize]
+	if hover > 0.01 {
+		fill := uint32(colSecHover)
+		if hover > 0.5 {
+			fill = colCloseHover
+		}
+		if d.pressBtn == targetMinimize {
+			fill = colClosePress
+		}
+		g.fillRound(r, d.dip(4), fill)
+	}
+	color := mixColor(colTextMuted, colText, hover)
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	s := d.dip(4.6)
+	g.line(cx-s, cy, cx+s, cy, color, d.dip(1.2))
 }
 
 // drawClose 画 Windows 标题栏样式的关闭键：悬停/按下才出现底色，图形是两条线。

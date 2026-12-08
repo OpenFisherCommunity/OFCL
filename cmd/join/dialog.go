@@ -201,11 +201,12 @@ const (
 	targetAccentCustom    = 60
 	targetThemeReset      = 61
 
-	// 标题栏最小化键。
-	targetMinimize = 62
+	// 标题栏最小化键与贡献者页。
+	targetMinimize   = 62
+	targetTabCredits = 63
 
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 63
+	targetCount = 64
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -213,6 +214,8 @@ const (
 	tabRestore  = 3
 	tabTheme    = 4
 	tabAccount  = 5
+	tabCredits  = 6
+	tabTotal    = 7
 
 	connModeLocal = 0
 	connModeLAN   = 1
@@ -918,7 +921,7 @@ type dialogLayout struct {
 	// 左侧边栏
 	sidebar                  rectF
 	badge, title, subtitle   rectF
-	tabs                     [6]rectF
+	tabs                     [tabTotal]rectF
 	sidebarMode, sidebarPerm rectF
 
 	// 顶部栏
@@ -997,6 +1000,12 @@ type dialogLayout struct {
 	accountCards    [4]rectF
 	accountAdmin    rectF
 	accountGoLaunch rectF
+
+	// 贡献者名单 Tab
+	creditsHeader   rectF
+	creditsGrid     rectF
+	creditsNote     rectF
+	creditsGoLaunch rectF
 }
 
 type dialogResult struct {
@@ -1400,6 +1409,19 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.accountGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
 	l.accountAdmin = rectF{l.accountGoLaunch.X - d.dip(12) - d.dip(146), footerBtn, d.dip(146), btnH}
 
+	// ---- Tab 6: 贡献者名单 ----
+	// 名单用多列网格铺开：47 人单列放不下一页，而自绘窗口没有滚动条机制，
+	// 所以按可用高度算出列数与行数，确保全部名单都能落进网格。
+	l.creditsHeader = rectF{contentX, bodyTop, contentW, d.dip(92)}
+	gridTop := l.creditsHeader.Y + l.creditsHeader.H + d.dip(14)
+	l.creditsNote = rectF{contentX, footerBtn - d.dip(100), contentW, d.dip(92)}
+	gridBottom := l.creditsNote.Y - d.dip(12)
+	l.creditsGrid = rectF{contentX, gridTop, contentW, gridBottom - gridTop}
+	if l.creditsGrid.H < d.dip(80) {
+		l.creditsGrid.H = d.dip(80)
+	}
+	l.creditsGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
+
 	return l
 }
 
@@ -1452,6 +1474,8 @@ func (d *joinDialog) hitTarget(x, y float32) int {
 		return targetTabTheme
 	case l.tabs[tabAccount].contains(x, y):
 		return targetTabAccount
+	case l.tabs[tabCredits].contains(x, y):
+		return targetTabCredits
 	}
 
 	switch d.activeTab {
@@ -1968,7 +1992,7 @@ func (d *joinDialog) targetEnabled(target int) bool {
 	}
 	switch target {
 	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
-		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
+		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount, targetTabCredits,
 		targetTopStatus, targetGoServer, targetAccountGoLaunch:
 		return true
 	case targetServer, targetAccount, targetPassword, targetGame:
@@ -3192,6 +3216,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					d.switchTab(tabTheme)
 				case targetTabAccount:
 					d.switchTab(tabAccount)
+				case targetTabCredits:
+					d.switchTab(tabCredits)
 				case targetThemePreset0, targetThemePreset1, targetThemePreset2, targetThemePreset3, targetThemePreset4, targetThemePreset5:
 					idx := btn - targetThemePreset0
 					if idx >= 0 && idx < len(builtinThemes) {
@@ -3683,6 +3709,8 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 		d.drawThemeTab(g, fs, l, w, h)
 	case tabAccount:
 		d.drawAccountTab(g, fs, l, w, h)
+	case tabCredits:
+		d.drawCreditsTab(g, fs, l, w, h)
 	default:
 		d.drawLaunchTab(g, fs, l, w, h)
 	}
@@ -3695,7 +3723,7 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 }
 
 func (d *joinDialog) switchTab(tab int) {
-	if tab < tabLaunch || tab > tabAccount {
+	if tab < tabLaunch || tab >= tabTotal {
 		return
 	}
 	d.langMenuOpen = false
@@ -3750,6 +3778,14 @@ func (d *joinDialog) drawTabIcon(g *gfx, idx int, cx, cy float32, color uint32) 
 		r := d.dip(3)
 		g.strokeRound(rectF{cx - r, cy - d.dip(5.5), r * 2, r * 2}, r, color, w)
 		g.strokeRound(rectF{cx - d.dip(5.5), cy + d.dip(1), d.dip(11), d.dip(5)}, d.dip(2.5), color, w)
+	case tabCredits: // 贡献者：三颗星的奖章轮廓
+		starY := cy - d.dip(1.5)
+		for i := -1; i <= 1; i++ {
+			sx := cx + float32(i)*d.dip(4.6)
+			g.line(sx, starY-d.dip(2.6), sx, starY+d.dip(2.6), color, w)
+			g.line(sx-d.dip(2), starY-d.dip(0.8), sx+d.dip(2), starY-d.dip(0.8), color, w)
+			g.line(sx-d.dip(1.4), starY+d.dip(2.2), sx+d.dip(1.4), starY+d.dip(2.2), color, w)
+		}
 	}
 }
 
@@ -3764,7 +3800,7 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 	g.textRect(d.fitText(g, fs.small, joinText("本地与联机控制台"), l.subtitle.W), fs.small, colTextMuted, l.subtitle, false)
 	g.line(d.dip(14), d.dip(64), sb.W-d.dip(14), d.dip(64), colDivider, d.scale)
 
-	tabItems := [6]struct {
+	tabItems := [tabTotal]struct {
 		target int
 		title  string
 		sub    string
@@ -3775,6 +3811,7 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 		{targetTabRestore, "还原官方配置", "一键还原官方配置"},
 		{targetTabTheme, "主题设置", "配色方案与自定义"},
 		{targetTabAccount, "账号与说明", "账号来源与日志"},
+		{targetTabCredits, "贡献者名单", "致谢开源贡献者"},
 	}
 
 	// 计算诊断问题数与运行中组件数用于胶囊提示。
@@ -5080,6 +5117,81 @@ func (d *joinDialog) drawCard(g *gfx, r rectF) {
 	g.fillRound(r, d.dip(8), colCardBg)
 	g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
 		d.dip(8), colCardBorder, d.scale)
+}
+
+// drawCreditsTab 画「贡献者名单」页：标题卡片 + 排序说明 + 名单网格 + 致谢文案。
+//
+// 名单按「列优先」铺开（先填满一列再换下一列），保持与数据源一致的顺序，
+// 让每次打开看到的排列都一样。名单不显示序号：这里不排名次。
+func (d *joinDialog) drawCreditsTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	// 标题卡片
+	d.drawCard(g, l.creditsHeader)
+	hx := l.creditsHeader.X + d.dip(20)
+	hw := l.creditsHeader.W - d.dip(40)
+	g.textRect(d.fitText(g, fs.section, joinText("贡献者名单"), hw), fs.section, colText,
+		rectF{hx, l.creditsHeader.Y + d.dip(12), hw, d.dip(22)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(creditsSubtitle), hw),
+		fs.small, colTextMuted, rectF{hx, l.creditsHeader.Y + d.dip(36), hw, d.dip(18)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(creditsOrderNote), hw),
+		fs.small, colInfo, rectF{hx, l.creditsHeader.Y + d.dip(54), hw, d.dip(18)}, false)
+
+	// 名单网格：列优先填充。行高固定，列宽均分。
+	grid := l.creditsGrid
+	rowH := d.dip(22)
+	if rowH <= 0 {
+		rowH = 22
+	}
+	rows := int(grid.H / rowH)
+	if rows < 1 {
+		rows = 1
+	}
+	total := len(projectCredits)
+	cols := (total + rows - 1) / rows
+	if cols < 1 {
+		cols = 1
+	}
+	colW := grid.W / float32(cols)
+	if colW < d.dip(80) {
+		colW = d.dip(80)
+	}
+
+	for i, entry := range projectCredits {
+		col := i / rows
+		row := i % rows
+		if col >= cols {
+			break
+		}
+		x := grid.X + float32(col)*colW
+		y := grid.Y + float32(row)*rowH
+		if y+rowH > grid.Y+grid.H+d.dip(2) {
+			continue
+		}
+		nameW := colW - d.dip(12)
+		if nameW < d.dip(40) {
+			nameW = d.dip(40)
+		}
+		g.textRect(d.fitText(g, fs.small, entry.Login, nameW), fs.small, colText,
+			rectF{x + d.dip(4), y, nameW, rowH}, false)
+	}
+
+	// 致谢文案：说明名单来源、无 git 记录的贡献者与玩家反馈。
+	d.drawCard(g, l.creditsNote)
+	nx := l.creditsNote.X + d.dip(18)
+	nw := l.creditsNote.W - d.dip(36)
+	py := l.creditsNote.Y + d.dip(10)
+	lineH := d.dip(17)
+	for _, line := range wrapByWidth(g, fs.small, joinText(creditsNote), nw, 3) {
+		if py+lineH > l.creditsNote.Y+l.creditsNote.H-d.dip(6) {
+			break
+		}
+		g.textRect(line, fs.small, colTextMuted, rectF{nx, py, nw, lineH}, false)
+		py += lineH
+	}
+	g.textRect(d.fitText(g, fs.small, creditsRepoURL, nw), fs.small, colInfo,
+		rectF{nx, py, nw, lineH}, false)
+
+	d.drawButton(g, fs, l.creditsGoLaunch, joinText("返回启动台"), btnPrimary, false,
+		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
 }
 
 func (d *joinDialog) refreshServerSnapshotAsync() {

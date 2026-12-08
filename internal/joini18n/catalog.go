@@ -1399,4 +1399,34 @@ var catalog = map[string]translation{
 		Fr: "Clair · Surface lumineuse",
 		Ru: "Светлая · Чистая палитра",
 	},
+	"贡献者名单": {
+		En: "Contributors",
+		Ja: "コントリビューター",
+		Fr: "Contributeurs",
+		Ru: "Участники проекта",
+	},
+	"致谢开源贡献者": {
+		En: "Thanks to our contributors",
+		Ja: "貢献者への感謝",
+		Fr: "Merci à nos contributeurs",
+		Ru: "Благодарность участникам",
+	},
+	"感谢每一位为本项目提交代码、反馈问题、参与测试的贡献者": {
+		En: "Thanks to everyone who contributed code, reported issues, or helped with testing.",
+		Ja: "コードの提供、問題の報告、テストにご協力いただいたすべての方に感謝します。",
+		Fr: "Merci à toutes les personnes qui ont contribué au code, signalé des problèmes ou participé aux tests.",
+		Ru: "Спасибо всем, кто писал код, сообщал о проблемах или помогал с тестированием.",
+	},
+	"名单来自仓库的提交记录。还有许多贡献者没有 git 账号或未使用 git 协作，他们的帮助同样重要，无法在此逐一列出。同时感谢广大玩家提供的 bug 反馈与参与测试，你们的每一条反馈都在让这个项目变得更好。": {
+		En: "This list comes from the repository's commit history. Many other contributors have no git account or did not use git, and their help matters just as much, though they cannot all be listed here. We also thank all players who reported bugs and took part in testing — every report makes this project better.",
+		Ja: "このリストはリポジトリのコミット履歴に基づくものです。git アカウントを持たない、または git を使わずに協力してくださった方々も多く、その貢献は同じように重要ですが、ここに全員を記載することはできません。バグ報告やテストにご協力いただいたすべてのプレイヤーの皆様にも感謝します。",
+		Fr: "Cette liste provient de l'historique des commits du dépôt. De nombreux autres contributeurs n'ont pas de compte git ou n'utilisent pas git ; leur aide compte tout autant, mais ils ne peuvent pas tous être listés ici. Nous remercions également tous les joueurs qui ont signalé des bugs et participé aux tests : chaque retour rend ce projet meilleur.",
+		Ru: "Этот список составлен по истории коммитов репозитория. Многие участники не имеют аккаунта git или не использовали git, и их помощь столь же важна, но перечислить всех здесь невозможно. Отдельная благодарность всем игрокам за сообщения об ошибках и участие в тестировании — каждая обратная связь делает проект лучше.",
+	},
+	"以下名单排名不分先后": {
+		En: "Listed in no particular order",
+		Ja: "順不同で掲載しています",
+		Fr: "Liste sans ordre particulier",
+		Ru: "Порядок перечисления не имеет значения",
+	},
 }

@@ -363,7 +363,11 @@ func (s *Supervisor) StartAll() error {
 	for _, name := range s.order {
 		s.slogf("启动 %s …", name)
 		if err := s.StartOne(name); err != nil {
-			s.recordFailure(&Failure{Kind: FailLaunch, Process: name, Detail: err.Error()})
+			kind := FailLaunch
+			if errors.Is(err, os.ErrNotExist) {
+				kind = FailMissingExe
+			}
+			s.recordFailure(&Failure{Kind: kind, Process: name, Detail: err.Error()})
 			s.slogf("启动 %s 失败: %v", name, err)
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -469,7 +473,7 @@ func (s *Supervisor) launch(p *proc) error {
 	exe := filepath.Join(s.dir, p.spec.ExeName)
 	fi, err := os.Stat(exe)
 	if err != nil {
-		return fmt.Errorf("找不到 %s（请确认与 launcher 同目录）", p.spec.ExeName)
+		return fmt.Errorf("找不到 %s（请确认与 launcher 同目录）: %w", p.spec.ExeName, err)
 	}
 	s.openLogFile(p)
 	s.mu.Lock()

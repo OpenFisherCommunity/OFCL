@@ -34,6 +34,25 @@ type Port struct {
 	Label string
 }
 
+const maxProcessImagePathChars = 32 * 1024
+
+// nextProcessImagePathBuffer 为 QueryFullProcessImageName 扩容。
+// Windows 可能回填实际所需长度，也可能只返回 ERROR_INSUFFICIENT_BUFFER；
+// 两种情况下都至少翻倍，避免系统未回填长度时原地重试。
+func nextProcessImagePathBuffer(current, reported uint32) (uint32, bool) {
+	if current == 0 || current >= maxProcessImagePathChars {
+		return 0, false
+	}
+	next := current * 2
+	if reported > next {
+		next = reported
+	}
+	if next <= current || next > maxProcessImagePathChars {
+		return 0, false
+	}
+	return next, true
+}
+
 // State 是一个端口的当前状态，直接进 /api/status。
 type State struct {
 	Port     int       `json:"port"`

@@ -11,6 +11,7 @@ const panelPath = process.env.RF4_PANEL_HTML ||
   path.join(__dirname, '..', '..', 'cmd', 'launcher', 'panel.html');
 const rawHtml = fs.readFileSync(panelPath, 'utf8');
 const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+const SIMPLIFIED = /[占检测续确认为错误终让释]/;
 
 // 复刻 panelui.RenderPanel 的两处关键替换：<title> 与 window.RF4_LANG。
 // 语言切换控件（国旗下拉）与本用例无关，略过即可。
@@ -71,9 +72,17 @@ async function openPage(t, lang) {
   return page;
 }
 
+async function waitForPanelWithout(page, pattern) {
+  await page.waitForFunction((source) => {
+    const text = document.querySelector('#portPanel')?.innerText || '';
+    return text.length > 0 && !new RegExp(source).test(text);
+  }, pattern);
+}
+
 for (const lang of ['en', 'ru', 'fr']) {
   test(lang + ' 页面端口面板与错误条零 CJK', async (t) => {
     const page = await openPage(t, lang);
+    await waitForPanelWithout(page, CJK.source);
     const panelText = await page.locator('#portPanel').innerText();
     assert.match(panelText, /notepad\.exe/, '进程名必须照原样显示');
     assert.match(panelText, /4242/, 'PID 必须照原样显示');
@@ -86,8 +95,8 @@ for (const lang of ['en', 'ru', 'fr']) {
 
 test('ja 页面端口面板不残留简体字形', async (t) => {
   const page = await openPage(t, 'ja');
+  await waitForPanelWithout(page, SIMPLIFIED.source);
   const panelText = await page.locator('#portPanel').innerText();
-  const SIMPLIFIED = /[占检测续确认为错误终让释]/;
   assert.equal(SIMPLIFIED.test(panelText), false, 'ja 端口面板残留简体字形：' + panelText);
   assert.match(panelText, /notepad\.exe/);
 });

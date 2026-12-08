@@ -178,26 +178,8 @@ func (a *app) adoptExternalServers() []int {
 	}
 	self := a.selfPIDs()
 	serverDir := a.serverDir()
-	// 同一个进程可能同时占多个端口（gateway 占 443/7515/9341/9501），
-	// 按 PID 去重，避免对同一进程重复 TerminateProcess。
-	seen := map[int]bool{}
 	var killed []int
-	for _, st := range portscan.Scan(a.portSpecs(), self, serverDir) {
-		occ := st.Occupied
-		if occ == nil {
-			continue
-		}
-		// 归当前 supervisor 管的进程由 StopOne 负责，这里只处理其余的。
-		if self[occ.PID] {
-			continue
-		}
-		if portscan.Classify(occ, self, serverDir) != portscan.OwnerServer {
-			continue
-		}
-		if seen[occ.PID] {
-			continue
-		}
-		seen[occ.PID] = true
+	for _, occ := range adoptTargets(portscan.Scan(a.portSpecs(), self, serverDir), self, serverDir) {
 		if err := portscan.Kill(occ.PID, true); err != nil {
 			a.log.Warn("接管时结束遗留服务端失败（PID " + itoa(occ.PID) + "）: " + err.Error())
 			continue
@@ -212,6 +194,31 @@ func (a *app) adoptExternalServers() []int {
 		time.Sleep(600 * time.Millisecond)
 	}
 	return killed
+}
+
+// adoptTargets 筛选出接管时需要结束的本发布包服务端，并按 PID 去重。
+func adoptTargets(states []portscan.State, selfPIDs map[int]bool, serverDir string) []portscan.Occupant {
+	seen := map[int]bool{}
+	out := make([]portscan.Occupant, 0)
+	for _, st := range states {
+		occ := st.Occupied
+		if occ == nil {
+			continue
+		}
+		// 归当前 supervisor 管的进程由 StopOne 负责，这里只处理其余的。
+		if selfPIDs[occ.PID] {
+			continue
+		}
+		if portscan.Classify(occ, selfPIDs, serverDir) != portscan.OwnerServer {
+			continue
+		}
+		if seen[occ.PID] {
+			continue
+		}
+		seen[occ.PID] = true
+		out = append(out, *occ)
+	}
+	return out
 }
 
 // portState 现场重扫指定端口（不复用上一次的缓存快照）。

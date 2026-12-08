@@ -212,12 +212,23 @@ func processImagePath(pid uint32) string {
 		return ""
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // 句柄关闭失败无可补救
-	buf := make([]uint16, windows.MAX_PATH)
-	size := uint32(len(buf))
-	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil {
-		return ""
+	size := uint32(windows.MAX_PATH)
+	for {
+		buf := make([]uint16, size)
+		written := size
+		err := windows.QueryFullProcessImageName(h, 0, &buf[0], &written)
+		if err == nil {
+			return windows.UTF16ToString(buf[:written])
+		}
+		if err != windows.ERROR_INSUFFICIENT_BUFFER {
+			return ""
+		}
+		next, ok := nextProcessImagePathBuffer(size, written)
+		if !ok {
+			return ""
+		}
+		size = next
 	}
-	return windows.UTF16ToString(buf[:size])
 }
 
 // Kill 强制结束进程。force 参数保留给未来的「先温和后强杀」，当前 Windows 一律强杀

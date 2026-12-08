@@ -25,6 +25,31 @@ func TestPortOf(t *testing.T) {
 	}
 }
 
+func TestNextProcessImagePathBuffer(t *testing.T) {
+	tests := []struct {
+		name     string
+		current  uint32
+		reported uint32
+		want     uint32
+		ok       bool
+	}{
+		{name: "double when size is not reported", current: 260, want: 520, ok: true},
+		{name: "keep doubling when reported size fits", current: 520, reported: 900, want: 1040, ok: true},
+		{name: "trust reported size when larger than doubling", current: 520, reported: 1200, want: 1200, ok: true},
+		{name: "reject zero", current: 0, reported: 1000},
+		{name: "reject overflow guard", current: 16 * 1024, reported: 32*1024 + 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := nextProcessImagePathBuffer(tt.current, tt.reported)
+			if got != tt.want || ok != tt.ok {
+				t.Fatalf("nextProcessImagePathBuffer(%d, %d)=(%d, %v), want (%d, %v)",
+					tt.current, tt.reported, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
 func TestScanWithMapsPortsToOccupants(t *testing.T) {
 	const serverDir = `D:\server`
 	listeners := map[int][]Occupant{

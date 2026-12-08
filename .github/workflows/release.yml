@@ -26,6 +26,9 @@ jobs:
     name: Build & Publish Release
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    concurrency:
+      group: ofcl-version-writeback
+      cancel-in-progress: false
     # push 路径全跑；网页路径只处理正式版 v*：
     #   - 排除预发布（preview 也是 release，但 prerelease=true）
     #   - 排除非 v* tag（build-release.sh 会拒绝其它格式）
@@ -78,7 +81,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" --clobber
 
-      # 回写 version.json（stable 通道）供客户端更新检测；通过 PR 更新 main。
+      # 回写 version.json（stable 通道）供客户端更新检测；PR 创建后自动合入 main。
       - name: Write back version.json (stable)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

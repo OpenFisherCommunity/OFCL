@@ -245,47 +245,47 @@ func (d *joinDialog) preferredHeight() int32 {
 	return dialogHeight
 }
 
-// 配色（ARGB）：默认采用深邃翡翠暗色主题，运行时可通过 applyTheme 切换。
+// 配色（ARGB）：默认采用极简黑白暗色主题，运行时可通过 applyTheme 切换。
 var (
-	colSidebarBg  uint32 = 0xFF0C1118
-	colTopBarBg   uint32 = 0xFF0E141D
-	colBgTop      uint32 = 0xFF0F141D
-	colBgBottom   uint32 = 0xFF0B0F17
-	colBorder     uint32 = 0xFF1E2633
-	colCardBg     uint32 = 0xFF141B25
-	colCardBorder uint32 = 0xFF222C3B
-	colDivider    uint32 = 0xFF1D2533
-	colMenuBg     uint32 = 0xFF151E2A
+	colSidebarBg  uint32 = 0xFF0A0A0B
+	colTopBarBg   uint32 = 0xFF0F0F11
+	colBgTop      uint32 = 0xFF111113
+	colBgBottom   uint32 = 0xFF09090B
+	colBorder     uint32 = 0xFF232327
+	colCardBg     uint32 = 0xFF151518
+	colCardBorder uint32 = 0xFF27272C
+	colDivider    uint32 = 0xFF202024
+	colMenuBg     uint32 = 0xFF18181C
 
-	colAccent   uint32 = 0xFF2FD48A
-	colAccentHi uint32 = 0xFF5FE5AC
-	colAccentLo uint32 = 0xFF22B573
-	colOnAccent uint32 = 0xFF04150D
+	colAccent   uint32 = 0xFFF4F4F6
+	colAccentHi uint32 = 0xFFFFFFFF
+	colAccentLo uint32 = 0xFFD4D4D8
+	colOnAccent uint32 = 0xFF0A0A0B
 
-	colText      uint32 = 0xFFE7ECF2
-	colTextMuted uint32 = 0xFF96A2B2
-	colHint      uint32 = 0xFF6C7A8C
+	colText      uint32 = 0xFFF5F5F7
+	colTextMuted uint32 = 0xFFA1A1AA
+	colHint      uint32 = 0xFF71717A
 
-	colInputBg     uint32 = 0xFF0E141B
-	colFieldBorder uint32 = 0xFF2A3542
-	colPlaceholder uint32 = 0xFF5F6D7E
+	colInputBg     uint32 = 0xFF0E0E10
+	colFieldBorder uint32 = 0xFF2E2E34
+	colPlaceholder uint32 = 0xFF63636B
 
-	colSecText   uint32 = 0xFFE7ECF2
-	colSecBorder uint32 = 0xFF2A3542
-	colSecHover  uint32 = 0xFF1A222C
+	colSecText   uint32 = 0xFFF4F4F6
+	colSecBorder uint32 = 0xFF323238
+	colSecHover  uint32 = 0xFF1F1F24
 
 	colHoverBase  uint32 = 0xFFFFFFFF
 	colChipBg     uint32 = 0x1FFFFFFF
-	colCloseHover uint32 = 0xFF3A3C42
-	colClosePress uint32 = 0xFF45484F
+	colCloseHover uint32 = 0xFF2E2E34
+	colClosePress uint32 = 0xFF3F3F46
 	colFlagBorder uint32 = 0x48FFFFFF
 
 	colError        uint32 = 0xFFFF6E7A
 	colWarn         uint32 = 0xFFE0A743
-	colOk           uint32 = 0xFF2FD48A
-	colInfo         uint32 = 0xFF4CB3D4
-	colDisabledFill uint32 = 0xFF1A222C
-	colDisabledText uint32 = 0xFF5F6D7E
+	colOk           uint32 = 0xFF34D399
+	colInfo         uint32 = 0xFFD4D4D8
+	colDisabledFill uint32 = 0xFF1C1C20
+	colDisabledText uint32 = 0xFF63636B
 )
 
 // 按钮形态。
@@ -1139,9 +1139,9 @@ type joinDialog struct {
 	uiThreadID uintptr
 
 	// 字体只随 DPI 变化重建，避免每次 WM_PAINT 都创建/删除一组 GDI+ 对象。
-	fonts       *fontSet
-	fontScale   float32
-	brandBitmap uintptr
+	fonts     *fontSet
+	fontScale float32
+	brandLogo *gdipMemBitmap
 
 	// 一键还原需要提权（UAC）和写 hosts，放到后台执行，避免阻塞窗口消息循环。
 	restoring          bool
@@ -1211,7 +1211,7 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 
 	// 左侧导航栏
 	l.sidebar = rectF{0, 0, sbW, h}
-	l.badge = rectF{d.dip(18), d.dip(13), d.dip(36), d.dip(36)}
+	l.badge = rectF{d.dip(16), d.dip(12), d.dip(38), d.dip(38)}
 	l.title = rectF{d.dip(62), d.dip(12), sbW - d.dip(72), d.dip(20)}
 	l.subtitle = rectF{d.dip(62), d.dip(34), sbW - d.dip(72), d.dip(16)}
 
@@ -1864,7 +1864,8 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		elevated:     isElevated(),
 		server:       newServerManager(binDir, srvCfg),
 	}
-	applyTheme(d.themeID, d.accentColor)
+	palette := applyTheme(d.themeID, d.accentColor)
+	d.rebuildBrandLogo(palette)
 	d.server.RefreshExternalProcesses()
 	if d.path == "" {
 		d.path = configPath()
@@ -1907,13 +1908,6 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 			procDestroyIcon.Call(uintptr(smallIcon))
 		}
 	}()
-	if badgeIcon := loadAppIcon(inst, 128, 128); badgeIcon != 0 {
-		var bmp uintptr
-		if st, _, _ := procGdipCreateBitmapFromHICON.Call(uintptr(badgeIcon), uintptr(unsafe.Pointer(&bmp))); st == 0 && bmp != 0 {
-			d.brandBitmap = bmp
-		}
-		procDestroyIcon.Call(uintptr(badgeIcon))
-	}
 	cursor, _, _ := procLoadCursorW.Call(0, 32512) // IDC_ARROW
 	wc := wndClassExW{
 		Style:         csDropShadow | csHredraw | csVredraw,
@@ -2390,23 +2384,27 @@ func (d *joinDialog) cycleLanguage() {
 func (d *joinDialog) applyAndSaveTheme(themeID, accentHex string) {
 	themeID = normalizeThemeID(themeID)
 	accentHex = normalizeHexColor(accentHex)
-	applyTheme(themeID, accentHex)
+	palette := applyTheme(themeID, accentHex)
+	d.rebuildBrandLogo(palette)
 	d.themeID = themeID
 	d.accentColor = accentHex
+	d.base.Theme = themeID
+	d.base.AccentColor = accentHex
+	d.local.Theme = themeID
+	d.local.AccentColor = accentHex
+	d.result.Config.Theme = themeID
+	d.result.Config.AccentColor = accentHex
 
 	cfg := d.base
-	cfg.Theme = themeID
-	cfg.AccentColor = accentHex
-	if err := saveConfig(d.path, cfg); err != nil {
-		logfAsync("保存主题设置失败: %v", err)
-		d.setError("保存配置失败: "+err.Error(), targetNone)
+	cfgErr := saveConfig(d.path, cfg)
+	prefsErr := saveThemePrefs(runtimeCacheDir(), themeID, accentHex)
+	if cfgErr != nil && prefsErr != nil {
+		logfAsync("保存主题设置失败: config=%v prefs=%v", cfgErr, prefsErr)
+		d.setError("保存配置失败: "+cfgErr.Error(), targetNone)
 	} else {
-		d.base.Theme = themeID
-		d.base.AccentColor = accentHex
-		d.local.Theme = themeID
-		d.local.AccentColor = accentHex
-		d.result.Config.Theme = themeID
-		d.result.Config.AccentColor = accentHex
+		if cfgErr != nil {
+			logfAsync("保存配置中的主题设置失败，已写入用户主题偏好文件: %v", cfgErr)
+		}
 		d.saveHint = "已保存"
 		d.clearError()
 	}
@@ -2533,8 +2531,13 @@ func (d *joinDialog) applyInitResult() {
 	}
 	resolved := res.Resolved
 	d.base = resolved.Config
+	d.base.Language = d.lang
 	d.base.Theme = d.themeID
 	d.base.AccentColor = d.accentColor
+	d.local.Language = d.lang
+	d.local.Theme = d.themeID
+	d.local.AccentColor = d.accentColor
+	resolved.Config.Language = d.lang
 	resolved.Config.Theme = d.themeID
 	resolved.Config.AccentColor = d.accentColor
 	d.initial = resolved
@@ -3210,10 +3213,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			logfAsync("警告: 窗口消息线程已变化（%d → %d），消息循环可能已失去窗口", d.uiThreadID, tid)
 		}
 		d.freeFonts()
-		if d.brandBitmap != 0 {
-			procGdipDisposeImage.Call(d.brandBitmap)
-			d.brandBitmap = 0
-		}
+		d.brandLogo.dispose()
+		d.brandLogo = nil
 		procPostQuitMessage.Call(0)
 		return 0
 
@@ -3311,6 +3312,11 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		procSetCapture.Call(d.hwnd)
 		switch tr {
 		case targetClose:
+			if d.saveTimer {
+				procKillTimer.Call(d.hwnd, idtimerSave)
+				d.saveTimer = false
+			}
+			d.persistUserInput()
 			procDestroyWindow.Call(d.hwnd)
 		case targetMinimize:
 			// SC_MINIMIZE 交给系统：它负责还原动画、任务栏状态与后续恢复。
@@ -4988,7 +4994,9 @@ func (d *joinDialog) drawThemeTab(g *gfx, fs *fontSet, l dialogLayout, w, h floa
 	secBox := rectF{priBox.X + priBox.W + d.dip(12), rowY + d.dip(1), d.dip(132), rowH - d.dip(2)}
 	d.drawButton(g, fs, secBox, joinText("次按钮效果"), btnSecondary, false, 0, false)
 
-	// 3. 语义胶囊样例
+	// 3. 语义胶囊样例 + 主题自适应品牌徽标预览
+	logoSize := d.dip(38)
+	logoBox := rectF{pc.X + pc.W - d.dip(18) - logoSize, rowY + (rowH-logoSize)/2, logoSize, logoSize}
 	px := secBox.X + secBox.W + d.dip(14)
 	for _, pill := range []struct {
 		lbl string
@@ -4999,7 +5007,7 @@ func (d *joinDialog) drawThemeTab(g *gfx, fs *fontSet, l dialogLayout, w, h floa
 		{joinText("失败"), colError},
 	} {
 		pw := g.measure(pill.lbl, fs.small).W + d.dip(22)
-		if px+pw > pc.X+pc.W-d.dip(18) {
+		if px+pw > logoBox.X-d.dip(10) {
 			break
 		}
 		pr := rectF{px, rowY + d.dip(8), pw, d.dip(24)}
@@ -5007,6 +5015,7 @@ func (d *joinDialog) drawThemeTab(g *gfx, fs *fontSet, l dialogLayout, w, h floa
 		g.textRect(pill.lbl, fs.small, pill.col, pr, true)
 		px += pw + d.dip(10)
 	}
+	d.drawBrandMark(g, logoBox)
 
 	// 页脚
 	top := h - d.dip(footerHeight)
@@ -5609,10 +5618,21 @@ func (d *joinDialog) localServerManaged() bool {
 	return d.server != nil && d.server.availableCached()
 }
 
-// drawBrandMark 画品牌标：优先渲染内嵌的俄罗斯钓鱼4应用图标，找不到资源时退回简笔鱼矢量图标。
+func (d *joinDialog) rebuildBrandLogo(p themePalette) {
+	d.brandLogo.dispose()
+	d.brandLogo = nil
+	if bmp, err := buildThemedBrandLogo(p); err == nil {
+		d.brandLogo = bmp
+	} else {
+		logfAsync("构建主题自适应品牌图标失败: %v", err)
+	}
+}
+
+// drawBrandMark 画品牌标：优先渲染随当前主题着色的六边形渔夫与鲨鱼徽标，失败时退回简笔矢量图标。
 func (d *joinDialog) drawBrandMark(g *gfx, r rectF) {
-	if d.brandBitmap != 0 {
-		procGdipDrawImageRect.Call(g.g, d.brandBitmap, f32bits(r.X), f32bits(r.Y), f32bits(r.W), f32bits(r.H))
+	if d.brandLogo != nil && d.brandLogo.handle != 0 {
+		procGdipSetInterpolationMode.Call(g.g, interpolationModeHighQualityBicubic)
+		procGdipDrawImageRect.Call(g.g, d.brandLogo.handle, f32bits(r.X), f32bits(r.Y), f32bits(r.W), f32bits(r.H))
 		return
 	}
 	g.fillRound(r, d.dip(10), withAlpha(colAccent, 32))

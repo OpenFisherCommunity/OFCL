@@ -1399,6 +1399,42 @@ var catalog = map[string]translation{
 		Fr: "Clair · Surface lumineuse",
 		Ru: "Светлая · Чистая палитра",
 	},
+	"极简黑白": {
+		En: "Monochrome Noir",
+		Ja: "モノクロノワール",
+		Fr: "Noir monochrome",
+		Ru: "Чёрно-белая тёмная",
+	},
+	"深色 · 纯粹黑白极简": {
+		En: "Dark · Pure monochrome minimal",
+		Ja: "ダーク · 純粋モノクロミニマル",
+		Fr: "Sombre · Monochrome minimaliste",
+		Ru: "Тёмная · Чистый монохром",
+	},
+	"纯净浅白": {
+		En: "Monochrome Paper",
+		Ja: "モノクロホワイト",
+		Fr: "Blanc monochrome",
+		Ru: "Чистый светлый монохром",
+	},
+	"浅色 · 极简黑白纸感": {
+		En: "Light · Crisp monochrome paper",
+		Ja: "ライト · クリアモノクロ",
+		Fr: "Clair · Papier monochrome net",
+		Ru: "Светлая · Контрастный монохром",
+	},
+	"纯白": {
+		En: "Pure White",
+		Ja: "ピュアホワイト",
+		Fr: "Blanc pur",
+		Ru: "Чистый белый",
+	},
+	"曜石黑": {
+		En: "Obsidian Black",
+		Ja: "オブシディアン",
+		Fr: "Noir obsidienne",
+		Ru: "Обсидиановый чёрный",
+	},
 	"贡献者名单": {
 		En: "Contributors",
 		Ja: "コントリビューター",

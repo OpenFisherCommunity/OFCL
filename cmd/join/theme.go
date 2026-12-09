@@ -3,12 +3,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 )
 
-const defaultThemeID = "emerald"
+const defaultThemeID = "mono"
 
 type themePalette struct {
 	ID      string
@@ -65,6 +69,30 @@ type accentSwatch struct {
 
 var builtinThemes = []themePalette{
 	{
+		ID: "mono", Name: "极简黑白", Desc: "深色 · 纯粹黑白极简", IsLight: false,
+		SidebarBg: 0xFF0A0A0B, TopBarBg: 0xFF0F0F11, BgTop: 0xFF111113, BgBottom: 0xFF09090B,
+		Border: 0xFF232327, CardBg: 0xFF151518, CardBorder: 0xFF27272C, Divider: 0xFF202024, MenuBg: 0xFF18181C,
+		Accent: 0xFFF4F4F6, AccentHi: 0xFFFFFFFF, AccentLo: 0xFFD4D4D8, OnAccent: 0xFF0A0A0B,
+		Text: 0xFFF5F5F7, TextMuted: 0xFFA1A1AA, Hint: 0xFF71717A,
+		InputBg: 0xFF0E0E10, FieldBorder: 0xFF2E2E34, Placeholder: 0xFF63636B,
+		SecText: 0xFFF4F4F6, SecBorder: 0xFF323238, SecHover: 0xFF1F1F24,
+		HoverBase: 0xFFFFFFFF, ChipBg: 0x1FFFFFFF, CloseHover: 0xFF2E2E34, ClosePress: 0xFF3F3F46, FlagBorder: 0x48FFFFFF,
+		Error: 0xFFFF6E7A, Warn: 0xFFE0A743, Ok: 0xFF34D399, Info: 0xFFD4D4D8,
+		DisabledFill: 0xFF1C1C20, DisabledText: 0xFF63636B,
+	},
+	{
+		ID: "light", Name: "纯净浅白", Desc: "浅色 · 极简黑白纸感", IsLight: true,
+		SidebarBg: 0xFFF0F1F4, TopBarBg: 0xFFFAFAFC, BgTop: 0xFFF4F7FB, BgBottom: 0xFFECEEF2,
+		Border: 0xFFD4D4D8, CardBg: 0xFFFFFFFF, CardBorder: 0xFFE2E4E9, Divider: 0xFFE4E4E7, MenuBg: 0xFFFFFFFF,
+		Accent: 0xFF18181B, AccentHi: 0xFF3F3F46, AccentLo: 0xFF09090B, OnAccent: 0xFFFFFFFF,
+		Text: 0xFF0F172A, TextMuted: 0xFF52525B, Hint: 0xFF71717A,
+		InputBg: 0xFFFAFAFA, FieldBorder: 0xFFD4D4D8, Placeholder: 0xFFA1A1AA,
+		SecText: 0xFF18181B, SecBorder: 0xFFD4D4D8, SecHover: 0xFFF4F4F5,
+		HoverBase: 0xFF0F172A, ChipBg: 0x140F172A, CloseHover: 0xFFE4E4E7, ClosePress: 0xFFD4D4D8, FlagBorder: 0x440F172A,
+		Error: 0xFFDC2626, Warn: 0xFFD97706, Ok: 0xFF059669, Info: 0xFF3F3F46,
+		DisabledFill: 0xFFE4E4E7, DisabledText: 0xFFA1A1AA,
+	},
+	{
 		ID: "emerald", Name: "深邃翡翠", Desc: "深色 · 经典翡翠绿", IsLight: false,
 		SidebarBg: 0xFF0C1118, TopBarBg: 0xFF0E141D, BgTop: 0xFF0F141D, BgBottom: 0xFF0B0F17,
 		Border: 0xFF1E2633, CardBg: 0xFF141B25, CardBorder: 0xFF222C3B, Divider: 0xFF1D2533, MenuBg: 0xFF151E2A,
@@ -112,41 +140,17 @@ var builtinThemes = []themePalette{
 		Error: 0xFFFF6E7A, Warn: 0xFFE0A743, Ok: 0xFF34D399, Info: 0xFF60A5FA,
 		DisabledFill: 0xFF1F1A36, DisabledText: 0xFF685F8B,
 	},
-	{
-		ID: "crimson", Name: "暗夜绯红", Desc: "深色 · 石墨与绯樱红", IsLight: false,
-		SidebarBg: 0xFF140D10, TopBarBg: 0xFF181014, BgTop: 0xFF1A1115, BgBottom: 0xFF110B0E,
-		Border: 0xFF311E26, CardBg: 0xFF20151A, CardBorder: 0xFF3A242D, Divider: 0xFF2E1C23, MenuBg: 0xFF25181E,
-		Accent: 0xFFFB7185, AccentHi: 0xFFFDA4AF, AccentLo: 0xFFE11D48, OnAccent: 0xFF22050B,
-		Text: 0xFFF9EAEE, TextMuted: 0xFFB896A0, Hint: 0xFF866972,
-		InputBg: 0xFF150E11, FieldBorder: 0xFF412933, Placeholder: 0xFF775D66,
-		SecText: 0xFFF9EAEE, SecBorder: 0xFF472C37, SecHover: 0xFF2B1C22,
-		HoverBase: 0xFFFFFFFF, ChipBg: 0x1FFFFFFF, CloseHover: 0xFF472C37, ClosePress: 0xFF593745, FlagBorder: 0x48FFFFFF,
-		Error: 0xFFFF6E7A, Warn: 0xFFE0A743, Ok: 0xFF34D399, Info: 0xFF60A5FA,
-		DisabledFill: 0xFF26191E, DisabledText: 0xFF775D66,
-	},
-	{
-		ID: "light", Name: "清爽浅色", Desc: "浅色 · 明亮护眼模式", IsLight: true,
-		SidebarBg: 0xFFE8EEF6, TopBarBg: 0xFFF7F9FC, BgTop: 0xFFF4F7FB, BgBottom: 0xFFEDF2F8,
-		Border: 0xFFCBD5E1, CardBg: 0xFFFFFFFF, CardBorder: 0xFFD6DFEB, Divider: 0xFFDCE4EE, MenuBg: 0xFFFFFFFF,
-		Accent: 0xFF10B981, AccentHi: 0xFF34D399, AccentLo: 0xFF059669, OnAccent: 0xFFFFFFFF,
-		Text: 0xFF0F172A, TextMuted: 0xFF475569, Hint: 0xFF64748B,
-		InputBg: 0xFFF8FAFC, FieldBorder: 0xFFCBD5E1, Placeholder: 0xFF94A3B8,
-		SecText: 0xFF1E293B, SecBorder: 0xFFCBD5E1, SecHover: 0xFFE2E8F0,
-		HoverBase: 0xFF0F172A, ChipBg: 0x140F172A, CloseHover: 0xFFE2E8F0, ClosePress: 0xFFCBD5E1, FlagBorder: 0x440F172A,
-		Error: 0xFFDC2626, Warn: 0xFFD97706, Ok: 0xFF059669, Info: 0xFF0284C7,
-		DisabledFill: 0xFFE2E8F0, DisabledText: 0xFF94A3B8,
-	},
 }
 
 var accentSwatches = []accentSwatch{
+	{Name: "纯白", Hex: "#F4F4F5", ARGB: 0xFFF4F4F5},
+	{Name: "曜石黑", Hex: "#18181B", ARGB: 0xFF18181B},
 	{Name: "翡翠绿", Hex: "#2FD48A", ARGB: 0xFF2FD48A},
 	{Name: "天空蓝", Hex: "#38BDF8", ARGB: 0xFF38BDF8},
 	{Name: "琥珀金", Hex: "#F59E0B", ARGB: 0xFFF59E0B},
 	{Name: "极光紫", Hex: "#A78BFA", ARGB: 0xFFA78BFA},
 	{Name: "绯樱红", Hex: "#FB7185", ARGB: 0xFFFB7185},
 	{Name: "湖水青", Hex: "#2DD4BF", ARGB: 0xFF2DD4BF},
-	{Name: "活力橙", Hex: "#FB923C", ARGB: 0xFFFB923C},
-	{Name: "皇家蓝", Hex: "#60A5FA", ARGB: 0xFF60A5FA},
 }
 
 func normalizeThemeID(id string) string {
@@ -332,4 +336,58 @@ func pickAccentColor(owner uintptr, initialARGB uint32) (uint32, bool) {
 		return 0, false
 	}
 	return colorRefToARGB(cc.rgbResult), true
+}
+
+type uiThemePrefs struct {
+	Theme       string `json:"theme,omitempty"`
+	AccentColor string `json:"accent_color,omitempty"`
+}
+
+func themePrefsPath(cacheDir string) string {
+	cacheDir = strings.TrimSpace(cacheDir)
+	if cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(cacheDir, "ui_prefs.json")
+}
+
+func loadThemePrefs(cacheDir string) (uiThemePrefs, time.Time, bool) {
+	p := themePrefsPath(cacheDir)
+	if p == "" {
+		return uiThemePrefs{}, time.Time{}, false
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return uiThemePrefs{}, time.Time{}, false
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return uiThemePrefs{}, time.Time{}, false
+	}
+	var raw uiThemePrefs
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(string(data), "\ufeff")), &raw); err != nil {
+		return uiThemePrefs{}, time.Time{}, false
+	}
+	if strings.TrimSpace(raw.Theme) == "" {
+		return uiThemePrefs{}, time.Time{}, false
+	}
+	return uiThemePrefs{
+		Theme:       normalizeThemeID(raw.Theme),
+		AccentColor: normalizeHexColor(raw.AccentColor),
+	}, info.ModTime(), true
+}
+
+func saveThemePrefs(cacheDir, themeID, accentHex string) error {
+	p := themePrefsPath(cacheDir)
+	if p == "" {
+		return fmt.Errorf("主题偏好缓存目录为空")
+	}
+	data, err := json.MarshalIndent(uiThemePrefs{
+		Theme:       normalizeThemeID(themeID),
+		AccentColor: normalizeHexColor(accentHex),
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeRuntimeFile(p, append(data, '\n'))
 }

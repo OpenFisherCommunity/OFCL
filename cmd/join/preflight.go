@@ -197,9 +197,22 @@ func validateConfigContent(cfg config) string {
 // ensureConfigFile 校验 join.json；缺失、损坏或字段非法时用打包标准值还原。
 // 返回 nil 表示文件本身无需改动。
 func ensureConfigFile(path string) *preflightStep {
+	var parsedOld *config
 	restore := func(reason string) *preflightStep {
 		cfg := packagedDefaults()
 		cfg.Cert = "server.crt"
+		if parsedOld != nil {
+			if strings.TrimSpace(parsedOld.Theme) != "" {
+				cfg.Theme = normalizeThemeID(parsedOld.Theme)
+			}
+			cfg.AccentColor = normalizeHexColor(parsedOld.AccentColor)
+			if strings.TrimSpace(parsedOld.Language) != "" {
+				cfg.Language = parsedOld.Language
+			}
+			if strings.TrimSpace(parsedOld.GamePath) != "" {
+				cfg.GamePath = parsedOld.GamePath
+			}
+		}
 		_ = saveConfig(path, cfg)
 		return &preflightStep{
 			Title: "join.json 已还原为标准配置",
@@ -220,6 +233,7 @@ func ensureConfigFile(path string) *preflightStep {
 	if err := json.Unmarshal([]byte(text), &raw); err != nil {
 		return restore("join.json 格式损坏")
 	}
+	parsedOld = &raw
 	if issue := validateConfigContent(raw); issue != "" {
 		return restore(issue)
 	}

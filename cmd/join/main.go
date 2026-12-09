@@ -98,15 +98,36 @@ func configPath() string {
 }
 
 func loadConfig() (config, string) {
-	return loadConfigAt(configPath(), exeDir())
+	return loadConfigWithPrefs(configPath(), exeDir(), runtimeCacheDir())
 }
 
 func loadConfigAt(path, exe string) (config, string) {
+	cfg, outPath, _, _ := loadConfigAtWithMeta(path, exe)
+	return cfg, outPath
+}
+
+func loadConfigWithPrefs(path, exe, cacheDir string) (config, string) {
+	cfg, outPath, hasExplicitTheme, cfgMod := loadConfigAtWithMeta(path, exe)
+	if prefs, prefsMod, ok := loadThemePrefs(cacheDir); ok {
+		if !hasExplicitTheme || cfgMod.IsZero() || prefsMod.After(cfgMod) {
+			cfg.Theme = prefs.Theme
+			cfg.AccentColor = prefs.AccentColor
+		}
+	}
+	return cfg, outPath
+}
+
+func loadConfigAtWithMeta(path, exe string) (config, string, bool, time.Time) {
 	packaged := packagedDefaults()
 	cfg := packaged
 	cfg.Cert = filepath.Join(exe, "server.crt")
 	cfg.localCert = "server.crt"
 	cfg.localRegion = cfg.Region
+	hasExplicitTheme := false
+	var cfgMod time.Time
+	if info, err := os.Stat(path); err == nil {
+		cfgMod = info.ModTime()
+	}
 	if b, err := os.ReadFile(path); err == nil {
 		var raw config
 		if json.Unmarshal([]byte(strings.TrimPrefix(string(b), "\ufeff")), &raw) == nil {
@@ -130,6 +151,9 @@ func loadConfigAt(path, exe string) (config, string) {
 				cfg.Cert, cfg.localCert, cfg.certFromLocal = raw.Cert, raw.Cert, true
 			}
 			cfg.Language = joini18n.Normalize(raw.Language)
+			if strings.TrimSpace(raw.Theme) != "" {
+				hasExplicitTheme = true
+			}
 			cfg.Theme = normalizeThemeID(raw.Theme)
 			cfg.AccentColor = normalizeHexColor(raw.AccentColor)
 		}
@@ -137,7 +161,7 @@ func loadConfigAt(path, exe string) (config, string) {
 	if !filepath.IsAbs(cfg.Cert) {
 		cfg.Cert = filepath.Join(exe, cfg.Cert)
 	}
-	return cfg, path
+	return cfg, path, hasExplicitTheme, cfgMod
 }
 
 func saveConfig(path string, cfg config) error {

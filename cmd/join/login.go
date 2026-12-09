@@ -329,7 +329,7 @@ func installLoginCertificate(cfg *config, certPEM []byte, hash string) error {
 		return err
 	}
 	fileName := "login-cert-" + strings.ToLower(hash[:16]) + ".crt"
-	path, err := writeRuntimeFileWithFallback(fileName, certPEM, filepath.Join(runtimeCacheDir(), fileName))
+	path, err := writeRuntimeFileWithFallback(fileName, certPEM, filepath.Join(resolveSecretCacheDir(), fileName))
 	if err != nil {
 		return fmt.Errorf("保存服务器证书失败: %w", err)
 	}
@@ -371,8 +371,12 @@ func loginToGateway(cfg config, account, password string) (config, launcherSessi
 	return cfg, session, warning, nil
 }
 
+// loginCachePath 是登录令牌缓存位置。
+//
+// 用 resolveSecretCacheDir（永不含 exe 目录）：可执行文件目录会被整体打包分发，
+// 登录态写在那里等于把凭据随包送人。
 func loginCachePath() string {
-	return filepath.Join(runtimeCacheDir(), "login.bin")
+	return filepath.Join(resolveSecretCacheDir(), "login.bin")
 }
 
 func protectLoginData(data []byte) ([]byte, error) {
@@ -497,7 +501,7 @@ func loadCachedLoginSession(cfg config, account string, now time.Time) (launcher
 	if _, err := hex.DecodeString(session.CertSHA256); err != nil {
 		return launcherSession{}, cfg, fmt.Errorf("登录缓存证书指纹无效")
 	}
-	path := filepath.Join(runtimeCacheDir(), "login-cert-"+strings.ToLower(session.CertSHA256[:16])+".crt")
+	path := filepath.Join(resolveSecretCacheDir(), "login-cert-"+strings.ToLower(session.CertSHA256[:16])+".crt")
 	data, readErr := os.ReadFile(path)
 	if readErr != nil {
 		return launcherSession{}, cfg, err

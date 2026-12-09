@@ -9,6 +9,52 @@ import (
 	"github.com/OpenFisherCommunity/OFCL/internal/joini18n"
 )
 
+func TestCreditsLayoutNoOverlapAcrossScales(t *testing.T) {
+	scales := []float32{1.0, 1.25, 1.5}
+	sizes := [][2]float32{
+		{minDialogWidth, minDialogHeight},
+		{dialogWidth, dialogHeight},
+	}
+
+	for _, sc := range scales {
+		d := &joinDialog{
+			scale:   sc,
+			lang:    "en",
+			themeID: defaultThemeID,
+			credits: append([]creditEntry(nil), projectCredits...),
+		}
+		for _, sz := range sizes {
+			w, h := sz[0]*sc, sz[1]*sc
+			l := d.layout(w, h)
+			rects := []rectF{
+				l.creditsHeader,
+				l.creditsRefresh,
+				l.creditsGrid,
+				l.creditsNote,
+				l.creditsRepo,
+				l.creditsGoLaunch,
+			}
+			for idx, r := range rects {
+				if r.W <= 0 || r.H <= 0 {
+					t.Fatalf("scale=%.2f size=%.0fx%.0f rect[%d] invalid: %+v", sc, sz[0], sz[1], idx, r)
+				}
+				if r.X < 0 || r.Y < 0 || r.X+r.W > w+1 || r.Y+r.H > h+1 {
+					t.Fatalf("scale=%.2f size=%.0fx%.0f rect[%d] out of bounds (%.0fx%.0f): %+v", sc, sz[0], sz[1], idx, w, h, r)
+				}
+			}
+			if l.creditsHeader.Y+l.creditsHeader.H > l.creditsGrid.Y {
+				t.Fatalf("creditsHeader overlaps creditsGrid at scale=%.2f size=%.0fx%.0f", sc, sz[0], sz[1])
+			}
+			if l.creditsGrid.Y+l.creditsGrid.H > l.creditsNote.Y {
+				t.Fatalf("creditsGrid overlaps creditsNote at scale=%.2f size=%.0fx%.0f", sc, sz[0], sz[1])
+			}
+			if l.creditsNote.Y+l.creditsNote.H > l.creditsGoLaunch.Y {
+				t.Fatalf("creditsNote overlaps creditsGoLaunch at scale=%.2f size=%.0fx%.0f", sc, sz[0], sz[1])
+			}
+		}
+	}
+}
+
 func TestDiscordURLWrapPreservedAllLanguages(t *testing.T) {
 	if err := initGdiplus(); err != nil {
 		t.Fatalf("initGdiplus failed: %v", err)

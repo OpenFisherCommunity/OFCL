@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,9 +31,13 @@ const (
 )
 
 var (
+	modOle32               = windows.NewLazySystemDLL("ole32.dll")
+	procCoInitializeEx     = modOle32.NewProc("CoInitializeEx")
+	procCoUninitialize     = modOle32.NewProc("CoUninitialize")
 	procSetConsoleOutputCP = modKernel.NewProc("SetConsoleOutputCP")
 	procAttachConsole      = modKernel.NewProc("AttachConsole")
 	procAllocConsole       = modKernel.NewProc("AllocConsole")
+	launchBrowserURL       = openBrowserURL
 )
 
 type diagOptions struct {
@@ -929,13 +934,53 @@ func flushDNSCache() {
 	_ = cmd.Run()
 }
 
+func isHTTPURL(path string) bool {
+	low := strings.ToLower(strings.TrimSpace(path))
+	return strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "http://")
+}
+
+// openBrowserURL 在独立进程里通过 rundll32 FileProtocolHandler 拉起默认浏览器（不设置 HideWindow，
+// 避免 SW_HIDE 影响浏览器/协议处理器窗口），失败时再回退 explorer.exe。
+func openBrowserURL(url string) {
+	if err := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start(); err == nil {
+		return
+	} else {
+		logfAsync("rundll32 打开浏览器 %q 失败: %v", url, err)
+	}
+	if err := exec.Command("explorer.exe", url).Start(); err != nil {
+		logfAsync("explorer 打开浏览器 %q 失败: %v", url, err)
+	}
+}
+
 func openFileWithShell(path string) {
-	if strings.TrimSpace(path) == "" {
+	path = strings.TrimSpace(path)
+	if path == "" {
 		return
 	}
-	verb, _ := windows.UTF16PtrFromString("open")
-	file, _ := windows.UTF16PtrFromString(path)
-	procShellExe.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), 0, 0, swShow)
+	if isHTTPURL(path) {
+		launchBrowserURL(path)
+		return
+	}
+	go func(target string) {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		const coinitApartmentThreaded = 0x2
+		const coinitDisableOLE1DDE = 0x4
+		hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded|coinitDisableOLE1DDE)
+		if hr == 0 || hr == 1 {
+			defer procCoUninitialize.Call()
+		}
+		verb, _ := windows.UTF16PtrFromString("open")
+		file, _ := windows.UTF16PtrFromString(target)
+		ret, _, err := procShellExe.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), 0, 0, swShow)
+		if ret > 32 {
+			return
+		}
+		logfAsync("ShellExecuteW 打开 %q 失败 (ret=%d, err=%v)", target, ret, err)
+		if exErr := exec.Command("explorer.exe", target).Start(); exErr != nil {
+			logfAsync("explorer 打开 %q 失败: %v", target, exErr)
+		}
+	}(path)
 }
 
 // port443State 判断本机 443 的监听者：ours（本包代理）/ other（被占用）/ none（没人监听）。

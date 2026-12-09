@@ -3,10 +3,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -42,37 +46,40 @@ const (
 	wsExAppWindow = 0x00040000
 	dialogExStyle = wsExAppWindow
 
-	wmDestroy         = 0x0002
-	wmSize            = 0x0005
-	wmSetFocus        = 0x0007
-	wmPaint           = 0x000F
-	wmClose           = 0x0010
-	wmEraseBkgnd      = 0x0014
-	wmSetCursor       = 0x0020
-	wmGetMinMaxInfo   = 0x0024
-	wmNCCalcSize      = 0x0083
-	wmNCHitTest       = 0x0084
-	wmDpiChanged      = 0x02E0
-	wmAppRestoreDone  = 0x8001 // WM_APP+1：后台还原完成
-	wmAppLoginDone    = 0x8002 // WM_APP+2：后台登录完成
-	wmAppInitDone     = 0x8003 // WM_APP+3：后台初始化（远程配置 + 登录缓存）完成
-	wmAppBrowseDone   = 0x8004 // WM_APP+4：后台校验并保存游戏目录完成
-	wmAppStartDone    = 0x8005 // WM_APP+5：后台启动前校验完成
-	wmAppPasteDone    = 0x8006 // WM_APP+6：后台读取剪贴板完成
-	wmAppDiagnoseDone = 0x8007 // WM_APP+7：后台连接诊断完成
-	wmAppFixDone      = 0x8008 // WM_APP+8：后台一键修复完成
-	wmAppServerDone   = 0x8009 // WM_APP+9：后台服务端组件操作完成
-	wmAppStatusTick   = 0x800A // WM_APP+10：后台进程快照刷新完成
-	wmKeyDown         = 0x0100
-	wmKeyUp           = 0x0101
-	wmChar            = 0x0102
-	wmTimer           = 0x0113
-	wmMouseMove       = 0x0200
-	wmLButtonDown     = 0x0201
-	wmLButtonUp       = 0x0202
-	wmMouseLeave      = 0x02A3
-	wmCaptureChanged  = 0x0215
-	wmSetIcon         = 0x0080
+	wmDestroy          = 0x0002
+	wmSize             = 0x0005
+	wmSetFocus         = 0x0007
+	wmPaint            = 0x000F
+	wmClose            = 0x0010
+	wmEraseBkgnd       = 0x0014
+	wmSetCursor        = 0x0020
+	wmGetMinMaxInfo    = 0x0024
+	wmNCCalcSize       = 0x0083
+	wmNCHitTest        = 0x0084
+	wmDpiChanged       = 0x02E0
+	wmAppRestoreDone   = 0x8001 // WM_APP+1：后台还原完成
+	wmAppLoginDone     = 0x8002 // WM_APP+2：后台登录完成
+	wmAppInitDone      = 0x8003 // WM_APP+3：后台初始化（远程配置 + 登录缓存）完成
+	wmAppBrowseDone    = 0x8004 // WM_APP+4：后台校验并保存游戏目录完成
+	wmAppStartDone     = 0x8005 // WM_APP+5：后台启动前校验完成
+	wmAppPasteDone     = 0x8006 // WM_APP+6：后台读取剪贴板完成
+	wmAppDiagnoseDone  = 0x8007 // WM_APP+7：后台连接诊断完成
+	wmAppFixDone       = 0x8008 // WM_APP+8：后台一键修复完成
+	wmAppServerDone    = 0x8009 // WM_APP+9：后台服务端组件操作完成
+	wmAppStatusTick    = 0x800A // WM_APP+10：后台进程快照刷新完成
+	wmAppCreditsDone   = 0x800B // WM_APP+11：后台贡献者名单同步完成
+	wmAppCreditsAvatar = 0x800C // WM_APP+12：后台贡献者头像就绪
+	wmKeyDown          = 0x0100
+	wmKeyUp            = 0x0101
+	wmChar             = 0x0102
+	wmTimer            = 0x0113
+	wmMouseMove        = 0x0200
+	wmLButtonDown      = 0x0201
+	wmLButtonUp        = 0x0202
+	wmMouseWheel       = 0x020A
+	wmMouseLeave       = 0x02A3
+	wmCaptureChanged   = 0x0215
+	wmSetIcon          = 0x0080
 
 	iconSmall  = 0
 	iconBig    = 1
@@ -203,11 +210,13 @@ const (
 	targetThemeReset      = 61
 
 	// 标题栏最小化键与贡献者页。
-	targetMinimize   = 62
-	targetTabCredits = 63
+	targetMinimize       = 62
+	targetTabCredits     = 63
+	targetCreditsRefresh = 64
+	targetCreditsRepo    = 65
 
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 64
+	targetCount = 66
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -1006,8 +1015,10 @@ type dialogLayout struct {
 
 	// 贡献者名单 Tab
 	creditsHeader   rectF
+	creditsRefresh  rectF
 	creditsGrid     rectF
 	creditsNote     rectF
+	creditsRepo     rectF
 	creditsGoLaunch rectF
 }
 
@@ -1169,11 +1180,29 @@ type joinDialog struct {
 	// serverBusy 表示正在做启动/停止/重启，避免用户连点导致重复拉起。
 	// serverMu 保护 serverBusy 与 serverNote/serverErr：后台 goroutine 写、
 	// UI 线程读，不能只靠 serverBusy 的裸读写。
-	serverMu         sync.Mutex
-	serverBusy       bool
-	serverNote       string // 组件操作的结果提示
-	serverErr        bool   // serverNote 是否为错误
-	topStatusActualW float32
+	serverMu   sync.Mutex
+	serverBusy bool
+	serverNote string // 组件操作的结果提示
+	serverErr  bool   // serverNote 是否为错误
+
+	creditsMu            sync.Mutex
+	credits              []creditEntry
+	creditsSource        string
+	creditsAdded         int
+	creditsSyncing       bool
+	creditsFetched       bool
+	creditsScroll        float32
+	creditHoverIdx       int
+	creditPressIdx       int
+	creditAvatars        map[string]*gdipMemBitmap
+	creditAvatarInFlight map[string]bool
+	creditAvatarPending  []creditAvatarPayload
+	topStatusActualW     float32
+}
+
+type creditAvatarPayload struct {
+	key  string
+	rgba *image.RGBA
 }
 
 // 服务端组件卡片上的操作种类。
@@ -1441,11 +1470,12 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.accountAdmin = rectF{l.accountGoLaunch.X - d.dip(12) - d.dip(146), footerBtn, d.dip(146), btnH}
 
 	// ---- Tab 6: 贡献者名单 ----
-	// 名单用多列网格铺开：47 人单列放不下一页，而自绘窗口没有滚动条机制，
-	// 所以按可用高度算出列数与行数，确保全部名单都能落进网格。
+	// 名单按头像卡片网格展示，超出可视高度时支持滚轮滑动，点击卡片可跳转其 GitHub 主页。
 	l.creditsHeader = rectF{contentX, bodyTop, contentW, d.dip(92)}
+	l.creditsRefresh = rectF{contentX + contentW - d.dip(116), l.creditsHeader.Y + d.dip(14), d.dip(98), d.dip(28)}
 	gridTop := l.creditsHeader.Y + l.creditsHeader.H + d.dip(14)
 	l.creditsNote = rectF{contentX, footerBtn - d.dip(100), contentW, d.dip(92)}
+	l.creditsRepo = rectF{l.creditsNote.X + d.dip(18), l.creditsNote.Y + l.creditsNote.H - d.dip(24), l.creditsNote.W - d.dip(36), d.dip(18)}
 	gridBottom := l.creditsNote.Y - d.dip(12)
 	l.creditsGrid = rectF{contentX, gridTop, contentW, gridBottom - gridTop}
 	if l.creditsGrid.H < d.dip(80) {
@@ -1535,6 +1565,13 @@ func (d *joinDialog) currentLayout() dialogLayout {
 
 func (d *joinDialog) hitTarget(x, y float32) int {
 	return d.hitTargetInLayout(d.currentLayout(), x, y)
+}
+
+func (d *joinDialog) isClientHit(l dialogLayout, x, y float32) bool {
+	if d.langMenuOpen || d.hitTargetInLayout(l, x, y) != targetNone {
+		return true
+	}
+	return d.activeTab == tabCredits && l.creditsGrid.contains(x, y)
 }
 
 func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
@@ -1669,7 +1706,12 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 			return targetAccountGoLaunch
 		}
 	case tabCredits:
-		if l.creditsGoLaunch.contains(x, y) {
+		switch {
+		case l.creditsRefresh.contains(x, y):
+			return targetCreditsRefresh
+		case l.creditsRepo.contains(x, y):
+			return targetCreditsRepo
+		case l.creditsGoLaunch.contains(x, y):
 			return targetAccountGoLaunch
 		}
 	default: // tabLaunch
@@ -1874,13 +1916,19 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	d := &joinDialog{
 		focus: targetAccount, errField: -1, pressBtn: -1, dragField: -1, caretOn: true,
 		initial: initial, base: base, path: initial.Path, local: local, overrides: overrides, result: initial,
-		serverLocked: strings.TrimSpace(overrides.Server) != "" || strings.TrimSpace(runtimeOverridesFromEnv().Server) != "",
-		initPending:  true,
-		lang:         currentJoinLanguage(),
-		themeID:      normalizeThemeID(base.Theme),
-		accentColor:  normalizeHexColor(base.AccentColor),
-		elevated:     isElevated(),
-		server:       newServerManager(binDir, srvCfg),
+		serverLocked:         strings.TrimSpace(overrides.Server) != "" || strings.TrimSpace(runtimeOverridesFromEnv().Server) != "",
+		initPending:          true,
+		lang:                 currentJoinLanguage(),
+		themeID:              normalizeThemeID(base.Theme),
+		accentColor:          normalizeHexColor(base.AccentColor),
+		elevated:             isElevated(),
+		server:               newServerManager(binDir, srvCfg),
+		credits:              append([]creditEntry(nil), projectCredits...),
+		creditsSource:        creditsSourceBuiltin,
+		creditHoverIdx:       -1,
+		creditPressIdx:       -1,
+		creditAvatars:        make(map[string]*gdipMemBitmap),
+		creditAvatarInFlight: make(map[string]bool),
 	}
 	palette := applyTheme(d.themeID, d.accentColor)
 	d.rebuildBrandLogo(palette)
@@ -2148,8 +2196,13 @@ func (d *joinDialog) targetEnabled(target int) bool {
 	switch target {
 	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
 		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount, targetTabCredits,
-		targetTopStatus, targetGoServer, targetAccountGoLaunch:
+		targetTopStatus, targetGoServer, targetAccountGoLaunch, targetCreditsRepo:
 		return true
+	case targetCreditsRefresh:
+		d.creditsMu.Lock()
+		syncing := d.creditsSyncing
+		d.creditsMu.Unlock()
+		return !syncing
 	case targetServer, targetAccount, targetPassword, targetGame:
 		return d.activeTab == tabLaunch && d.fieldEditable(target)
 	case targetLogin:
@@ -3245,7 +3298,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		if hit := d.resizeHit(int32(pt.X), int32(pt.Y)); hit != 0 {
 			return hit
 		}
-		if d.langMenuOpen || d.hitTarget(float32(pt.X), float32(pt.Y)) != targetNone {
+		if d.isClientHit(d.currentLayout(), float32(pt.X), float32(pt.Y)) {
 			return htClient
 		}
 		return htCaption
@@ -3294,6 +3347,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		d.freeFonts()
 		d.brandLogo.dispose()
 		d.brandLogo = nil
+		d.disposeCreditAvatars()
 		procPostQuitMessage.Call(0)
 		return 0
 
@@ -3364,15 +3418,39 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		}
 		target := d.hitTarget(x, y)
 		changed := d.setHover(target)
+		hoverCard := -1
+		if d.activeTab == tabCredits && target == targetNone {
+			hoverCard = d.hitCreditCard(d.currentLayout(), x, y)
+		}
+		if hoverCard != d.creditHoverIdx {
+			d.creditHoverIdx = hoverCard
+			changed = true
+		}
 		if changed {
 			d.startAnim()
+			if d.activeTab == tabCredits {
+				procInvalidateRect.Call(d.hwnd, 0, 0)
+			}
 		}
 		return 0
+
+	case wmMouseWheel:
+		if d.activeTab == tabCredits {
+			delta := int16(wparam >> 16)
+			step := -float32(delta) / 120.0 * d.dip(56)
+			d.scrollCreditsBy(step)
+			return 0
+		}
 
 	case wmMouseLeave:
 		d.tracking = false
 		d.mouseX, d.mouseY = -1, -1
-		if d.setHover(targetNone) {
+		changed := d.setHover(targetNone)
+		if d.creditHoverIdx != -1 {
+			d.creditHoverIdx = -1
+			changed = true
+		}
+		if changed {
 			d.startAnim()
 		}
 		return 0
@@ -3404,6 +3482,11 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			if d.targetEnabled(tr) {
 				d.pressBtn = tr
 				procInvalidateRect.Call(d.hwnd, 0, 0)
+			} else if tr == targetNone && d.activeTab == tabCredits {
+				if idx := d.hitCreditCard(d.currentLayout(), x, y); idx >= 0 {
+					d.creditPressIdx = idx
+					procInvalidateRect.Call(d.hwnd, 0, 0)
+				}
 			}
 			if d.activeTab == tabLaunch && tr >= targetServer && tr <= targetGame && d.fieldEditable(tr) {
 				d.setFocus(tr)
@@ -3419,13 +3502,33 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		y := float32(int16((lparam >> 16) & 0xFFFF))
 		d.mouseX, d.mouseY = x, y
 		btn := d.pressBtn
+		creditPress := d.creditPressIdx
 		d.pressBtn = -1
+		d.creditPressIdx = -1
 		d.dragField = -1
 		procReleaseCapture.Call()
+		if btn < 0 && creditPress >= 0 && d.activeTab == tabCredits {
+			if idx := d.hitCreditCard(d.currentLayout(), x, y); idx == creditPress {
+				entries := d.creditsList()
+				if idx >= 0 && idx < len(entries) {
+					if u := entries[idx].profileURL(); u != "" {
+						logfAsync("打开贡献者主页: %s", u)
+						openFileWithShell(u)
+					}
+				}
+			}
+			procInvalidateRect.Call(d.hwnd, 0, 0)
+			return 0
+		}
 		if btn >= 0 {
 			target := d.hitTarget(x, y)
 			if btn == target {
 				switch btn {
+				case targetCreditsRefresh:
+					d.startCreditsSync(true)
+				case targetCreditsRepo:
+					logfAsync("打开项目仓库: %s", creditsRepoURL)
+					openFileWithShell(creditsRepoURL)
 				case targetLanguage:
 					d.langMenuOpen = !d.langMenuOpen
 				case targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4:
@@ -3560,6 +3663,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 				cursor, _, _ = procLoadCursorW.Call(0, 32513) // IDC_IBEAM
 			} else if target >= 0 && d.targetEnabled(target) {
 				cursor, _, _ = procLoadCursorW.Call(0, 32649) // IDC_HAND
+			} else if target < 0 && d.activeTab == tabCredits &&
+				(d.creditHoverIdx >= 0 || d.hitCreditCard(d.currentLayout(), d.mouseX, d.mouseY) >= 0) {
+				cursor, _, _ = procLoadCursorW.Call(0, 32649) // IDC_HAND
 			}
 			procSetCursor.Call(cursor)
 			return 1
@@ -3619,6 +3725,16 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 
 	case wmAppStatusTick:
 		d.statusBusy = false
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+		return 0
+
+	case wmAppCreditsDone:
+		d.startAvatarLoaders()
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+		return 0
+
+	case wmAppCreditsAvatar:
+		d.flushPendingAvatars()
 		procInvalidateRect.Call(d.hwnd, 0, 0)
 		return 0
 
@@ -3978,6 +4094,9 @@ func (d *joinDialog) switchTab(tab int) {
 	}
 	if tab == tabServer {
 		d.refreshServerSnapshotAsync()
+	}
+	if tab == tabCredits {
+		d.ensureCreditsLoaded()
 	}
 	if d.hwnd != 0 {
 		procInvalidateRect.Call(d.hwnd, 0, 1)
@@ -5544,76 +5663,458 @@ func (d *joinDialog) drawCard(g *gfx, r rectF) {
 		d.dip(8), colCardBorder, d.scale)
 }
 
-// drawCreditsTab 画「贡献者名单」页：标题卡片 + 排序说明 + 名单网格 + 致谢文案。
-//
-// 名单按「列优先」铺开（先填满一列再换下一列），保持与数据源一致的顺序，
-// 让每次打开看到的排列都一样。名单不显示序号：这里不排名次。
-func (d *joinDialog) drawCreditsTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
-	// 标题卡片
-	d.drawCard(g, l.creditsHeader)
-	hx := l.creditsHeader.X + d.dip(20)
-	hw := l.creditsHeader.W - d.dip(40)
-	g.textRect(d.fitText(g, fs.section, joinText("贡献者名单"), hw), fs.section, colText,
-		rectF{hx, l.creditsHeader.Y + d.dip(12), hw, d.dip(22)}, false)
-	g.textRect(d.fitText(g, fs.small, joinText(creditsSubtitle), hw),
-		fs.small, colTextMuted, rectF{hx, l.creditsHeader.Y + d.dip(36), hw, d.dip(18)}, false)
-	g.textRect(d.fitText(g, fs.small, joinText(creditsOrderNote), hw),
-		fs.small, colInfo, rectF{hx, l.creditsHeader.Y + d.dip(54), hw, d.dip(18)}, false)
+type creditsGridLayout struct {
+	cols      int
+	rows      int
+	cardW     float32
+	cardH     float32
+	gap       float32
+	contentH  float32
+	maxScroll float32
+}
 
-	// 名单网格：列优先填充。行高固定，列宽均分。
-	grid := l.creditsGrid
-	rowH := d.dip(22)
-	if rowH <= 0 {
-		rowH = 22
+func (d *joinDialog) creditsList() []creditEntry {
+	d.creditsMu.Lock()
+	defer d.creditsMu.Unlock()
+	if len(d.credits) > 0 {
+		out := make([]creditEntry, len(d.credits))
+		copy(out, d.credits)
+		return out
 	}
-	rows := int(grid.H / rowH)
-	if rows < 1 {
-		rows = 1
+	out := make([]creditEntry, len(projectCredits))
+	copy(out, projectCredits)
+	return out
+}
+
+func (d *joinDialog) creditsGridMetrics(grid rectF, total int) creditsGridLayout {
+	gap := d.dip(8)
+	cardH := d.dip(48)
+	if cardH <= 0 {
+		cardH = 48
 	}
-	total := len(projectCredits)
-	cols := (total + rows - 1) / rows
+	minCardW := d.dip(164)
+	if minCardW <= 0 {
+		minCardW = 164
+	}
+	innerW := grid.W - d.dip(12)
+	if innerW < minCardW {
+		innerW = grid.W
+	}
+	cols := int((innerW + gap) / (minCardW + gap))
 	if cols < 1 {
 		cols = 1
 	}
-	colW := grid.W / float32(cols)
-	if colW < d.dip(80) {
-		colW = d.dip(80)
+	if cols > 4 {
+		cols = 4
 	}
+	cardW := (innerW - float32(cols-1)*gap) / float32(cols)
+	if cardW < d.dip(80) {
+		cardW = d.dip(80)
+	}
+	rows := 0
+	if total > 0 {
+		rows = (total + cols - 1) / cols
+	}
+	var contentH float32
+	if rows > 0 {
+		contentH = float32(rows)*cardH + float32(rows-1)*gap
+	}
+	maxScroll := contentH - grid.H
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	return creditsGridLayout{
+		cols:      cols,
+		rows:      rows,
+		cardW:     cardW,
+		cardH:     cardH,
+		gap:       gap,
+		contentH:  contentH,
+		maxScroll: maxScroll,
+	}
+}
 
-	for i, entry := range projectCredits {
-		col := i / rows
-		row := i % rows
-		if col >= cols {
-			break
-		}
-		x := grid.X + float32(col)*colW
-		y := grid.Y + float32(row)*rowH
-		if y+rowH > grid.Y+grid.H+d.dip(2) {
+func (d *joinDialog) creditCardRect(grid rectF, m creditsGridLayout, idx int, scroll float32) rectF {
+	if idx < 0 || m.cols <= 0 {
+		return rectF{}
+	}
+	col := idx % m.cols
+	row := idx / m.cols
+	return rectF{
+		X: grid.X + float32(col)*(m.cardW+m.gap),
+		Y: grid.Y + float32(row)*(m.cardH+m.gap) - scroll,
+		W: m.cardW,
+		H: m.cardH,
+	}
+}
+
+func (d *joinDialog) hitCreditCard(l dialogLayout, x, y float32) int {
+	if !l.creditsGrid.contains(x, y) {
+		return -1
+	}
+	entries := d.creditsList()
+	m := d.creditsGridMetrics(l.creditsGrid, len(entries))
+	scroll := d.creditsScroll
+	if scroll < 0 {
+		scroll = 0
+	}
+	if scroll > m.maxScroll {
+		scroll = m.maxScroll
+	}
+	for i := range entries {
+		r := d.creditCardRect(l.creditsGrid, m, i, scroll)
+		if r.Y+r.H < l.creditsGrid.Y || r.Y > l.creditsGrid.Y+l.creditsGrid.H {
 			continue
 		}
-		nameW := colW - d.dip(12)
-		if nameW < d.dip(40) {
-			nameW = d.dip(40)
+		if r.contains(x, y) {
+			return i
 		}
-		g.textRect(d.fitText(g, fs.small, entry.Login, nameW), fs.small, colText,
-			rectF{x + d.dip(4), y, nameW, rowH}, false)
+	}
+	return -1
+}
+
+func (d *joinDialog) scrollCreditsBy(delta float32) {
+	entries := d.creditsList()
+	l := d.currentLayout()
+	m := d.creditsGridMetrics(l.creditsGrid, len(entries))
+	next := d.creditsScroll + delta
+	if next < 0 {
+		next = 0
+	}
+	if next > m.maxScroll {
+		next = m.maxScroll
+	}
+	if next == d.creditsScroll {
+		return
+	}
+	d.creditsScroll = next
+	if d.mouseX >= 0 && d.mouseY >= 0 {
+		d.creditHoverIdx = d.hitCreditCard(l, d.mouseX, d.mouseY)
+	}
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+	}
+}
+
+func (d *joinDialog) ensureCreditsLoaded() {
+	d.creditsMu.Lock()
+	shouldSync := !d.creditsFetched && !d.creditsSyncing
+	d.creditsMu.Unlock()
+	if shouldSync {
+		d.startCreditsSync(false)
+	}
+	d.startAvatarLoaders()
+}
+
+func (d *joinDialog) startCreditsSync(force bool) {
+	d.creditsMu.Lock()
+	if d.creditsSyncing {
+		d.creditsMu.Unlock()
+		return
+	}
+	if !force && d.creditsFetched {
+		d.creditsMu.Unlock()
+		return
+	}
+	d.creditsSyncing = true
+	d.creditsMu.Unlock()
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
 	}
 
-	// 致谢文案：说明名单来源、无 git 记录的贡献者与玩家反馈。
+	hwnd := d.hwnd
+	cacheDir := runtimeCacheDir()
+	go func() {
+		res := fetchDynamicCredits(context.Background(), nil, cacheDir, projectCredits, nil)
+		d.creditsMu.Lock()
+		if len(res.Entries) > 0 {
+			d.credits = res.Entries
+		}
+		d.creditsSource = res.Source
+		d.creditsAdded = res.AddedCount
+		d.creditsSyncing = false
+		d.creditsFetched = true
+		d.creditsMu.Unlock()
+		if hwnd != 0 {
+			procPostMessage.Call(hwnd, wmAppCreditsDone, 0, 0)
+		}
+	}()
+}
+
+func (d *joinDialog) startAvatarLoaders() {
+	if d.hwnd == 0 {
+		return
+	}
+	entries := d.creditsList()
+	var todo []creditEntry
+	d.creditsMu.Lock()
+	if d.creditAvatars == nil {
+		d.creditAvatars = make(map[string]*gdipMemBitmap)
+	}
+	if d.creditAvatarInFlight == nil {
+		d.creditAvatarInFlight = make(map[string]bool)
+	}
+	for _, entry := range entries {
+		key := strings.ToLower(strings.TrimSpace(entry.Login))
+		if key == "" {
+			continue
+		}
+		if d.creditAvatars[key] != nil || d.creditAvatarInFlight[key] {
+			continue
+		}
+		d.creditAvatarInFlight[key] = true
+		todo = append(todo, entry)
+	}
+	d.creditsMu.Unlock()
+	if len(todo) == 0 {
+		return
+	}
+
+	hwnd := d.hwnd
+	cacheDir := runtimeCacheDir()
+	go func(items []creditEntry) {
+		ch := make(chan creditEntry, len(items))
+		for _, item := range items {
+			ch <- item
+		}
+		close(ch)
+
+		client := newCreditsHTTPClient()
+		workers := 4
+		if len(items) < workers {
+			workers = len(items)
+		}
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for entry := range ch {
+					key := strings.ToLower(strings.TrimSpace(entry.Login))
+					pngBytes, err := loadOrFetchAvatarPNG(context.Background(), client, cacheDir, entry)
+					var rgba *image.RGBA
+					if err == nil && len(pngBytes) > 0 {
+						if img, decErr := png.Decode(bytes.NewReader(pngBytes)); decErr == nil {
+							rgba = circularRGBAFromImage(img, creditsAvatarSize)
+						}
+					}
+					d.creditsMu.Lock()
+					delete(d.creditAvatarInFlight, key)
+					if rgba != nil {
+						d.creditAvatarPending = append(d.creditAvatarPending, creditAvatarPayload{key: key, rgba: rgba})
+					}
+					d.creditsMu.Unlock()
+					if rgba != nil && hwnd != 0 {
+						procPostMessage.Call(hwnd, wmAppCreditsAvatar, 0, 0)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}(todo)
+}
+
+func (d *joinDialog) flushPendingAvatars() {
+	d.creditsMu.Lock()
+	pending := d.creditAvatarPending
+	d.creditAvatarPending = nil
+	if d.creditAvatars == nil {
+		d.creditAvatars = make(map[string]*gdipMemBitmap)
+	}
+	d.creditsMu.Unlock()
+
+	for _, item := range pending {
+		if item.rgba == nil {
+			continue
+		}
+		bmp, err := newMemBitmapFromRGBA(item.rgba)
+		if err != nil {
+			continue
+		}
+		d.creditsMu.Lock()
+		if prev := d.creditAvatars[item.key]; prev != nil {
+			prev.dispose()
+		}
+		d.creditAvatars[item.key] = bmp
+		d.creditsMu.Unlock()
+	}
+}
+
+func (d *joinDialog) disposeCreditAvatars() {
+	d.creditsMu.Lock()
+	defer d.creditsMu.Unlock()
+	for k, bmp := range d.creditAvatars {
+		if bmp != nil {
+			bmp.dispose()
+		}
+		delete(d.creditAvatars, k)
+	}
+	d.creditAvatarPending = nil
+}
+
+func (d *joinDialog) creditsStatusBadge() (string, uint32) {
+	d.creditsMu.Lock()
+	syncing := d.creditsSyncing
+	source := d.creditsSource
+	added := d.creditsAdded
+	d.creditsMu.Unlock()
+
+	if syncing {
+		return joinText("正在同步最新名单…"), colInfo
+	}
+	switch source {
+	case creditsSourceLive:
+		if added > 0 {
+			return joinTextf("已发现 %d 位新贡献者", added), colOk
+		}
+		return joinText("已实时同步"), colOk
+	case creditsSourceMirror:
+		if added > 0 {
+			return joinTextf("已发现 %d 位新贡献者", added), colInfo
+		}
+		return joinText("镜像同步名单"), colInfo
+	case creditsSourceCache:
+		return joinText("本地缓存名单"), colTextMuted
+	default:
+		return joinText("离线内置名单"), colTextMuted
+	}
+}
+
+// drawCreditsTab 画「贡献者名单」页：标题卡片 + 头像卡片网格（支持滚轮滚动与点击跳转 GitHub 主页）+ 致谢文案。
+func (d *joinDialog) drawCreditsTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	// 标题卡片 + 同步状态标签 + 手动刷新按钮
+	d.drawCard(g, l.creditsHeader)
+	hx := l.creditsHeader.X + d.dip(20)
+	fullW := l.creditsHeader.W - d.dip(40)
+	pillW := d.dip(132)
+	pillRect := rectF{l.creditsRefresh.X - pillW - d.dip(8), l.creditsHeader.Y + d.dip(15), pillW, d.dip(24)}
+	titleW := pillRect.X - hx - d.dip(8)
+	if titleW < d.dip(100) {
+		titleW = d.dip(100)
+	}
+	g.textRect(d.fitText(g, fs.section, joinText("贡献者名单"), titleW), fs.section, colText,
+		rectF{hx, l.creditsHeader.Y + d.dip(12), titleW, d.dip(22)}, false)
+
+	statusText, statusColor := d.creditsStatusBadge()
+	if pillRect.X >= hx+d.dip(100) {
+		g.fillRound(pillRect, d.dip(12), withAlpha(statusColor, 26))
+		g.strokeRound(pillRect, d.dip(12), withAlpha(statusColor, 90), d.scale)
+		g.textRect(d.fitText(g, fs.small, statusText, pillRect.W-d.dip(12)), fs.small, statusColor, pillRect, true)
+	}
+
+	d.creditsMu.Lock()
+	syncing := d.creditsSyncing
+	d.creditsMu.Unlock()
+	d.drawButton(g, fs, l.creditsRefresh, joinText("刷新名单"), btnSecondary, syncing,
+		d.hover[targetCreditsRefresh], d.pressBtn == targetCreditsRefresh)
+
+	g.textRect(d.fitText(g, fs.small, joinText(creditsSubtitle), fullW),
+		fs.small, colTextMuted, rectF{hx, l.creditsHeader.Y + d.dip(44), fullW, d.dip(18)}, false)
+	g.textRect(d.fitText(g, fs.small, joinText(creditsOrderNote), fullW),
+		fs.small, colInfo, rectF{hx, l.creditsHeader.Y + d.dip(64), fullW, d.dip(18)}, false)
+
+	// 可滚动头像卡片网格（GDI+ 裁剪防溢出）
+	entries := d.creditsList()
+	grid := l.creditsGrid
+	m := d.creditsGridMetrics(grid, len(entries))
+	if d.creditsScroll > m.maxScroll {
+		d.creditsScroll = m.maxScroll
+	}
+	if d.creditsScroll < 0 {
+		d.creditsScroll = 0
+	}
+
+	g.setClip(grid)
+	for i, entry := range entries {
+		r := d.creditCardRect(grid, m, i, d.creditsScroll)
+		if r.Y+r.H < grid.Y || r.Y > grid.Y+grid.H {
+			continue
+		}
+		hovered := i == d.creditHoverIdx
+		pressed := i == d.creditPressIdx
+
+		fill := colCardBg
+		border := colCardBorder
+		if pressed {
+			fill = withAlpha(colAccent, 38)
+			border = colAccent
+		} else if hovered {
+			fill = withAlpha(colAccent, 22)
+			border = withAlpha(colAccent, 180)
+		}
+		g.fillRound(r, d.dip(8), fill)
+		g.strokeRound(r, d.dip(8), border, d.scale)
+
+		avSize := d.dip(30)
+		avRect := rectF{r.X + d.dip(8), r.Y + (r.H-avSize)/2, avSize, avSize}
+		key := strings.ToLower(strings.TrimSpace(entry.Login))
+		d.creditsMu.Lock()
+		bmp := d.creditAvatars[key]
+		d.creditsMu.Unlock()
+		if bmp != nil && bmp.handle != 0 {
+			procGdipDrawImageRect.Call(g.g, bmp.handle, f32bits(avRect.X), f32bits(avRect.Y), f32bits(avRect.W), f32bits(avRect.H))
+		} else {
+			// 离线或尚未下载完成时：绘制主题色首字母圆徽。
+			g.fillRound(avRect, avSize/2, withAlpha(colAccent, 44))
+			g.strokeRound(avRect, avSize/2, withAlpha(colAccent, 120), d.scale)
+			initial := "?"
+			for _, ch := range entry.Login {
+				initial = strings.ToUpper(string(ch))
+				break
+			}
+			g.textRect(initial, fs.small, colAccent, avRect, true)
+		}
+
+		textX := avRect.X + avRect.W + d.dip(8)
+		textW := r.X + r.W - d.dip(8) - textX
+		if textW < d.dip(32) {
+			textW = d.dip(32)
+		}
+		nameColor := uint32(colText)
+		subColor := uint32(colTextMuted)
+		if hovered || pressed {
+			nameColor = colAccent
+			subColor = colInfo
+		}
+		g.textRect(d.fitText(g, fs.small, entry.Login, textW), fs.small, nameColor,
+			rectF{textX, r.Y + d.dip(7), textW, d.dip(18)}, false)
+		g.textRect(d.fitText(g, fs.small, "github.com/"+entry.Login, textW), fs.small, subColor,
+			rectF{textX, r.Y + d.dip(24), textW, d.dip(16)}, false)
+	}
+	g.resetClip()
+
+	// 右侧轻量滚动条指示
+	if m.maxScroll > 0 && m.contentH > 0 {
+		trackX := grid.X + grid.W - d.dip(5)
+		trackRect := rectF{trackX, grid.Y + d.dip(2), d.dip(4), grid.H - d.dip(4)}
+		g.fillRound(trackRect, d.dip(2), withAlpha(colBorder, 120))
+		thumbH := trackRect.H * (grid.H / m.contentH)
+		if thumbH < d.dip(24) {
+			thumbH = d.dip(24)
+		}
+		ratio := d.creditsScroll / m.maxScroll
+		thumbY := trackRect.Y + (trackRect.H-thumbH)*ratio
+		g.fillRound(rectF{trackRect.X, thumbY, trackRect.W, thumbH}, d.dip(2), withAlpha(colAccent, 180))
+	}
+
+	// 致谢文案 + 可点击的仓库链接
 	d.drawCard(g, l.creditsNote)
 	nx := l.creditsNote.X + d.dip(18)
 	nw := l.creditsNote.W - d.dip(36)
 	py := l.creditsNote.Y + d.dip(10)
 	lineH := d.dip(17)
-	for _, line := range wrapByWidth(g, fs.small, joinText(creditsNote), nw, 3) {
-		if py+lineH > l.creditsNote.Y+l.creditsNote.H-d.dip(6) {
+	for _, line := range wrapByWidth(g, fs.small, joinText(creditsNote), nw, 2) {
+		if py+lineH > l.creditsRepo.Y-d.dip(2) {
 			break
 		}
 		g.textRect(line, fs.small, colTextMuted, rectF{nx, py, nw, lineH}, false)
 		py += lineH
 	}
-	g.textRect(d.fitText(g, fs.small, creditsRepoURL, nw), fs.small, colInfo,
-		rectF{nx, py, nw, lineH}, false)
+	repoColor := uint32(colInfo)
+	if d.hover[targetCreditsRepo] > 0.1 || d.pressBtn == targetCreditsRepo {
+		repoColor = colAccent
+	}
+	g.textRect(d.fitText(g, fs.small, creditsRepoURL, l.creditsRepo.W), fs.small, repoColor, l.creditsRepo, false)
 
 	d.drawButton(g, fs, l.creditsGoLaunch, joinText("返回启动台"), btnPrimary, false,
 		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)

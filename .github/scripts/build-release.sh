@@ -36,6 +36,9 @@ LDFLAGS="${LDFLAGS} -X 'github.com/OpenFisherCommunity/OFCL/internal/buildinfo.B
 LDFLAGS="${LDFLAGS} -X 'github.com/OpenFisherCommunity/OFCL/internal/buildinfo.GitCommit=${SHORT_SHA}'"
 LDFLAGS="${LDFLAGS} -X 'github.com/OpenFisherCommunity/OFCL/internal/buildinfo.SourceDir=${ROOT}'"
 
+if command -v python3 >/dev/null 2>&1; then
+  python3 tools/sync_credits.py || true
+fi
 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/launcher.exe" ./cmd/launcher
 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/join.exe" ./cmd/join
 go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/bin/join-config-key.exe" ./tools/join-config-key

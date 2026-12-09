@@ -63,8 +63,11 @@ func TestResolveAndApplyThemeUpdatesColors(t *testing.T) {
 	}
 
 	applyTheme("light", "")
-	if colBgTop != 0xFFF4F7FB || colHoverBase != 0xFF0F172A || colAccent != 0xFF10B981 {
-		t.Fatalf("applyTheme(light) did not update light colors: bg=0x%08X hover=0x%08X", colBgTop, colHoverBase)
+	if colBgTop != 0xFFF4F7FB || colHoverBase != 0xFF0F172A || colAccent != 0xFF18181B {
+		t.Fatalf("applyTheme(light) did not update light colors: bg=0x%08X hover=0x%08X accent=0x%08X", colBgTop, colHoverBase, colAccent)
+	}
+	if defaultThemeID != "mono" {
+		t.Fatalf("defaultThemeID = %q, want mono", defaultThemeID)
 	}
 }
 
@@ -91,5 +94,41 @@ func TestConfigAndDialogPersistThemeSettings(t *testing.T) {
 	reloaded, _ := loadConfigAt(d.path, filepath.Dir(d.path))
 	if reloaded.Theme != "amber" || reloaded.AccentColor != "#FB7185" {
 		t.Fatalf("reloaded dialog config mismatch: theme=%q accent=%q", reloaded.Theme, reloaded.AccentColor)
+	}
+}
+
+func TestThemePrefsPersistAcrossRestartsAndReadonlySidecar(t *testing.T) {
+	t.Cleanup(func() { applyTheme(defaultThemeID, "") })
+
+	exe := t.TempDir()
+	cache := t.TempDir()
+	sidecar := filepath.Join(exe, "join.json")
+
+	// 场景 1：存在旁注 join.json 但未写 theme 字段时，读取 ui_prefs.json 恢复用户上次设置的主题。
+	if err := saveConfigAt(sidecar, config{Cert: "server.crt", Region: "CN"}, exe); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveThemePrefs(cache, "ocean", "#38BDF8"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ := loadConfigWithPrefs(sidecar, exe, cache)
+	if loaded.Theme != "ocean" || loaded.AccentColor != "#38BDF8" {
+		t.Fatalf("expected ui_prefs fallback over unthemed sidecar, got theme=%q accent=%q", loaded.Theme, loaded.AccentColor)
+	}
+
+	// 场景 2：applyInitResult 同步更新 d.local 的 Theme 与 AccentColor，避免后续操作回退到旧主题。
+	d := newDialogStateForTest(t)
+	d.session = nil
+	d.loginBusy = false
+	d.themeID = "violet"
+	d.accentColor = "#A78BFA"
+	d.initResult = &initTaskResult{
+		Resolved: runtimeConfig{
+			Config: config{Host: "127.0.0.1", Port: 443, Cert: "server.crt", Region: "CN"},
+		},
+	}
+	d.applyInitResult()
+	if d.local.Theme != "violet" || d.local.AccentColor != "#A78BFA" {
+		t.Fatalf("expected applyInitResult to preserve d.local theme/accent, got (%q, %q)", d.local.Theme, d.local.AccentColor)
 	}
 }

@@ -1169,10 +1169,11 @@ type joinDialog struct {
 	// serverBusy 表示正在做启动/停止/重启，避免用户连点导致重复拉起。
 	// serverMu 保护 serverBusy 与 serverNote/serverErr：后台 goroutine 写、
 	// UI 线程读，不能只靠 serverBusy 的裸读写。
-	serverMu   sync.Mutex
-	serverBusy bool
-	serverNote string // 组件操作的结果提示
-	serverErr  bool   // serverNote 是否为错误
+	serverMu         sync.Mutex
+	serverBusy       bool
+	serverNote       string // 组件操作的结果提示
+	serverErr        bool   // serverNote 是否为错误
+	topStatusActualW float32
 }
 
 // 服务端组件卡片上的操作种类。
@@ -1298,7 +1299,7 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	row2Y := l.heroCard.Y + l.heroCard.H + d.dip(16)
 	statusWCard := d.dip(292)
 	formW := contentW - statusWCard - d.dip(16)
-	cardH := d.dip(424)
+	cardH := d.dip(410)
 	l.formCard = rectF{contentX, row2Y, formW, cardH}
 
 	fx := l.formCard.X + d.dip(22)
@@ -1317,7 +1318,7 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.gameField = rectF{fx, row2Y + d.dip(210), fw - browseW - d.dip(12), d.dip(42)}
 	l.auto = rectF{fx + fw - browseW, row2Y + d.dip(210), browseW, d.dip(42)}
 
-	l.note = rectF{fx, row2Y + d.dip(274), fw, d.dip(126)}
+	l.note = rectF{fx, row2Y + d.dip(274), fw, d.dip(112)}
 
 	l.statusCard = rectF{contentX + formW + d.dip(16), row2Y, statusWCard, cardH}
 	cx := l.statusCard.X + d.dip(20)
@@ -1333,9 +1334,9 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	for i := 0; i < 4; i++ {
 		l.statusServices[i] = rectF{cx, row2Y + d.dip(250) + float32(i)*d.dip(26), innerW, d.dip(22)}
 	}
-	l.goServer = rectF{cx, row2Y + cardH - d.dip(50), innerW, d.dip(34)}
+	l.goServer = rectF{cx, row2Y + cardH - d.dip(46), innerW, d.dip(34)}
 
-	l.openSource = rectF{contentX, row2Y + cardH + d.dip(16), contentW, d.dip(42)}
+	l.openSource = rectF{contentX, row2Y + cardH + d.dip(12), contentW, d.dip(54)}
 
 	l.login = rectF{contentX + contentW - d.dip(148), footerBtn, d.dip(148), btnH}
 
@@ -1432,10 +1433,10 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 
 	// ---- Tab 5: 账号与说明 ----
 	ay := bodyTop
-	l.accountCards[0] = rectF{contentX, ay, contentW, d.dip(148)}
-	l.accountCards[1] = rectF{contentX, ay + d.dip(160), contentW, d.dip(144)}
-	l.accountCards[2] = rectF{contentX, ay + d.dip(316), contentW, d.dip(144)}
-	l.accountCards[3] = rectF{contentX, ay + d.dip(472), contentW, d.dip(108)}
+	l.accountCards[0] = rectF{contentX, ay, contentW, d.dip(142)}
+	l.accountCards[1] = rectF{contentX, ay + d.dip(152), contentW, d.dip(138)}
+	l.accountCards[2] = rectF{contentX, ay + d.dip(300), contentW, d.dip(138)}
+	l.accountCards[3] = rectF{contentX, ay + d.dip(448), contentW, d.dip(126)}
 	l.accountGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
 	l.accountAdmin = rectF{l.accountGoLaunch.X - d.dip(12) - d.dip(146), footerBtn, d.dip(146), btnH}
 
@@ -1516,9 +1517,19 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 
 func (d *joinDialog) currentLayout() dialogLayout {
 	var rc winRect
-	procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
+	if d.hwnd != 0 {
+		procGetClientRect.Call(d.hwnd, uintptr(unsafe.Pointer(&rc)))
+	}
 	w := float32(rc.Right - rc.Left)
 	h := float32(rc.Bottom - rc.Top)
+	if w <= 0 || h <= 0 {
+		sc := d.scale
+		if sc <= 0 {
+			sc = 1
+		}
+		w = float32(dialogWidth) * sc
+		h = float32(dialogHeight) * sc
+	}
 	return d.layout(w, h)
 }
 
@@ -1553,7 +1564,14 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 	case l.modeLAN.contains(x, y):
 		return targetModeLAN
 	case l.topStatusArea.contains(x, y):
-		return targetTopStatus
+		statusHit := l.topStatusArea
+		if d.topStatusActualW > 0 && d.topStatusActualW < statusHit.W {
+			statusHit.W = d.topStatusActualW
+		}
+		if statusHit.contains(x, y) {
+			return targetTopStatus
+		}
+		return targetNone
 	case l.tabs[tabLaunch].contains(x, y):
 		return targetTabLaunch
 	case l.tabs[tabServer].contains(x, y):
@@ -2373,7 +2391,7 @@ func (d *joinDialog) selectLanguage(code string) {
 	if d.hwnd != 0 {
 		title, _ := windows.UTF16PtrFromString(joinText(appTitle))
 		procSetWindowTextW.Call(d.hwnd, uintptr(unsafe.Pointer(title)))
-		procInvalidateRect.Call(d.hwnd, 0, 0)
+		procInvalidateRect.Call(d.hwnd, 0, 1)
 	}
 }
 
@@ -2467,10 +2485,19 @@ func normalizeGamePath(raw string) (string, error) {
 		return "", fmt.Errorf("游戏目录不存在或无法访问（网络盘/离线盘会超时）: %s", raw)
 	}
 	exe := filepath.Join(raw, "rf4_x64.exe")
-	if !quickIsGameExe(exe) {
-		return "", fmt.Errorf("目录下没有 rf4_x64.exe: %s", raw)
+	if quickIsGameExe(exe) {
+		return exe, nil
 	}
-	return exe, nil
+	// 防呆兜底：用户选中游戏上级目录（如 steamapps\common）或子目录时自动识别 rf4_x64.exe。
+	for _, candidate := range []string{
+		filepath.Join(raw, "RussianFishing4", "rf4_x64.exe"),
+		filepath.Join(filepath.Dir(raw), "rf4_x64.exe"),
+	} {
+		if quickIsGameExe(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("目录下没有 rf4_x64.exe: %s", raw)
 }
 
 // startInitTask 在窗口已显示后补齐远程签名配置与本地登录缓存。
@@ -2506,7 +2533,7 @@ func (d *joinDialog) startInitTask(account string) {
 				logf("自动识别游戏目录: %s", found)
 				if res.Session != nil {
 					res.Message = "已自动识别游戏目录并载入登录缓存，可直接启动游戏"
-				} else if res.Message == "" {
+				} else if !res.AuthRevoked {
 					res.Message = "已自动识别游戏目录：" + res.AutoGameDir
 				}
 			}
@@ -2550,15 +2577,36 @@ func (d *joinDialog) applyInitResult() {
 	if strings.TrimSpace(d.fields[targetAccount].value()) == "" && res.Login != "" {
 		d.fields[targetAccount] = newInputField(res.Login, 128)
 	}
+	gameAutoApplied := false
 	if res.AutoGameDir != "" {
 		curGame := strings.TrimSpace(d.fields[targetGame].value())
 		if curGame == "" || strings.EqualFold(curGame, filepath.Dir(d.base.GamePath)) || strings.EqualFold(curGame, d.base.GamePath) {
 			d.fields[targetGame] = newInputField(res.AutoGameDir, 260)
-			d.markFieldChanged(targetGame)
 			d.base.GamePath = res.AutoGameExe
 			resolved.Config.GamePath = res.AutoGameExe
 			d.initial.Config.GamePath = res.AutoGameExe
-			d.scheduleUserSave()
+			gameAutoApplied = true
+			if d.hwnd != 0 && d.path != "" {
+				cfgCopy := d.base
+				savePath := d.path
+				d.lastPersisted = cfgCopy.Server + "\x00" + cfgCopy.Account + "\x00" + cfgCopy.GamePath
+				d.saveHint = "已保存"
+				go func() {
+					if err := saveConfig(savePath, cfgCopy); err != nil {
+						logf("自动保存识别的游戏目录失败: %v", err)
+					}
+				}()
+			}
+		}
+	}
+	if gameAutoApplied && strings.TrimSpace(res.Message) == "" && !res.AuthRevoked {
+		res.Message = "已自动识别游戏目录：" + res.AutoGameDir
+	}
+	if !gameAutoApplied && strings.HasPrefix(res.Message, "已自动识别游戏目录") {
+		if res.Session != nil {
+			res.Message = "已载入有效期内的本地登录缓存，确认游戏目录后可主动启动"
+		} else {
+			res.Message = ""
 		}
 	}
 	d.result = resolved
@@ -2577,7 +2625,9 @@ func (d *joinDialog) applyInitResult() {
 		d.setInfo(res.Message)
 	}
 	d.refreshStartReady()
-	procInvalidateRect.Call(d.hwnd, 0, 0)
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+	}
 }
 
 func evaluateInitSession(cfg config, account string, now time.Time, verifyFn func(config, launcherSession) error) (*launcherSession, config, string, bool) {
@@ -2635,6 +2685,10 @@ func (d *joinDialog) autoDetectAction() {
 
 func (d *joinDialog) finishBrowse() {
 	d.browsing = false
+	if d.saveTimer && d.hwnd != 0 {
+		procKillTimer.Call(d.hwnd, idtimerSave)
+		d.saveTimer = false
+	}
 	d.taskMu.Lock()
 	res := d.browseResult
 	d.browseResult = nil
@@ -2648,6 +2702,12 @@ func (d *joinDialog) finishBrowse() {
 		d.setError(res.Err, res.Field)
 		return
 	}
+	exePath := filepath.Join(res.Dir, "rf4_x64.exe")
+	d.base.GamePath = exePath
+	d.local.GamePath = exePath
+	d.result.Config.GamePath = exePath
+	d.lastPersisted = d.base.Server + "\x00" + d.base.Account + "\x00" + exePath
+	d.saveHint = "已保存"
 	logfAsync("已保存游戏目录: %s", res.Dir)
 	d.setInfo("已选择并保存：" + res.Dir)
 }
@@ -2722,7 +2782,7 @@ func (d *joinDialog) finishDiagnose() {
 	d.fixStatusErr = false
 	status := res.SummaryHeadline()
 	if res.ReportPath != "" {
-		status += "（报告已保存）"
+		status += joinText("（报告已保存）")
 	}
 	if res.CheckFails > 0 {
 		d.setError(status, targetNone)
@@ -2807,7 +2867,18 @@ func (d *joinDialog) loginAction() {
 		if d.busy() {
 			return
 		}
-		d.setError("请填写服务器、账号和密码", targetNone)
+		switch {
+		case strings.TrimSpace(d.fields[targetServer].value()) == "":
+			if d.connMode == connModeLAN {
+				d.setError("当前为局域网模式，请填写房主局域网或虚拟局域网 IP（如 192.168.1.100:443 或 26.x.x.x:26）", targetServer)
+			} else {
+				d.setError("请填写服务器地址（本地一般为 127.0.0.1:443）", targetServer)
+			}
+		case strings.TrimSpace(d.fields[targetAccount].value()) == "":
+			d.setError("请填写登录账号", targetAccount)
+		default:
+			d.setError("请输入账号密码后再登录", targetPassword)
+		}
 		return
 	}
 	cfg, target, err := d.collect(false)
@@ -2849,6 +2920,14 @@ func (d *joinDialog) loginAction() {
 		}
 		resolved, resolveErr := newRuntimeResolver().resolve(input, overrides, true)
 		result = completeLoginAttempt(result, cfg, account, password, resolved, resolveErr, loginToGateway, verifyJoinSession)
+		if result.Err != "" && targetIsLocal && serverMgr != nil {
+			if avail, _ := serverMgr.Available(); !avail {
+				low := strings.ToLower(result.Err)
+				if strings.Contains(result.Err, "连接") || strings.Contains(low, "refused") || strings.Contains(low, "timeout") {
+					result.Err += "（本机未检测到服务端程序：单机请使用完整服务端包，联机请切到顶部「局域网」并填房主 IP）"
+				}
+			}
+		}
 		logf("登录：网关认证完成（用时 %dms）: err=%q", time.Since(started).Milliseconds(), result.Err)
 		d.loginMu.Lock()
 		d.loginResult = &result
@@ -3578,6 +3657,7 @@ func (d *joinDialog) clearError() {
 		d.errText = ""
 		d.errField = -1
 		d.infoText = ""
+		d.noteCacheLines = nil
 	}
 }
 
@@ -3585,20 +3665,26 @@ func (d *joinDialog) setError(text string, field int) {
 	d.errText = text
 	d.errField = field
 	d.infoText = ""
+	d.noteCacheLines = nil
 	if field >= 0 {
 		d.focus = field
 		d.caretOn = true
 	}
 	d.startAnim()
-	procInvalidateRect.Call(d.hwnd, 0, 0)
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+	}
 }
 
 func (d *joinDialog) setInfo(text string) {
 	d.errText = ""
 	d.errField = -1
 	d.infoText = text
+	d.noteCacheLines = nil
 	d.startAnim()
-	procInvalidateRect.Call(d.hwnd, 0, 0)
+	if d.hwnd != 0 {
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+	}
 }
 
 func (d *joinDialog) acceptRune(r rune) bool {
@@ -4233,55 +4319,106 @@ func (d *joinDialog) drawCountryFlag(g *gfx, code string, r rectF) {
 func (d *joinDialog) drawTopStatusPills(g *gfx, fs *fontSet, l dialogLayout) {
 	area := l.topStatusArea
 	if area.W <= d.dip(40) {
+		d.topStatusActualW = 0
 		return
 	}
-	hover := d.hover[targetTopStatus]
-	if hover > 0.01 {
-		g.fillRound(area, d.dip(6), withAlpha(colHoverBase, uint8(10*hover)))
-	}
 	type pillItem struct {
-		label   string
-		running bool
+		label     string
+		running   bool
+		activeCol uint32
 	}
-	var pills [5]pillItem
-	pills[0] = pillItem{label: "gameserver"}
-	pills[1] = pillItem{label: "gateway"}
-	pills[2] = pillItem{label: "admin"}
-	pills[3] = pillItem{label: "launcher"}
-	pills[4] = pillItem{label: "RF4"}
+	hasRunningServer := false
+	clientRunning := false
+	var serverPills [4]pillItem
+	serverPills[0] = pillItem{label: "gameserver", activeCol: colOk}
+	serverPills[1] = pillItem{label: "gateway", activeCol: colOk}
+	serverPills[2] = pillItem{label: "admin", activeCol: colOk}
+	serverPills[3] = pillItem{label: "launcher", activeCol: colOk}
 	if d.server != nil {
 		for _, st := range d.server.AllComponentStatus() {
+			running := st.State == "running"
+			if running {
+				hasRunningServer = true
+			}
 			switch st.Name {
 			case "gameserver":
-				pills[0].running = st.State == "running"
+				serverPills[0].running = running
 			case "gateway":
-				pills[1].running = st.State == "running"
+				serverPills[1].running = running
 			case "admin":
-				pills[2].running = st.State == "running"
+				serverPills[2].running = running
 			case "launcher":
-				pills[3].running = st.State == "running"
+				serverPills[3].running = running
 			}
 		}
-		pills[4].running = d.server.GameClientPID() > 0
+		clientRunning = d.server.GameClientPID() > 0
+	}
+
+	var pills []pillItem
+	if d.connMode == connModeLAN && !hasRunningServer {
+		lanLabel := joinText("局域网客户端")
+		lanCol := uint32(colOk)
+		if port := currentServerPort(d.fields[targetServer].value(), d.base.Port); port != 443 {
+			lanLabel = joinText("本机443代理")
+			lanCol = colInfo
+		}
+		pills = []pillItem{
+			{label: lanLabel, running: true, activeCol: lanCol},
+			{label: "RF4", running: clientRunning, activeCol: colOk},
+		}
+	} else {
+		pills = append(pills, serverPills[:]...)
+		pills = append(pills, pillItem{label: "RF4", running: clientRunning, activeCol: colOk})
 	}
 
 	x := area.X + d.dip(4)
 	rightLimit := area.X + area.W - d.dip(4)
+	type measuredPill struct {
+		pillItem
+		rect rectF
+	}
+	var visible []measuredPill
 	for _, p := range pills {
 		tw := g.measure(p.label, fs.small).W
 		pw := tw + d.dip(22)
 		if x+pw > rightLimit {
 			break
 		}
-		pr := rectF{x, area.Y + d.dip(3), pw, area.H - d.dip(6)}
+		visible = append(visible, measuredPill{
+			pillItem: p,
+			rect:     rectF{x, area.Y + d.dip(3), pw, area.H - d.dip(6)},
+		})
+		x += pw + d.dip(5)
+	}
+	if len(visible) == 0 {
+		d.topStatusActualW = 0
+		return
+	}
+	last := visible[len(visible)-1].rect
+	usedW := last.X + last.W + d.dip(4) - area.X
+	if usedW > area.W {
+		usedW = area.W
+	}
+	d.topStatusActualW = usedW
+
+	if hover := d.hover[targetTopStatus]; hover > 0.01 {
+		g.fillRound(rectF{area.X, area.Y, usedW, area.H}, d.dip(6), withAlpha(colHoverBase, uint8(10*hover)))
+	}
+
+	for _, vp := range visible {
+		pr := vp.rect
 		fill := uint32(colInputBg)
 		border := uint32(colCardBorder)
 		dotCol := uint32(colHint)
 		textCol := uint32(colTextMuted)
-		if p.running {
-			fill = withAlpha(colOk, 24)
-			border = withAlpha(colOk, 96)
-			dotCol = colOk
+		if vp.running {
+			ac := vp.activeCol
+			if ac == 0 {
+				ac = colOk
+			}
+			fill = withAlpha(ac, 24)
+			border = withAlpha(ac, 96)
+			dotCol = ac
 			textCol = colText
 		}
 		g.fillRound(pr, d.dip(12), fill)
@@ -4290,8 +4427,7 @@ func (d *joinDialog) drawTopStatusPills(g *gfx, fs *fontSet, l dialogLayout) {
 		cx := pr.X + d.dip(9)
 		cy := pr.Y + pr.H/2
 		g.fillRound(rectF{cx - dotR, cy - dotR, dotR * 2, dotR * 2}, dotR, dotCol)
-		g.textRect(p.label, fs.small, textCol, rectF{pr.X + d.dip(15), pr.Y, pr.W - d.dip(18), pr.H}, false)
-		x += pw + d.dip(5)
+		g.textRect(vp.label, fs.small, textCol, rectF{pr.X + d.dip(15), pr.Y, pr.W - d.dip(18), pr.H}, false)
 	}
 }
 
@@ -4397,20 +4533,20 @@ func (d *joinDialog) drawServerTab(g *gfx, fs *fontSet, l dialogLayout, w, h flo
 	g.textRect(d.fitText(g, fs.section, joinText("本地服务端组件管理"), headW), fs.section, colText,
 		rectF{hc.X + d.dip(18), hc.Y + d.dip(12), headW, d.dip(22)}, false)
 
-	sub := "未检测到完整服务端包或 config.yaml（仅可连接外部服务器）"
+	sub := joinText("未检测到完整服务端包或 config.yaml（仅可连接外部服务器）")
 	subColor := uint32(colWarn)
 	if d.server != nil {
 		if ok, reason := d.server.Available(); ok {
-			sub = fmt.Sprintf("目录：%s · 配置：%s", filepath.Base(d.server.BinDir()), filepath.Base(d.server.ConfigPath()))
+			sub = joinTextf("目录：%s · 配置：%s", filepath.Base(d.server.BinDir()), filepath.Base(d.server.ConfigPath()))
 			if cfgPath := d.server.ConfigPath(); cfgPath != "" {
-				sub = fmt.Sprintf("配置：%s · 程序目录：%s", cfgPath, d.server.BinDir())
+				sub = joinTextf("配置：%s · 程序目录：%s", cfgPath, d.server.BinDir())
 			}
 			subColor = colTextMuted
 		} else if reason != "" {
-			sub = reason
+			sub = joinText(reason)
 		}
 	}
-	g.textRect(d.fitText(g, fs.small, joinText(sub), headW), fs.small, subColor,
+	g.textRect(d.fitText(g, fs.small, sub, headW), fs.small, subColor,
 		rectF{hc.X + d.dip(18), hc.Y + d.dip(38), headW, d.dip(18)}, false)
 
 	startAllLabel := "一键启动全部"
@@ -4802,13 +4938,15 @@ func (d *joinDialog) drawRestoreTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 	case len(d.lastRestoreSummary) > 0:
 		statusCol = colOk
 		statusTitle = "还原完成"
-		statusLines = []string{strings.Join(d.lastRestoreSummary, "；")}
-	case d.errText != "":
-		statusCol = colError
-		statusLines = []string{d.errText}
-	case d.infoText != "":
-		statusCol = colInfo
-		statusLines = []string{d.infoText}
+		var parts []string
+		for _, item := range d.lastRestoreSummary {
+			parts = append(parts, joinText(item))
+		}
+		sep := "；"
+		if d.lang != joini18n.Default {
+			sep = "; "
+		}
+		statusLines = []string{strings.Join(parts, sep)}
 	}
 	g.fillRound(rectF{c2.X, c2.Y + d.dip(10), d.dip(3), c2.H - d.dip(20)}, d.dip(1.5), statusCol)
 	g.textRect(d.fitText(g, fs.section, joinText(statusTitle), innerW), fs.section, colText,
@@ -5046,7 +5184,7 @@ func (d *joinDialog) drawAccountTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 			if py >= r.Y+r.H-d.dip(10) {
 				break
 			}
-			for _, line := range wrapByWidth(g, fs.small, joinText(p), innerW, 2) {
+			for _, line := range wrapByWidth(g, fs.small, joinText(p), innerW, 3) {
 				if py >= r.Y+r.H-d.dip(10) {
 					break
 				}
@@ -5063,7 +5201,7 @@ func (d *joinDialog) drawAccountTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 	}
 	drawInfoCard(l.accountCards[0], colAccent, "一、玩家游戏账号（推荐 · 每账号独立存档）", []string{
 		"1. 玩家账号存放在服务端数据库 gw_account 表，由服主/管理员在管理后台「玩家账号」页创建与重置密码。",
-		"2. " + regStatus + "；玩家账号仅用于登录游戏与个人中心，不具备管理后台权限。",
+		"2. " + joinText(regStatus) + joinText("；玩家账号仅用于登录游戏与个人中心，不具备管理后台权限。"),
 	}, colTextMuted)
 
 	cfgAcctText := "1. 服务端网关在未命中 gw_account 时，会回退校验 config.yaml 的 gateway.login_account 与 gateway.login_password。"
@@ -5073,9 +5211,9 @@ func (d *joinDialog) drawAccountTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 			cfgAcctText = "1. 本机 config.yaml 未配置 gateway.login_account / login_password（已禁用配置单账号回退）。"
 			cfgAcctSub = "2. 请直接由管理员在管理后台「玩家账号」页创建游戏账号后登录。"
 		} else if sum.HasDefaultLoginPass {
-			cfgAcctText = fmt.Sprintf("1. 本机 config.yaml 当前配置单账号：%s，密码仍为默认 player123（来自 gateway.login_password）。", sum.LoginAccount)
+			cfgAcctText = joinTextf("1. 本机 config.yaml 当前配置单账号：%s，密码仍为默认 player123（来自 gateway.login_password）。", sum.LoginAccount)
 		} else {
-			cfgAcctText = fmt.Sprintf("1. 本机 config.yaml 当前配置单账号：%s，密码已自定义（以本机 config.yaml 为准）。", sum.LoginAccount)
+			cfgAcctText = joinTextf("1. 本机 config.yaml 当前配置单账号：%s，密码已自定义（以本机 config.yaml 为准）。", sum.LoginAccount)
 		}
 	}
 	drawInfoCard(l.accountCards[1], colInfo, "二、配置单账号（本机 config.yaml 兼容回退）", []string{
@@ -5092,7 +5230,7 @@ func (d *joinDialog) drawAccountTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 		adminURL = sum.AdminURL
 	}
 	drawInfoCard(l.accountCards[2], colWarn, "三、重要区分：管理后台账号不能直接登录游戏", []string{
-		fmt.Sprintf("1. 管理后台账号（%s，密码见 config.yaml 的 admin.password）保存在 admin_user 表，仅用于登录管理后台（%s 或控制中心 /admin/）。", adminName, adminURL),
+		joinTextf("1. 管理后台账号（%s，密码见 config.yaml 的 admin.password）保存在 admin_user 表，仅用于登录管理后台（%s 或控制中心 /admin/）。", adminName, adminURL),
 		"2. 游戏登录接口 /api/join-login 不会验证 admin_user 表；用管理后台账号直接登录游戏会提示账号或密码错误。",
 	}, mixColor(colText, colWarn, 0.28))
 
@@ -5102,18 +5240,8 @@ func (d *joinDialog) drawAccountTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 	}
 	card4Accent := uint32(colAccent)
 	card4Title := "四、开源声明与排障日志"
-	card4Second := "启动器日志：" + logLoc
+	card4Second := joinTextf("启动器日志：%s", logLoc)
 	card4Tone := uint32(colTextMuted)
-	switch {
-	case d.errText != "":
-		card4Accent = colError
-		card4Second = d.errText
-		card4Tone = mixColor(colText, colError, 0.45)
-	case d.infoText != "":
-		card4Accent = colInfo
-		card4Second = d.infoText
-		card4Tone = mixColor(colText, colInfo, 0.45)
-	}
 	drawInfoCard(l.accountCards[3], card4Accent, card4Title, []string{
 		openSourceNotice,
 		card4Second,
@@ -5192,11 +5320,40 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	case d.errText != "":
 		return joinText(d.errText), colError, true
 	case d.infoText != "":
-		return joinText(d.infoText), colInfo, true
+		col := uint32(colInfo)
+		for _, prefix := range []string{
+			"已自动识别游戏目录",
+			"已选择并保存",
+			"登录成功",
+			"已载入有效期内的本地登录缓存",
+			"已保存",
+		} {
+			if strings.HasPrefix(d.infoText, prefix) {
+				col = colOk
+				break
+			}
+		}
+		return joinText(d.infoText), col, true
 	case d.initPending:
 		return joinText("正在获取服务器配置并检查本地登录缓存…"), colTextMuted, false
 	}
-	return joinText("服务器地址可填本机、局域网或公网；密码只用于本次登录，不落盘。"), colTextMuted, false
+	if strings.EqualFold(strings.TrimSpace(d.fields[targetAccount].value()), "admin") {
+		return joinText("提示：admin 为管理后台账号，登录游戏请使用玩家账号或默认 player"), colWarn, true
+	}
+	if rawSrv := strings.TrimSpace(d.fields[targetServer].value()); rawSrv != "" {
+		if host, port, _, err := normalizeServerInput(rawSrv, d.base.Port); err == nil {
+			if host == "0.0.0.0" || host == "::" {
+				return joinText("0.0.0.0 是服务端监听地址，连接本机请填 127.0.0.1，局域网联机请填房主实际 IP"), colWarn, true
+			}
+			if port != 443 {
+				return joinTextf("自定义端口 %d：启动游戏时将自动启用本机 443 代理转发；密码不落盘。", port), colInfo, false
+			}
+		}
+	}
+	if d.connMode == connModeLAN {
+		return joinText("局域网模式无需启动本机服务：填房主 IP（支持 192.168.x / 26.x / 100.64.x 及 :26 等端口）；密码不落盘。"), colTextMuted, false
+	}
+	return joinText("本地模式直连本机服务端（127.0.0.1）；密码只用于本次登录，不落盘。"), colTextMuted, false
 }
 
 func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
@@ -5204,22 +5361,36 @@ func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
 	if text == "" {
 		return
 	}
-	textX := r.X
+	lineH := d.dip(18.5)
 	if panel {
-		g.fillRound(r, d.dip(6), withAlpha(color, 20))
-		g.fillRound(rectF{r.X, r.Y + d.dip(8), d.dip(3), r.H - d.dip(16)}, d.dip(1.5), color)
-		textX = r.X + d.dip(16)
+		textW := r.W - d.dip(26)
+		lines := d.wrapNote(g, fs.small, text, textW)
+		panelH := float32(len(lines))*lineH + d.dip(22)
+		if panelH < d.dip(46) {
+			panelH = d.dip(46)
+		}
+		if panelH > r.H {
+			panelH = r.H
+		}
+		box := rectF{r.X, r.Y + d.dip(2), r.W, panelH}
+		g.fillRound(box, d.dip(6), withAlpha(color, 20))
+		g.strokeRound(rectF{box.X + d.scale/2, box.Y + d.scale/2, box.W - d.scale, box.H - d.scale},
+			d.dip(6), withAlpha(color, 72), d.scale)
+		g.fillRound(rectF{box.X, box.Y + d.dip(7), d.dip(3), box.H - d.dip(14)}, d.dip(1.5), color)
+		textX := box.X + d.dip(16)
+		y := box.Y + (box.H-float32(len(lines))*lineH)/2
+		textColor := mixColor(colText, color, 0.45)
+		for i, line := range lines {
+			g.textRect(line, fs.small, textColor,
+				rectF{textX, y + float32(i)*lineH, box.X + box.W - textX - d.dip(10), lineH}, false)
+		}
+		return
 	}
-	lines := d.wrapNote(g, fs.small, text, r.W-(textX-r.X)-d.dip(6))
-	lineH := d.dip(19)
-	y := r.Y + (r.H-float32(len(lines))*lineH)/2
-	textColor := color
-	if panel {
-		textColor = mixColor(colText, color, 0.45)
-	}
+	lines := d.wrapNote(g, fs.small, text, r.W-d.dip(6))
+	y := r.Y + d.dip(6)
 	for i, line := range lines {
-		g.textRect(line, fs.small, textColor,
-			rectF{textX, y + float32(i)*lineH, r.X + r.W - textX, lineH}, false)
+		g.textRect(line, fs.small, color,
+			rectF{r.X, y + float32(i)*lineH, r.W, lineH}, false)
 	}
 }
 
@@ -5228,12 +5399,12 @@ func (d *joinDialog) wrapNote(g *gfx, font uintptr, text string, width float32) 
 	if d.noteCacheLines != nil && d.noteCacheText == text && absf(d.noteCacheWidth-width) < 0.5 {
 		return d.noteCacheLines
 	}
-	lines := wrapByWidth(g, font, text, width, 3)
+	lines := wrapByWidth(g, font, text, width, 4)
 	d.noteCacheText, d.noteCacheWidth, d.noteCacheLines = text, width, lines
 	return lines
 }
 
-// drawOpenSourceBanner 在页脚上方单行展示开源声明与 QQ 交流群信息。
+// drawOpenSourceBanner 在页脚上方展示开源声明与交流群/Discord 链接，支持完整换行不截断。
 func (d *joinDialog) drawOpenSourceBanner(g *gfx, fs *fontSet, r rectF) {
 	g.fillRound(r, d.dip(6), colCardBg)
 	g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
@@ -5241,31 +5412,119 @@ func (d *joinDialog) drawOpenSourceBanner(g *gfx, fs *fontSet, r rectF) {
 	g.fillRound(rectF{r.X, r.Y + d.dip(7), d.dip(3), r.H - d.dip(14)}, d.dip(1.5), colAccent)
 
 	textColor := mixColor(colText, colTextMuted, 0.2)
-	g.textRect(d.fitText(g, fs.small, joinText(openSourceNotice), r.W-d.dip(24)), fs.small, textColor,
-		rectF{r.X + d.dip(14), r.Y, r.W - d.dip(24), r.H}, false)
+	innerW := r.W - d.dip(28)
+	lines := wrapByWidth(g, fs.small, joinText(openSourceNotice), innerW, 3)
+	if len(lines) == 0 {
+		return
+	}
+	lineH := d.dip(17)
+	if float32(len(lines))*lineH > r.H-d.dip(6) {
+		lineH = (r.H - d.dip(6)) / float32(len(lines))
+	}
+	y := r.Y + (r.H-float32(len(lines))*lineH)/2
+	for i, line := range lines {
+		g.textRect(line, fs.small, textColor,
+			rectF{r.X + d.dip(14), y + float32(i)*lineH, innerW, lineH}, false)
+	}
 }
 
-// wrapByWidth 按实测字宽换行，超过 maxLines 时在末行补省略号。
+// wrapByWidth 基于整行实测宽度换行，优先在空格、URL 前与标点处断行，超过 maxLines 时在末行补省略号。
 func wrapByWidth(g *gfx, font uintptr, text string, width float32, maxLines int) []string {
+	if text == "" {
+		return nil
+	}
+	if width <= 0 || font == 0 {
+		return []string{text}
+	}
 	var lines []string
-	var cur []rune
-	var curW float32
-	for _, ch := range []rune(text) {
-		if ch == '\n' {
-			lines = append(lines, string(cur))
-			cur, curW = cur[:0], 0
+	for _, para := range strings.Split(text, "\n") {
+		runes := []rune(para)
+		if len(runes) == 0 {
 			continue
 		}
-		w := g.measure(string(ch), font).W
-		if curW+w > width && len(cur) > 0 {
-			lines = append(lines, string(cur))
-			cur, curW = cur[:0], 0
+		start := 0
+		for start < len(runes) {
+			rest := string(runes[start:])
+			if g.measure(rest, font).W <= width {
+				lines = append(lines, strings.TrimRight(rest, " "))
+				break
+			}
+			// 二分查找当前宽度下能容纳的最大前缀长度。
+			lo, hi := start+1, len(runes)
+			best := start + 1
+			for lo <= hi {
+				mid := lo + (hi-lo)/2
+				if g.measure(string(runes[start:mid]), font).W <= width {
+					best = mid
+					lo = mid + 1
+				} else {
+					hi = mid - 1
+				}
+			}
+			cut := best
+			next := best
+			// 尽量不在英文单词或 URL 中间硬切：向回寻找空格、http(s):// 起点或标点。
+			if best < len(runes) {
+				found := false
+				// 1. 优先把跨行的 URL（http:// / https://）整体放到下一行，或在空格处断行。
+				for k := best; k > start+1; k-- {
+					if runes[k-1] == ' ' {
+						if g.measure(string(runes[start:k-1]), font).W >= width*0.28 {
+							cut = k - 1
+							next = k
+							found = true
+							break
+						}
+					}
+					if k < best && (strings.HasPrefix(string(runes[k:]), "https://") || strings.HasPrefix(string(runes[k:]), "http://")) {
+						if g.measure(string(runes[start:k]), font).W >= width*0.25 {
+							cut = k
+							next = k
+							found = true
+							break
+						}
+					}
+				}
+				// 2. 次选中文/常用标点之后断行。
+				if !found {
+					for k := best; k > start+1; k-- {
+						ch := runes[k-1]
+						if ch == '、' || ch == '，' || ch == '；' || ch == '：' || ch == '。' || ch == ')' || ch == '）' {
+							if g.measure(string(runes[start:k]), font).W >= width*0.3 {
+								cut = k
+								next = k
+								found = true
+								break
+							}
+						}
+					}
+				}
+				// 3. 若当前行刚好切在斜杠或连字符附近（如超长路径），允许在其后断行。
+				if !found {
+					for k := best; k > start+1; k-- {
+						ch := runes[k-1]
+						if (ch == '/' || ch == '\\' || ch == '-') && !(ch == '/' && k >= 2 && runes[k-2] == '/') {
+							if g.measure(string(runes[start:k]), font).W >= width*0.3 {
+								cut = k
+								next = k
+								break
+							}
+						}
+					}
+				}
+			}
+			seg := strings.TrimRight(string(runes[start:cut]), " ")
+			if seg != "" {
+				lines = append(lines, seg)
+			}
+			for next < len(runes) && runes[next] == ' ' {
+				next++
+			}
+			if next <= start {
+				next = start + 1
+			}
+			start = next
 		}
-		cur = append(cur, ch)
-		curW += w
-	}
-	if len(cur) > 0 {
-		lines = append(lines, string(cur))
 	}
 	if maxLines > 0 && len(lines) > maxLines {
 		lines = lines[:maxLines]
@@ -5720,30 +5979,57 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 
 	g.fillRect(l.statusDivider2, colDivider)
 	var items []managedBinaryStatus
+	hasRunningServer := false
 	if d.server != nil {
 		for _, st := range d.server.AllComponentStatus() {
 			if st.Name != "seed" {
 				items = append(items, st)
+				if st.State == "running" {
+					hasRunningServer = true
+				}
 			}
 		}
 	}
-	for i := 0; i < len(l.statusServices); i++ {
-		row := l.statusServices[i]
-		if i >= len(items) {
-			break
+	serverBtnLabel := "管理服务器 →"
+	if d.connMode == connModeLAN && !hasRunningServer {
+		serverBtnLabel = "本机开服 / 管理 →"
+		if len(l.statusServices) > 0 {
+			r0 := l.statusServices[0]
+			d.statusDot(g, r0.X+d.dip(5), r0.Y+r0.H/2, colOk)
+			g.textRect(d.fitText(g, fs.small, joinText("局域网客户端 · 无需本机开服"), r0.W-d.dip(16)),
+				fs.small, colOk, rectF{r0.X + d.dip(16), r0.Y, r0.W - d.dip(16), r0.H}, false)
+
+			tipTop := r0.Y + r0.H + d.dip(4)
+			tipBottom := l.goServer.Y - d.dip(8)
+			tipLineH := d.dip(17)
+			tipW := r0.W - d.dip(4)
+			for _, line := range wrapByWidth(g, fs.small, joinText("仅房主电脑需要启动服务端；加入他人房间只需填写房主局域网或虚拟局域网 IP 后登录启动即可。"), tipW, 4) {
+				if tipTop+tipLineH > tipBottom {
+					break
+				}
+				g.textRect(line, fs.small, colTextMuted, rectF{r0.X + d.dip(2), tipTop, tipW, tipLineH}, false)
+				tipTop += tipLineH
+			}
 		}
-		st := items[i]
-		sc, sl := componentDisplayState(st)
-		d.statusDot(g, row.X+d.dip(5), row.Y+row.H/2, sc)
-		nameW := d.dip(92)
-		g.textRect(d.fitText(g, fs.small, st.Exe, nameW), fs.small, colText,
-			rectF{row.X + d.dip(16), row.Y, nameW, row.H}, false)
-		valW := row.W - d.dip(16) - nameW
-		g.textRect(d.fitText(g, fs.small, sl, valW), fs.small, sc,
-			rectF{row.X + d.dip(16) + nameW, row.Y, valW, row.H}, false)
+	} else {
+		for i := 0; i < len(l.statusServices); i++ {
+			row := l.statusServices[i]
+			if i >= len(items) {
+				break
+			}
+			st := items[i]
+			sc, sl := componentDisplayState(st)
+			d.statusDot(g, row.X+d.dip(5), row.Y+row.H/2, sc)
+			nameW := d.dip(92)
+			g.textRect(d.fitText(g, fs.small, st.Exe, nameW), fs.small, colText,
+				rectF{row.X + d.dip(16), row.Y, nameW, row.H}, false)
+			valW := row.W - d.dip(16) - nameW
+			g.textRect(d.fitText(g, fs.small, sl, valW), fs.small, sc,
+				rectF{row.X + d.dip(16) + nameW, row.Y, valW, row.H}, false)
+		}
 	}
 
-	d.drawButton(g, fs, l.goServer, joinText("管理服务器 →"), btnSecondary, false,
+	d.drawButton(g, fs, l.goServer, joinText(serverBtnLabel), btnSecondary, false,
 		d.hover[targetGoServer], d.pressBtn == targetGoServer)
 }
 
@@ -5865,7 +6151,7 @@ func placeholderFor(idx int) string {
 
 func (d *joinDialog) fieldPlaceholder(idx int) string {
 	if idx == targetServer && d.connMode == connModeLAN {
-		return joinText("请输入局域网 IP，如 192.168.1.100:443")
+		return joinText("请输入局域网 IP，如 192.168.1.100:443 或 26.x.x.x:26")
 	}
 	return placeholderFor(idx)
 }

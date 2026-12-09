@@ -2635,20 +2635,22 @@ func (d *joinDialog) applyInitResult() {
 		curGame := strings.TrimSpace(d.fields[targetGame].value())
 		if curGame == "" || strings.EqualFold(curGame, filepath.Dir(d.base.GamePath)) || strings.EqualFold(curGame, d.base.GamePath) {
 			d.fields[targetGame] = newInputField(res.AutoGameDir, 260)
-			d.base.GamePath = res.AutoGameExe
 			resolved.Config.GamePath = res.AutoGameExe
 			d.initial.Config.GamePath = res.AutoGameExe
 			gameAutoApplied = true
-			if d.hwnd != 0 && d.path != "" {
+			if d.path != "" {
 				cfgCopy := d.base
-				savePath := d.path
-				d.lastPersisted = cfgCopy.Server + "\x00" + cfgCopy.Account + "\x00" + cfgCopy.GamePath
-				d.saveHint = "已保存"
-				go func() {
-					if err := saveConfig(savePath, cfgCopy); err != nil {
-						logf("自动保存识别的游戏目录失败: %v", err)
-					}
-				}()
+				cfgCopy.GamePath = res.AutoGameExe
+				if err := saveConfig(d.path, cfgCopy); err != nil {
+					logfAsync("自动保存识别的游戏目录失败: %v", err)
+					d.scheduleUserSave()
+				} else {
+					d.base.GamePath = res.AutoGameExe
+					d.lastPersisted = cfgCopy.Server + "\x00" + cfgCopy.Account + "\x00" + cfgCopy.GamePath
+					d.saveHint = "已保存"
+				}
+			} else {
+				d.base.GamePath = res.AutoGameExe
 			}
 		}
 	}

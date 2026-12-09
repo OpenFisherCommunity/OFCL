@@ -119,9 +119,11 @@ func TestDialogLanguageDropdownSelectPersists(t *testing.T) {
 	const noteSrc = "服务器地址可填本机、局域网或公网；密码只用于本次登录，不落盘。"
 	for _, lang := range []string{"en", "ja", "fr", "ru"} {
 		setJoinLanguage(lang)
-		got := joinText(noteSrc)
-		if got == "" || got == noteSrc {
-			t.Fatalf("lang=%s 未翻译提示文案: %q", lang, got)
+		for _, src := range []string{noteSrc, lanUsageDisclaimer} {
+			got := joinText(src)
+			if got == "" || got == src {
+				t.Fatalf("lang=%s 未翻译提示文案: %q", lang, got)
+			}
 		}
 	}
 }

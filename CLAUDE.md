@@ -29,6 +29,7 @@
 | 登录器连接、证书、Session、hosts | `cmd/join`、`internal/joinconfig`、`docs/join-exe.md` |
 | 外部服务进程监督与管理后台代理 | `cmd/launcher`、`internal/supervisor` |
 | 启动器界面文案与语言 | `cmd/launcher/panel.html`、`internal/panelui`、`tools/gen_panel_i18n.py` |
+| 打包分发、文件落点、红线、AI 打包约束 | `docs/packaging.md` |
 | 服务端实现 | rf4ss 仓库 |
 
 ## 完成判据

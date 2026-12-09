@@ -112,3 +112,48 @@ func TestApplyInitResultAutoDetectAndManualPath(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyInitResultPersistsAutoGameDirBeforeReturn(t *testing.T) {
+	tmpDir := t.TempDir()
+	autoDir := filepath.Join(tmpDir, "RF4Auto")
+	autoExe := filepath.Join(autoDir, "rf4_x64.exe")
+	if err := os.MkdirAll(autoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(autoExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(tmpDir, "join.json")
+	base := config{Host: "127.0.0.1", Port: 443, Server: "127.0.0.1:443", Account: "angler", Cert: "server.crt", Region: "CN"}
+	d := &joinDialog{
+		scale:         1.0,
+		lang:          "en",
+		themeID:       defaultThemeID,
+		initPending:   true,
+		path:          path,
+		base:          base,
+		local:         base,
+		result:        runtimeConfig{Config: base, Path: path},
+		initialServer: base.Server,
+	}
+	d.fields[targetServer] = newInputField(base.Server, 260)
+	d.fields[targetAccount] = newInputField(base.Account, 128)
+	d.fields[targetGame] = newInputField("", 260)
+	d.initResult = &initTaskResult{
+		Resolved:    runtimeConfig{Config: base, Path: path},
+		AutoGameDir: autoDir,
+		AutoGameExe: autoExe,
+	}
+
+	d.applyInitResult()
+
+	loaded, _ := loadConfigAt(path, tmpDir)
+	if loaded.GamePath != autoExe {
+		t.Fatalf("auto-detected game path was not persisted before applyInitResult returned: got %q, want %q", loaded.GamePath, autoExe)
+	}
+	wantSnapshot := base.Server + "\x00" + base.Account + "\x00" + autoExe
+	if d.lastPersisted != wantSnapshot {
+		t.Fatalf("lastPersisted = %q, want %q", d.lastPersisted, wantSnapshot)
+	}
+}

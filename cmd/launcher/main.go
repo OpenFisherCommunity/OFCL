@@ -25,6 +25,7 @@ import (
 	"github.com/getlantern/systray"
 
 	"github.com/OpenFisherCommunity/OFCL/internal/buildinfo"
+	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 	"github.com/OpenFisherCommunity/OFCL/internal/logging"
 	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
@@ -134,6 +135,8 @@ func main() {
 	mux.HandleFunc("/api/game/config", a.handleGameConfig)
 	mux.HandleFunc("/api/game/launch", a.handleGameLaunch)
 	mux.HandleFunc("/api/hosts", a.handleHosts)
+	mux.HandleFunc("/api/dataguard", a.handleDataGuard)
+	mux.HandleFunc("POST /api/dataguard/open", a.handleOpenBackupDir)
 	mux.HandleFunc("POST /api/port/kill", a.handlePortKill)
 	mux.HandleFunc("POST /api/update/dismiss", a.handleUpdateDismiss)
 	mux.HandleFunc("/api/open-admin", func(w http.ResponseWriter, r *http.Request) {
@@ -216,18 +219,91 @@ func (a *app) prepareServer() error {
 	if a.sup == nil {
 		return errors.New("监督器未初始化")
 	}
+	guard := a.dataGuard()
+	snap := a.backupDataBeforeSeed(guard)
 	a.log.Info("正在初始化 rf4ss 数据库（幂等，请稍候）…")
 	out, err := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
+	a.logSeedOutput(out)
+	if err == nil {
+		a.log.Info("rf4ss 数据库初始化完成")
+		return nil
+	}
+
+	// 库镜像被旁路文件污染时（旧版 .db 配新版 -wal，Windows 合并复制造成），
+	// 清理旁路文件后重试一次即可；其他错误直接回滚，不做多余动作。
+	if dataguard.IsCorruptionError(string(out)) && guard != nil {
+		if repaired, repairErr := guard.RepairSidecars(); repairErr == nil && repaired {
+			a.log.Warn("检测到数据库旁路文件污染，已清理并重试迁移")
+			retryOut, retryErr := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
+			a.logSeedOutput(retryOut)
+			if retryErr == nil {
+				a.log.Info("rf4ss 数据库初始化完成（清理旁路文件后恢复）")
+				return nil
+			}
+			err = retryErr
+		}
+	}
+
+	a.rollbackDataAfterSeedFailure(guard, snap, err)
+	return fmt.Errorf("seed.exe 初始化失败: %w", err)
+}
+
+// logSeedOutput 把 seed.exe 的输出逐行转进面板日志。
+func (a *app) logSeedOutput(out []byte) {
 	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			a.log.Info(line)
 		}
 	}
+}
+
+// dataGuard 按 config 里的 sqlite.path 推出 data 目录与主库名。
+// 解析不出来时返回 nil：宁可少一层保护，也不要猜错目录去删文件。
+func (a *app) dataGuard() *dataguard.Guard {
+	path := filepath.Clean(a.cfg.SQLitePath())
+	dir := filepath.Dir(path)
+	guard, err := dataguard.New(dir, filepath.Base(path), filepath.Join(dir, "backups"))
 	if err != nil {
-		return fmt.Errorf("seed.exe 初始化失败: %w", err)
+		a.log.Warn("数据保护未启用: " + err.Error())
+		return nil
 	}
-	a.log.Info("rf4ss 数据库初始化完成")
-	return nil
+	return guard
+}
+
+// backupDataBeforeSeed 在 seed.exe 改写主库之前备份整份 data 目录。
+//
+// 这里**不清理** -wal/-shm：正常重启时 WAL 里可能还有已提交但未合并的玩家
+// 进度，无条件删除会静默丢数据。旁路文件只在迁移确实因库损坏失败后清理。
+func (a *app) backupDataBeforeSeed(guard *dataguard.Guard) *dataguard.Snapshot {
+	if guard == nil {
+		return nil
+	}
+	snap, err := guard.Prepare()
+	if err != nil {
+		a.log.Warn("备份 data 目录失败（继续迁移，但无法自动回滚）: " + err.Error())
+		return nil
+	}
+	if snap == nil {
+		// 首次启动：没有主库，无需备份。
+		return nil
+	}
+	a.log.Info(fmt.Sprintf("data 目录已备份 files=%d bytes=%d dir=%s",
+		snap.Files, snap.Bytes, snap.Dir))
+	return snap
+}
+
+// rollbackDataAfterSeedFailure 在迁移失败后用快照还原 data 目录，
+// 并把可操作的提示写进界面错误与日志，而不是只丢一句 seed 失败。
+func (a *app) rollbackDataAfterSeedFailure(guard *dataguard.Guard, snap *dataguard.Snapshot, seedErr error) {
+	if guard == nil || snap == nil {
+		a.log.Error("迁移失败且没有可用备份，请手工恢复 data 目录后重试: " + seedErr.Error())
+		return
+	}
+	if err := guard.Restore(snap); err != nil {
+		a.log.Error(fmt.Sprintf("迁移失败后回滚 data 目录也失败: %v（备份仍在 %s）", err, snap.Dir))
+		return
+	}
+	a.log.Warn(fmt.Sprintf("迁移失败，已把 data 目录回滚到迁移前状态 dir=%s", snap.Dir))
 }
 
 func (a *app) setRunError(message string) {
@@ -430,6 +506,52 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"admin": "/admin/", "admin_user": adminUser, "host": r.Host,
 		"ready": processRunning(procs, "admin") || a.externalManaged,
 	})
+}
+
+// handleDataGuard 只读汇报 data 目录的备份情况与旁路文件残留，供面板第 6 节展示。
+// 只读：不触发备份、不改动任何文件，避免「看一眼状态」变成副作用。
+func (a *app) handleDataGuard(w http.ResponseWriter, r *http.Request) {
+	guard := a.dataGuard()
+	if guard == nil {
+		writeJSON(w, map[string]any{"enabled": false})
+		return
+	}
+	st := guard.Status()
+	snapshots, err := guard.List()
+	if err != nil {
+		writeJSON(w, map[string]any{"enabled": true, "error": err.Error()})
+		return
+	}
+	latest := ""
+	if len(snapshots) > 0 {
+		latest = snapshots[len(snapshots)-1]
+	}
+	writeJSON(w, map[string]any{
+		"enabled":      true,
+		"db_path":      a.cfg.SQLitePath(),
+		"db_exists":    st.DBExists,
+		"backup_root":  st.BackupRoot,
+		"snapshots":    len(snapshots),
+		"latest":       latest,
+		"sidecars":     len(st.Sidecars),
+		"sidecar_list": st.Sidecars,
+	})
+}
+
+// handleOpenBackupDir 在资源管理器里打开备份目录，便于用户手工取回旧存档。
+// 只打开目录，不做任何删除或还原动作。
+func (a *app) handleOpenBackupDir(w http.ResponseWriter, r *http.Request) {
+	guard := a.dataGuard()
+	if guard == nil {
+		httpError(w, "数据保护未启用")
+		return
+	}
+	if err := os.MkdirAll(guard.BackupRoot, 0o755); err != nil {
+		httpError(w, "创建备份目录失败: "+err.Error())
+		return
+	}
+	openBrowser(guard.BackupRoot)
+	writeJSON(w, map[string]any{"opened": guard.BackupRoot})
 }
 
 func (a *app) handleHosts(w http.ResponseWriter, r *http.Request) {

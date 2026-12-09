@@ -476,6 +476,15 @@ body.in-admin #backHome{display:inline-flex}
 .guide p{margin:0;color:var(--text-2);font-size:13.6px;line-height:1.74}
 .guide code{font-family:var(--mono);font-size:11.6px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 .log-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px}
+/* 第 6 节：升级顺序警告与 data 备份状态 */
+.upgrade-warn{border-left:3px solid var(--warn);background:var(--surface);border-radius:8px;padding:10px 12px}
+.upgrade-steps{line-height:1.9}
+.data-guard{margin-top:12px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.data-guard-row{display:flex;justify-content:space-between;gap:16px;padding:4px 0;font-size:13px}
+.data-guard-row strong{font-weight:600;color:var(--text)}
+.data-guard-row strong.warn{color:var(--warn)}
+.data-guard-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.data-guard-note{margin:8px 0 0;font-size:12px;color:var(--muted)}
 .log-bar .check{margin:0}
 .log-bar .seg button{padding:0 12px;height:30px;font-size:12.4px}
 .home-log{height:352px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px 0;font:12px/1.72 var(--mono)}
@@ -668,9 +677,22 @@ body.in-admin #backHome{display:inline-flex}
             <h3>5 · 出问题了看哪里</h3>
             <p>右侧「运行日志」显示所选组件的标准输出。重启服务会让正在游戏的玩家掉线。</p>
           </section>
-          <section>
-            <h3>6 · 存档与备份</h3>
-            <p>角色数据都在本目录的 <code>data/rf4server.db</code>，复制这个文件就是完整备份；换版本前先备份它。</p>
+          <section id="upgradeSection">
+            <h3>6 · 存档、备份与版本升级</h3>
+            <p>角色数据都在本目录的 <code>data/</code> 里（主库 <code>data/rf4server.db</code>）。这里是完整存档，换版本时只搬它，<b>不要搬 <code>server_data/</code></b>：静态资料随新版发布，搬旧的会让新版本读到缺表或缺列的旧资料。</p>
+            <p class="upgrade-warn"><b>顺序很重要：先复制 data，再启动新版。</b>新版一旦启动过，<code>data/</code> 里会多出 <code>rf4server.db-wal</code>、<code>rf4server.db-shm</code>。Windows 复制文件夹是「合并」，只覆盖同名文件、不清这些残留，于是旧版主库配上新版旁路文件，启动会报 <code>database disk image is malformed</code>，服务起不来。</p>
+            <p class="upgrade-steps">正确步骤：① 完全退出旧版（托盘退出，确认没有服务在运行）→ ② 解压新版到一个新目录，<b>先不要启动</b> → ③ 把旧版 <code>data/</code> 整个复制进新版目录，覆盖同名文件 → ④ 删除新版 <code>data/</code> 里残留的 <code>rf4server.db-wal</code> 和 <code>rf4server.db-shm</code>（如果有）→ ⑤ 启动新版，等它自动完成迁移。</p>
+            <p>启动器在迁移前会自动备份 <code>data/</code> 到 <code>data/backups/</code> 并清掉上面那类残留，迁移失败会自动回滚；但它救不了「先启动再复制」已经造成的混合目录，所以顺序仍然要自己守住。</p>
+            <div id="dataGuardBox" class="data-guard" hidden>
+              <div class="data-guard-row"><span>备份份数</span><strong id="dgCount">—</strong></div>
+              <div class="data-guard-row"><span>最近一次备份</span><strong id="dgLatest">—</strong></div>
+              <div class="data-guard-row"><span>残留旁路文件</span><strong id="dgSidecar">—</strong></div>
+              <div class="data-guard-actions">
+                <button class="btn ghost sm" onclick="refreshDataGuard()">刷新</button>
+                <button class="btn ghost sm" onclick="openBackupDir()">打开备份目录</button>
+              </div>
+              <p class="data-guard-note" id="dgNote"></p>
+            </div>
           </section>
         </div>
 
@@ -736,6 +758,16 @@ body.in-admin #backHome{display:inline-flex}
   var CHAIN = {"en": ["en", "zh"], "ru": ["ru", "en", "zh"], "ja": ["ja", "en", "zh"], "fr": ["fr", "en", "zh"]};
   var MAPS = {
   "en": {
+    "，迁移前自动生成，失败时自动回滚。": "; created automatically before migration and restored on failure.",
+    "个（下次启动会自动清理）": " (cleaned automatically on next start)",
+    "暂无备份": "No backups yet",
+    "打开备份目录": "Open backup folder",
+    "残留旁路文件": "Leftover sidecar files",
+    "最近一次备份": "Latest backup",
+    "备份份数": "Backups",
+    "顺序很重要：先复制 data，再启动新版。": "Order matters: copy data first, then start the new version.",
+    "角色数据都在本目录的": "Character data lives in",
+    "6 · 存档、备份与版本升级": "6 · Save data, backups and upgrades",
     "/admin/ · 本页": "/admin/ · this page",
     "1 · 先确认「游戏本体路径」": "1 · Confirm the game path first",
     "2 · 点「开始游戏」": "2 · Click \"Start game\"",
@@ -1007,6 +1039,16 @@ body.in-admin #backHome{display:inline-flex}
     "？": "?"
   },
   "fr": {
+    "，迁移前自动生成，失败时自动回滚。": " ; créées automatiquement avant la migration et restaurées en cas d'échec.",
+    "个（下次启动会自动清理）": " (nettoyés automatiquement au prochain démarrage)",
+    "暂无备份": "Aucune sauvegarde",
+    "打开备份目录": "Ouvrir le dossier de sauvegarde",
+    "残留旁路文件": "Fichiers annexes restants",
+    "最近一次备份": "Dernière sauvegarde",
+    "备份份数": "Sauvegardes",
+    "顺序很重要：先复制 data，再启动新版。": "L'ordre compte : copiez d'abord data, puis démarrez la nouvelle version.",
+    "角色数据都在本目录的": "Les données des personnages se trouvent dans",
+    "6 · 存档、备份与版本升级": "6 · Sauvegardes et mises à niveau",
     "/admin/ · 本页": "/admin/ · cette page",
     "1 · 先确认「游戏本体路径」": "1 · Confirmer d'abord le « chemin du jeu »",
     "2 · 点「开始游戏」": "2 · Cliquez sur « Lancer le jeu »",
@@ -1278,6 +1320,16 @@ body.in-admin #backHome{display:inline-flex}
     "？": " ?"
   },
   "ja": {
+    "，迁移前自动生成，失败时自动回滚。": "。移行前に自動で作成され、失敗時には自動で復元されます。",
+    "个（下次启动会自动清理）": "（次回起動時に自動で整理されます）",
+    "暂无备份": "バックアップはまだありません",
+    "打开备份目录": "バックアップフォルダーを開く",
+    "残留旁路文件": "残っているサイドカーファイル",
+    "最近一次备份": "最新のバックアップ",
+    "备份份数": "バックアップ数",
+    "顺序很重要：先复制 data，再启动新版。": "順序が重要です。先に data をコピーし、その後に新しいバージョンを起動してください。",
+    "角色数据都在本目录的": "キャラクターデータはこのフォルダーの",
+    "6 · 存档、备份与版本升级": "6 · セーブデータ・バックアップ・バージョン更新",
     "/admin/ · 本页": "/admin/ · このページ",
     "1 · 先确认「游戏本体路径」": "1 · まず「ゲーム本体のパス」を確認",
     "2 · 点「开始游戏」": "2 · 「ゲームを開始」をクリック",
@@ -1549,6 +1601,16 @@ body.in-admin #backHome{display:inline-flex}
     "？": "？"
   },
   "ru": {
+    "，迁移前自动生成，失败时自动回滚。": "; создаются автоматически перед миграцией и восстанавливаются при сбое.",
+    "个（下次启动会自动清理）": " (будут очищены при следующем запуске)",
+    "暂无备份": "Резервных копий пока нет",
+    "打开备份目录": "Открыть папку резервных копий",
+    "残留旁路文件": "Оставшиеся побочные файлы",
+    "最近一次备份": "Последняя резервная копия",
+    "备份份数": "Резервные копии",
+    "顺序很重要：先复制 data，再启动新版。": "Важен порядок: сначала скопируйте data, затем запускайте новую версию.",
+    "角色数据都在本目录的": "Данные персонажа хранятся в",
+    "6 · 存档、备份与版本升级": "6 · Сохранения, резервные копии и обновление",
     "/admin/ · 本页": "/admin/ · Эта страница",
     "1 · 先确认「游戏本体路径」": "1 · Сначала проверьте «Путь к игре»",
     "2 · 点「开始游戏」": "2 · Нажмите «Начать игру»",
@@ -2037,6 +2099,7 @@ async function refresh(){
     renderStatus(st);
     syncAdminFrame();
     refreshInfo();
+    refreshDataGuard();
     if(currentView === "control") refreshHomeLogs();
   }catch(e){
     lastStatus = null;
@@ -2338,8 +2401,37 @@ async function adminLogin(){
     if(btn) btn.disabled = false;
   }
 }
-async function refreshInfo(){
-  const hint = document.getElementById("infoHint");
+// 第 6 节：读取 data 备份状态。只读接口，不触发备份。
+async function refreshDataGuard(){
+  const box = document.getElementById("dataGuardBox");
+  if(!box) return;
+  try{
+    const r = await fetch("/api/dataguard", {cache:"no-store"});
+    if(!r.ok) throw Error("HTTP " + r.status);
+    const j = await r.json();
+    if(!j.enabled){ box.hidden = true; return; }
+    box.hidden = false;
+    document.getElementById("dgCount").textContent = (j.snapshots || 0) + " 份";
+    document.getElementById("dgLatest").textContent = j.latest || "暂无备份";
+    const side = j.sidecars || 0;
+    const sideEl = document.getElementById("dgSidecar");
+    sideEl.textContent = side === 0 ? "无" : side + " 个（下次启动会自动清理）";
+    sideEl.className = side === 0 ? "" : "warn";
+    document.getElementById("dgNote").textContent = j.db_exists
+      ? "备份位于 " + j.backup_root + "，迁移前自动生成，失败时自动回滚。"
+      : "还没有数据库，首次启动后才会有备份。";
+  }catch(e){
+    box.hidden = true;
+  }
+}
+
+async function openBackupDir(){
+  try{
+    await fetch("/api/dataguard/open", {method:"POST"});
+  }catch(e){}
+}
+
+async function refreshInfo(){  const hint = document.getElementById("infoHint");
   try{
     const r = await fetch("/api/overview", {cache:"no-store"});
     if(!r.ok) throw Error('读取失败');

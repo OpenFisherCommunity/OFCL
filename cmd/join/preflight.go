@@ -34,12 +34,56 @@ const (
 	rf4HostCOM = "api.rf4game.com"
 )
 
-// isAllowedLocalOrLANIP 报告地址是否属于本机或局域网。
+var (
+	virtualLANRadminCIDR  = mustCIDR("26.0.0.0/8")    // Radmin VPN（蓝灯/虚拟局域网常用 26 段）
+	virtualLANHamachiCIDR = mustCIDR("25.0.0.0/8")    // Hamachi 等虚拟局域网
+	virtualLANCGNATCIDR   = mustCIDR("100.64.0.0/10") // Tailscale / ZeroTier / 蒲公英 / EasyTier 等常见组网段
+	virtualLANTUNCIDR     = mustCIDR("198.18.0.0/15") // 虚拟网卡 / TUN 隧道网段
+)
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+// classifyLANNetwork 判断 IP 是否属于本机、传统内网或主流虚拟局域网组网段，并返回可读网段名称。
+func classifyLANNetwork(ip net.IP) (bool, string) {
+	if ip == nil {
+		return false, ""
+	}
+	if ip.IsLoopback() {
+		return true, "本机回环"
+	}
+	if ip.IsPrivate() {
+		return true, "局域网内网"
+	}
+	if ip.IsLinkLocalUnicast() {
+		return true, "链路本地局域网"
+	}
+	if v4 := ip.To4(); v4 != nil {
+		switch {
+		case virtualLANRadminCIDR.Contains(v4):
+			return true, "虚拟局域网 (Radmin / 26段)"
+		case virtualLANHamachiCIDR.Contains(v4):
+			return true, "虚拟局域网 (Hamachi / 25段)"
+		case virtualLANCGNATCIDR.Contains(v4):
+			return true, "虚拟局域网 (Tailscale / 蒲公英 / EasyTier)"
+		case virtualLANTUNCIDR.Contains(v4):
+			return true, "虚拟局域网 (TUN / 虚拟网卡)"
+		}
+	}
+	return false, ""
+}
+
+// isAllowedLocalOrLANIP 报告地址是否属于本机、内网或常见虚拟局域网（如 26.x / 100.64.x）。
 //
-// 仅用于「本地/局域网」与「公网」两种连接方式的归类展示（见 detectConnMode），
-// 不再作为能否连接的门禁：本项目原先禁止公网地址，现已按需求放开。
+// 仅用于「本地/局域网」与连接诊断展示（见 detectConnMode），不拒绝公网或自定义端口。
 func isAllowedLocalOrLANIP(ip net.IP) bool {
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+	ok, _ := classifyLANNetwork(ip)
+	return ok
 }
 
 // validateLocalOrLANHost 只校验地址非空。

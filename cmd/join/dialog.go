@@ -232,7 +232,8 @@ const (
 	topBarHeight = 58
 	footerHeight = 66
 
-	openSourceNotice = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
+	openSourceNotice   = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
+	lanUsageDisclaimer = "本服务仅限单机或局域网研究使用；任何公网暴露、运营及由此产生的攻击与法律责任均由使用者自行承担，项目方不承担责任。"
 
 	unitPixel              = 2
 	smoothingHighQuality   = 4
@@ -5348,12 +5349,16 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 				return joinText("0.0.0.0 是服务端监听地址，连接本机请填 127.0.0.1，局域网联机请填房主实际 IP"), colWarn, true
 			}
 			if port != 443 {
-				return joinTextf("自定义端口 %d：启动游戏时将自动启用本机 443 代理转发；密码不落盘。", port), colInfo, false
+				note := joinTextf("自定义端口 %d：启动游戏时将自动启用本机 443 代理转发；密码不落盘。", port)
+				if d.connMode == connModeLAN {
+					note += " " + joinText(lanUsageDisclaimer)
+				}
+				return note, colInfo, false
 			}
 		}
 	}
 	if d.connMode == connModeLAN {
-		return joinText("局域网模式无需启动本机服务：填房主 IP（支持 192.168.x / 26.x / 100.64.x 及 :26 等端口）；密码不落盘。"), colTextMuted, false
+		return joinText("局域网模式无需启动本机服务：填写房主 IP；密码不落盘。") + " " + joinText(lanUsageDisclaimer), colTextMuted, false
 	}
 	return joinText("本地模式直连本机服务端（127.0.0.1）；密码只用于本次登录，不落盘。"), colTextMuted, false
 }
@@ -5401,7 +5406,7 @@ func (d *joinDialog) wrapNote(g *gfx, font uintptr, text string, width float32) 
 	if d.noteCacheLines != nil && d.noteCacheText == text && absf(d.noteCacheWidth-width) < 0.5 {
 		return d.noteCacheLines
 	}
-	lines := wrapByWidth(g, font, text, width, 4)
+	lines := wrapByWidth(g, font, text, width, 5)
 	d.noteCacheText, d.noteCacheWidth, d.noteCacheLines = text, width, lines
 	return lines
 }

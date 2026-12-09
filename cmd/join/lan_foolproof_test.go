@@ -105,13 +105,13 @@ func TestAdminAccountFoolproofHintAndLANModeNote(t *testing.T) {
 	d := &joinDialog{scale: 1.0, connMode: connModeLAN}
 	d.fields[targetServer] = newInputField("26.1.2.3:26", 260)
 	text, _, isPanel := d.noteState()
-	if isPanel || !strings.Contains(text, "26") || !strings.Contains(text, "443") {
+	if isPanel || !strings.Contains(text, "26") || !strings.Contains(text, "443") || !strings.Contains(text, "项目方不承担责任") {
 		t.Fatalf("expected custom port 26 proxy hint, got (%q, panel=%v)", text, isPanel)
 	}
 
 	d.fields[targetServer] = newInputField("", 260)
 	text, _, isPanel = d.noteState()
-	if isPanel || !strings.Contains(text, "无需启动本机服务") {
+	if isPanel || !strings.Contains(text, "无需启动本机服务") || !strings.Contains(text, "公网暴露") || !strings.Contains(text, "项目方不承担责任") {
 		t.Fatalf("expected LAN no-local-server note, got (%q, panel=%v)", text, isPanel)
 	}
 

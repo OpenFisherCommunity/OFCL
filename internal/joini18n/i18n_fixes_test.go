@@ -22,6 +22,7 @@ func TestNewlyAddedStringsTranslatedAllLanguages(t *testing.T) {
 		"（报告已保存）",
 		"开源项目凝聚了众多开发者的贡献；点击卡片可跳转其 GitHub 主页。",
 		"感谢以上所有在 GitHub 提交记录中做出贡献的朋友，以及社区内协助测试、翻译、反馈问题的每一位成员。",
+		"本服务仅限单机或局域网研究使用；任何公网暴露、运营及由此产生的攻击与法律责任均由使用者自行承担，项目方不承担责任。",
 	}
 	langs := []string{"en", "ja", "fr", "ru"}
 

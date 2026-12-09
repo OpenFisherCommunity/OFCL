@@ -1507,11 +1507,17 @@ var catalog = map[string]translation{
 		Fr: "Astuce : admin est réservé au panneau d’administration. Utilisez un compte joueur ou 'player' par défaut pour jouer.",
 		Ru: "Подсказка: admin — только для панели управления. Для входа в игру используйте аккаунт игрока или player по умолчанию.",
 	},
-	"局域网模式无需启动本机服务：填房主 IP（支持 192.168.x / 26.x / 100.64.x 及 :26 等端口）；密码不落盘。": {
-		En: "LAN mode needs no local server: enter the host IP (supports 192.168.x / 26.x / 100.64.x and custom ports like :26). Password is not saved.",
-		Ja: "LAN モードではローカルサーバー起動不要です。ホストの IP（192.168.x / 26.x / 100.64.x や :26 等のポートに対応）を入力してください。パスワードは保存されません。",
-		Fr: "Le mode LAN ne nécessite aucun serveur local : saisissez l’IP de l’hôte (192.168.x / 26.x / 100.64.x et ports comme :26). Le mot de passe n’est pas enregistré.",
-		Ru: "В режиме ЛВС локальный сервер не нужен: укажите IP хоста (поддержка 192.168.x / 26.x / 100.64.x и портов вроде :26). Пароль не сохраняется.",
+	"局域网模式无需启动本机服务：填写房主 IP；密码不落盘。": {
+		En: "LAN mode needs no local server: enter the host IP. The password is not saved.",
+		Ja: "LAN モードではローカルサーバーは不要です。ホストの IP を入力してください。パスワードは保存されません。",
+		Fr: "Le mode LAN ne nécessite aucun serveur local : saisissez l’IP de l’hôte. Le mot de passe n’est pas enregistré.",
+		Ru: "В режиме LAN локальный сервер не нужен: укажите IP хоста. Пароль не сохраняется.",
+	},
+	"本服务仅限单机或局域网研究使用；任何公网暴露、运营及由此产生的攻击与法律责任均由使用者自行承担，项目方不承担责任。": {
+		En: "This service is for solo or LAN research use only. Users assume all responsibility for public exposure, operation, attacks, and legal consequences; the project accepts no liability.",
+		Ja: "本サービスはシングルプレイまたは LAN での研究利用に限られます。公衆回線への公開、運用、攻撃および法的責任はすべて利用者が負い、プロジェクトは一切の責任を負いません。",
+		Fr: "Ce service est réservé à la recherche en solo ou en LAN. L’utilisateur assume toute responsabilité en cas d’exposition publique, d’exploitation, d’attaque ou de conséquence juridique ; le projet décline toute responsabilité.",
+		Ru: "Сервис предназначен только для исследования в одиночной игре или локальной сети. Пользователь несёт полную ответственность за публичное размещение, эксплуатацию, атаки и юридические последствия; проект ответственности не несёт.",
 	},
 	"本地模式直连本机服务端（127.0.0.1）；密码只用于本次登录，不落盘。": {
 		En: "Local mode connects directly to this PC's server (127.0.0.1). Password is used for login only and is never saved.",

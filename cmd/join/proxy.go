@@ -121,8 +121,18 @@ func installProxyCert(crtPath string) error {
 	return ensureCert(crtPath)
 }
 
+// proxyUpstreamTLSMinVersion 决定本地反代访问上游服务端时的最低 TLS 版本：
+// 本机/局域网及虚拟局域网（如 26.x / 100.64.x）转发或兼容隧道放宽到 TLS 1.2，公网仍强制 TLS 1.3。
+func proxyUpstreamTLSMinVersion(host string) uint16 {
+	ip := net.ParseIP(strings.Trim(strings.TrimSpace(host), "[]"))
+	if isAllowedLocalOrLANIP(ip) {
+		return tls.VersionTLS12
+	}
+	return tls.VersionTLS13
+}
+
 // startLoginProxy 在 127.0.0.1:443 终止 TLS，并同时监听 80（部分请求走明文 HTTP），
-// 统一转发到 https://<upstream>:<port>（强制 TLS 1.3）。
+// 统一转发到 https://<upstream>:<port>。
 func startLoginProxy(host string, port int, upstreamCA string) (*localProxy, error) {
 	crtPath, keyPath, err := ensureProxyCert()
 	if err != nil {
@@ -163,7 +173,7 @@ func startLoginProxy(host string, port int, upstreamCA string) (*localProxy, err
 		TLSClientConfig: &tls.Config{
 			RootCAs:    roots,
 			ServerName: serverName,
-			MinVersion: tls.VersionTLS13, // TLS 1.2 会被云厂商按域名拦截
+			MinVersion: proxyUpstreamTLSMinVersion(host),
 		},
 	}
 	handler := newLoginProxyHandler(&url.URL{Scheme: "https", Host: upstreamAddr}, transport)

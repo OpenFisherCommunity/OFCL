@@ -360,6 +360,12 @@ func collectDiagnose(opts diagOptions) diagnoseSummary {
 		} else {
 			plan = connectionPlanForIP(ip, cfg.Port, localInterfaceIPs())
 			add("info", "服务器 IP: %s", plan.IP)
+			if isLAN, netLabel := classifyLANNetwork(ip); isLAN && !ip.IsLoopback() && netLabel != "局域网内网" {
+				add("info", "已识别虚拟局域网段: %s（%s）", netLabel, ip.String())
+			}
+			if cfg.Port != 443 {
+				add("info", "目标使用自定义端口 %d，启动游戏时将自动启用本机 443 代理转发至 %s:%d", cfg.Port, plan.IP, cfg.Port)
+			}
 			if plan.Local {
 				add("info", "目标是本机地址，客户端将使用本机网关连接")
 			}

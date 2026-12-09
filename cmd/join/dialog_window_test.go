@@ -143,8 +143,12 @@ func TestDialogLayoutIncludesOpenSourceBanner(t *testing.T) {
 			t.Fatalf("scale=%.2f openSource banner overlaps footer: bannerBottom=%.2f footerTop=%.2f",
 				scale, bannerBottom, footerTop)
 		}
-		if l.login.Y < footerTop || l.login.X+l.login.W > w {
-			t.Fatalf("scale=%.2f launch footer login button out of bounds: %+v", scale, l.login)
+		// 主按钮（登录+启动已合并）必须在窗口内，且完整落在顶部卡片里。
+		if l.start.X < 0 || l.start.X+l.start.W > w || l.start.H <= 0 {
+			t.Fatalf("scale=%.2f 主按钮越界: %+v (w=%.1f)", scale, l.start, w)
+		}
+		if l.start.Y < 0 || l.start.Y+l.start.H > footerTop {
+			t.Fatalf("scale=%.2f 主按钮超出安全区: %+v footerTop=%.1f", scale, l.start, footerTop)
 		}
 
 		// Tab 1: 服务器管理（5 个组件卡片）

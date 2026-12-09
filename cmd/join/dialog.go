@@ -232,7 +232,8 @@ const (
 	topBarHeight = 58
 	footerHeight = 66
 
-	openSourceNotice = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
+	openSourceNotice   = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
+	lanUsageDisclaimer = "局域网联机仅限单机或局域网研究使用；任何公网暴露、运营及由此产生的攻击与法律责任均由使用者自行承担，项目方不承担责任。"
 
 	unitPixel              = 2
 	smoothingHighQuality   = 4
@@ -5196,6 +5197,9 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	case d.initPending:
 		return joinText("正在获取服务器配置并检查本地登录缓存…"), colTextMuted, false
 	}
+	if d.connMode == connModeLAN {
+		return joinText("密码只用于本次登录，不落盘。") + " " + joinText(lanUsageDisclaimer), colTextMuted, false
+	}
 	return joinText("服务器地址可填本机、局域网或公网；密码只用于本次登录，不落盘。"), colTextMuted, false
 }
 
@@ -5228,7 +5232,7 @@ func (d *joinDialog) wrapNote(g *gfx, font uintptr, text string, width float32) 
 	if d.noteCacheLines != nil && d.noteCacheText == text && absf(d.noteCacheWidth-width) < 0.5 {
 		return d.noteCacheLines
 	}
-	lines := wrapByWidth(g, font, text, width, 3)
+	lines := wrapByWidth(g, font, text, width, 5)
 	d.noteCacheText, d.noteCacheWidth, d.noteCacheLines = text, width, lines
 	return lines
 }

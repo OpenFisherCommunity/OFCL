@@ -1147,6 +1147,18 @@ var catalog = map[string]translation{
 		Fr: "L’adresse du serveur accepte localhost, IP LAN ou hôte public ; le mot de passe sert uniquement à la connexion et n’est jamais enregistré.",
 		Ru: "Адрес сервера поддерживает localhost, LAN IP и внешний хост; пароль используется только для входа и не сохраняется на диск.",
 	},
+	"密码只用于本次登录，不落盘。": {
+		En: "The password is used only for this sign-in and is never saved.",
+		Ja: "パスワードは今回のログインにのみ使用され、保存されません。",
+		Fr: "Le mot de passe sert uniquement à cette connexion et n’est jamais enregistré.",
+		Ru: "Пароль используется только для этого входа и не сохраняется.",
+	},
+	"局域网联机仅限单机或局域网研究使用；任何公网暴露、运营及由此产生的攻击与法律责任均由使用者自行承担，项目方不承担责任。": {
+		En: "LAN multiplayer is for solo or LAN research use only. Users assume all responsibility for public exposure, operation, attacks, and legal consequences; the project accepts no liability.",
+		Ja: "LAN マルチプレイはシングルプレイまたは LAN での研究利用に限られます。公衆回線への公開、運用、攻撃および法的責任はすべて利用者が負い、プロジェクトは一切の責任を負いません。",
+		Fr: "Le multijoueur LAN est réservé à la recherche en solo ou en LAN. L’utilisateur assume toute responsabilité en cas d’exposition publique, d’exploitation, d’attaque ou de conséquence juridique ; le projet décline toute responsabilité.",
+		Ru: "Сетевая игра по LAN предназначена только для исследования в одиночной игре или локальной сети. Пользователь несёт полную ответственность за публичное размещение, эксплуатацию, атаки и юридические последствия; проект ответственности не несёт.",
+	},
 	"启动顺序：seed.exe → gameserver.exe → gateway.exe → admin.exe → launcher.exe（一键启停同步控制全部组件）": {
 		En: "Startup order: seed.exe -> gameserver.exe -> gateway.exe -> admin.exe -> launcher.exe (Start/Stop All controls every component).",
 		Ja: "起動順序：seed.exe → gameserver.exe → gateway.exe → admin.exe → launcher.exe（一括起動/停止で全コンポーネントを制御）",

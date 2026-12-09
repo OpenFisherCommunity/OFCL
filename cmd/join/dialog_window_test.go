@@ -45,6 +45,22 @@ func TestLauncherBrandingAndOpenSourceNotice(t *testing.T) {
 	}
 }
 
+func TestLANModeShowsUsageDisclaimer(t *testing.T) {
+	d := &joinDialog{connMode: connModeLAN}
+	text, _, _ := d.noteState()
+	for _, want := range []string{"仅限单机或局域网研究使用", "公网暴露", "项目方不承担责任"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("LAN usage disclaimer missing %q: %q", want, text)
+		}
+	}
+
+	d.connMode = connModeLocal
+	text, _, _ = d.noteState()
+	if strings.Contains(text, "项目方不承担责任") {
+		t.Fatalf("local mode should keep the normal connection note: %q", text)
+	}
+}
+
 func TestDialogLayoutIncludesOpenSourceBanner(t *testing.T) {
 	if dialogWidth < 1120 || dialogHeight < 740 {
 		t.Fatalf("窗口尺寸过小 (%dx%d), 期望至少 1120x740", dialogWidth, dialogHeight)

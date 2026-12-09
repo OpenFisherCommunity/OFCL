@@ -220,7 +220,10 @@ func (a *app) prepareServer() error {
 		return errors.New("监督器未初始化")
 	}
 	guard := a.dataGuard()
-	snap := a.backupDataBeforeSeed(guard)
+	snap, err := a.backupDataBeforeSeed(guard)
+	if err != nil {
+		return err
+	}
 	a.log.Info("正在初始化 rf4ss 数据库（幂等，请稍候）…")
 	out, err := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
 	a.logSeedOutput(out)
@@ -274,22 +277,29 @@ func (a *app) dataGuard() *dataguard.Guard {
 //
 // 这里**不清理** -wal/-shm：正常重启时 WAL 里可能还有已提交但未合并的玩家
 // 进度，无条件删除会静默丢数据。旁路文件只在迁移确实因库损坏失败后清理。
-func (a *app) backupDataBeforeSeed(guard *dataguard.Guard) *dataguard.Snapshot {
+//
+// 备份失败时**必须中止迁移**（返回 error，由 prepareServer 直接返回）：
+// 「迁移失败可回滚」是这套保护对用户的承诺，而回滚完全依赖这份快照。
+// 快照没建起来还照常让 seed.exe 改写主库，等于把承诺换成「出事只能听天由命」。
+// 只有在没有主库（首次启动，Prepare 返回 nil 快照）时，才允许不备份继续。
+func (a *app) backupDataBeforeSeed(guard *dataguard.Guard) (*dataguard.Snapshot, error) {
 	if guard == nil {
-		return nil
+		// dataGuard 解析不出目录时已经记过日志；没有主库路径可保护，按原有
+		// 「宁可少一层保护也不猜错目录」的口径继续迁移。
+		return nil, nil
 	}
 	snap, err := guard.Prepare()
 	if err != nil {
-		a.log.Warn("备份 data 目录失败（继续迁移，但无法自动回滚）: " + err.Error())
-		return nil
+		a.log.Error("备份 data 目录失败，已中止迁移（不会改写现有存档）: " + err.Error())
+		return nil, fmt.Errorf("迁移前备份 data 目录失败，已中止迁移以免无法回滚: %w", err)
 	}
 	if snap == nil {
 		// 首次启动：没有主库，无需备份。
-		return nil
+		return nil, nil
 	}
 	a.log.Info(fmt.Sprintf("data 目录已备份 files=%d bytes=%d dir=%s",
 		snap.Files, snap.Bytes, snap.Dir))
-	return snap
+	return snap, nil
 }
 
 // rollbackDataAfterSeedFailure 在迁移失败后用快照还原 data 目录，

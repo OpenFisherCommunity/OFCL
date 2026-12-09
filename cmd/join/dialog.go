@@ -6987,12 +6987,12 @@ func (d *joinDialog) drawMigrateTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 		"1. 完全退出旧版，确认没有服务在运行。",
 		"2. 解压新版到新目录，先不要启动。",
 		"3. 把旧版 data 整个复制进新版目录，覆盖同名文件。",
-		"4. 新版 data 里若残留 rf4server.db-wal / rf4server.db-shm，删掉它们。",
+		"4. 不要手工删 data 里的 -wal / -shm：启动器会先备份，只在迁移报库损坏时才清理并重试。",
 		"5. 启动新版，等它自动完成迁移。",
 	})
 
 	drawCard(l.migrateCards[2], colInfo, "三、为什么会报 database disk image is malformed", []string{
-		"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。",
+		"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。启动器会备份后自动修复，正常重启不受影响。",
 	})
 
 	// 备份结果反馈：失败红字、成功绿字，画在按钮上方。

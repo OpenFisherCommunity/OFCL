@@ -55,11 +55,11 @@ var catalog = map[string]translation{
 		Fr: "3. Copiez tout l'ancien dossier data dans le nouveau répertoire en écrasant les fichiers de même nom.",
 		Ru: "3. Скопируйте всю старую папку data в новый каталог, перезаписав одноимённые файлы.",
 	},
-	"4. 新版 data 里若残留 rf4server.db-wal / rf4server.db-shm，删掉它们。": {
-		En: "4. If rf4server.db-wal / rf4server.db-shm remain in the new data folder, delete them.",
-		Ja: "4. 新しい data に rf4server.db-wal / rf4server.db-shm が残っている場合は削除します。",
-		Fr: "4. Si rf4server.db-wal / rf4server.db-shm subsistent dans le nouveau data, supprimez-les.",
-		Ru: "4. Если в новой папке data остались rf4server.db-wal / rf4server.db-shm, удалите их.",
+	"4. 不要手工删 data 里的 -wal / -shm：启动器会先备份，只在迁移报库损坏时才清理并重试。": {
+		En: "4. Do not delete -wal / -shm in data by hand: the launcher backs up first and only cleans them when the migration reports a corrupt database.",
+		Ja: "4. data 内の -wal / -shm を手動で削除しないでください。起動ツールが先にバックアップし、移行がデータベース破損を報告したときだけ整理して再試行します。",
+		Fr: "4. Ne supprimez pas -wal / -shm dans data à la main : le lanceur sauvegarde d'abord et ne les nettoie que si la migration signale une base corrompue.",
+		Ru: "4. Не удаляйте -wal / -shm в data вручную: лаунчер сначала делает резервную копию и очищает их только при сообщении о повреждении базы.",
 	},
 	"5. 启动新版，等它自动完成迁移。": {
 		En: "5. Start the new version and let it finish the migration automatically.",
@@ -73,11 +73,11 @@ var catalog = map[string]translation{
 		Fr: "3. Pourquoi \"database disk image is malformed\" apparaît",
 		Ru: "3. Почему появляется \"database disk image is malformed\"",
 	},
-	"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。": {
-		En: "Starting the new version first leaves -wal/-shm behind. Windows folder copy merges and never removes them, so an old main database paired with new sidecar files cannot be opened.",
-		Ja: "先に新版を起動すると -wal/-shm が残ります。Windows のフォルダーコピーはマージ動作でこれらを消さないため、古い本体と新しいサイドカーファイルが組み合わさると開けなくなります。",
-		Fr: "Démarrer la nouvelle version d'abord laisse des fichiers -wal/-shm. La copie de dossier Windows fusionne et ne les supprime jamais : une ancienne base couplée à de nouveaux fichiers annexes devient illisible.",
-		Ru: "Если сначала запустить новую версию, останутся файлы -wal/-shm. Копирование папок в Windows объединяет и не удаляет их, поэтому старая база с новыми побочными файлами не открывается.",
+	"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。启动器会备份后自动修复，正常重启不受影响。": {
+		En: "Starting the new version first leaves -wal/-shm behind. Windows folder copy merges and never removes them, so an old main database paired with new sidecar files cannot be opened. The launcher backs up and repairs this automatically; normal restarts are unaffected.",
+		Ja: "先に新版を起動すると -wal/-shm が残ります。Windows のフォルダーコピーはマージ動作でこれらを消さないため、古い本体と新しいサイドカーファイルが組み合わさると開けなくなります。起動ツールがバックアップして自動修復するので、通常の再起動には影響しません。",
+		Fr: "Démarrer la nouvelle version d'abord laisse des fichiers -wal/-shm. La copie de dossier Windows fusionne et ne les supprime jamais : une ancienne base couplée à de nouveaux fichiers annexes devient illisible. Le lanceur sauvegarde puis répare automatiquement ; les redémarrages normaux ne sont pas concernés.",
+		Ru: "Если сначала запустить новую версию, останутся файлы -wal/-shm. Копирование папок в Windows объединяет и не удаляет их, поэтому старая база с новыми побочными файлами не открывается. Лаунчер делает резервную копию и восстанавливает автоматически; обычная перезагрузка не затрагивается.",
 	},
 	"立即备份 data": {
 		En: "Back up data now",

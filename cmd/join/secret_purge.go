@@ -22,7 +22,13 @@ var exeLocalSecrets = []string{
 	"join-*.crt",        // 其他运行时证书缓存
 }
 
-// purgeExeLocalSecrets 清理可执行文件目录里残留的登录凭据，并返回被删掉的文件名。
+// exeLocalSecretDirs 是旧版凭据的**主要落点**：老 join.exe 把 login.bin 与证书
+// 缓存写在 exe/.rf4-join/ 里，而不是 exe 目录直属。只扫 exe 直属文件会漏掉它们，
+// 升级后旧目录照样把登录态带出去。
+var exeLocalSecretDirs = []string{".rf4-join"}
+
+// purgeExeLocalSecrets 清理可执行文件目录（含旧版 .rf4-join 子目录）里残留的
+// 登录凭据，并返回被删掉的相对路径。
 //
 // 在启动早期调用。老版本曾把凭据写在这里，升级后必须主动清掉，否则
 // 被分发的旧目录仍然带着登录态。删除失败只记录，不阻断启动。
@@ -30,9 +36,36 @@ func purgeExeLocalSecrets(dir string, logf func(string, ...any)) []string {
 	if strings.TrimSpace(dir) == "" {
 		return nil
 	}
+	root := filepath.Clean(dir)
+	var removed []string
+
+	// 1. 可执行文件目录直属文件（当前版本从不会写这里，但旧版本可能留过）。
+	removed = append(removed, purgeSecretFiles(root, root, logf)...)
+
+	// 2. 旧版凭据的主要落点：exe/.rf4-join（login.bin 与证书缓存都在这里）。
+	for _, name := range exeLocalSecretDirs {
+		legacy := filepath.Join(root, name)
+		info, err := os.Stat(legacy)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		removed = append(removed, purgeSecretFiles(legacy, root, logf)...)
+		// 凭据清空后目录已经没有分发价值；非空（例如用户自己的主题文件）就留着。
+		_ = os.Remove(legacy)
+	}
+
+	if len(removed) > 0 && logf != nil {
+		logf("已清理可执行文件目录下的登录凭据（不应随包分发）: %s", strings.Join(removed, ", "))
+	}
+	return removed
+}
+
+// purgeSecretFiles 删除 scanDir 下匹配凭据模式的普通文件。
+// root 只用于把结果换算成相对路径（日志里不输出用户名等本机路径）。
+func purgeSecretFiles(scanDir, root string, logf func(string, ...any)) []string {
 	var removed []string
 	for _, pattern := range exeLocalSecrets {
-		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+		matches, err := filepath.Glob(filepath.Join(scanDir, pattern))
 		if err != nil {
 			continue
 		}
@@ -47,11 +80,12 @@ func purgeExeLocalSecrets(dir string, logf func(string, ...any)) []string {
 				}
 				continue
 			}
-			removed = append(removed, filepath.Base(path))
+			rel, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				rel = filepath.Base(path)
+			}
+			removed = append(removed, filepath.ToSlash(rel))
 		}
-	}
-	if len(removed) > 0 && logf != nil {
-		logf("已清理可执行文件目录下的登录凭据（不应随包分发）: %s", strings.Join(removed, ", "))
 	}
 	return removed
 }

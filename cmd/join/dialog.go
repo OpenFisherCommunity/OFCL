@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -1024,12 +1025,6 @@ type dialogLayout struct {
 	creditsGoLaunch rectF
 }
 
-type dialogResult struct {
-	Resolved runtimeConfig
-	Session  launcherSession
-	Server   *serverManager
-}
-
 type loginTaskResult struct {
 	Resolved  runtimeConfig
 	Session   launcherSession
@@ -1061,8 +1056,12 @@ type browseTaskResult struct {
 type startTaskResult struct {
 	Config         config
 	Err            string
+	PopupErr       string
+	RepairedNotice string
 	Field          int
 	InvalidSession bool
+	Launched       bool
+	GamePID        int
 }
 
 type pasteTaskResult struct {
@@ -1214,6 +1213,15 @@ type joinDialog struct {
 	creditAvatarInFlight map[string]bool
 	creditAvatarPending  []creditAvatarPayload
 	topStatusActualW     float32
+
+	closed atomic.Bool
+
+	proxyMu          sync.Mutex
+	loginProxy       *localProxy
+	loginProxyTarget string
+	startProxyFn     func(host string, port int, upstreamCA string) (*localProxy, error)
+	launchFn         func(launchRequest) startTaskResult
+	destroyFn        func(uintptr)
 }
 
 type creditAvatarPayload struct {
@@ -1895,9 +1903,9 @@ func sysMetric(index, fallback int32) int32 {
 	return fallback
 }
 
-// promptConfig 弹出启动窗口，在同一处完成服务器登录与启动确认。
-// 返回 ok=false 表示用户直接关闭窗口；登录成功不会自动启动游戏。
-func promptConfig(initial runtimeConfig, local config, overrides runtimeOverrides) (dialogResult, bool) {
+// promptConfig 弹出启动窗口，完成服务器登录、本地服务端管理与游戏启动；
+// 启动游戏后窗口保持运行，只有玩家手动关闭窗口时才清理代理与受管服务端并退出。
+func promptConfig(initial runtimeConfig, local config, overrides runtimeOverrides) {
 	// Win32 消息循环必须始终跑在创建窗口的同一个 OS 线程上。GetMessageW 是阻塞
 	// 调用，Go 调度器在它返回后可能把 goroutine 迁到别的线程，那时窗口消息再也
 	// 没人取，表现为窗口已经画好、却整块不响应（点任何按钮都像卡死）。
@@ -1920,7 +1928,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	if err := initGdiplus(); err != nil {
 		logfAsync("GDI+ 初始化失败: %v", err)
 		messageBox(err.Error(), appTitle, mbOK|mbIconError)
-		return dialogResult{}, false
+		return
 	}
 
 	binDir := resolveServerBinDir(exeDir())
@@ -2000,7 +2008,10 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	if atom, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
 		logfAsync("RegisterClassExW 失败: %v", err)
 		messageBox("创建服务器配置窗口失败: "+err.Error(), appTitle, mbOK|mbIconError)
-		return dialogResult{}, false
+		if d.server != nil {
+			d.server.Close()
+		}
+		return
 	}
 
 	title, _ := windows.UTF16PtrFromString(joinText(appTitle))
@@ -2019,7 +2030,10 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 	if h == 0 {
 		logfAsync("CreateWindowExW 失败: %v", createErr)
 		messageBox("创建服务器配置窗口失败: "+createErr.Error(), appTitle, mbOK|mbIconError)
-		return dialogResult{}, false
+		if d.server != nil {
+			d.server.Close()
+		}
+		return
 	}
 	d.hwnd = h
 	if bigIcon != 0 {
@@ -2078,15 +2092,11 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
-	logfAsync("配置窗口关闭: 用户确认=%v", d.ok)
-
-	if !d.ok || d.session == nil {
-		if d.server != nil {
-			d.server.Close()
-		}
-		return dialogResult{}, false
+	logfAsync("配置窗口已手动关闭，清理本地代理与服务端组件")
+	d.closeLoginProxy()
+	if d.server != nil {
+		d.server.Close()
 	}
-	return dialogResult{Resolved: d.result, Session: *d.session, Server: d.server}, true
 }
 
 // collect 从窗口读取当前输入；requireGame=false 时只收集登录所需字段，不校验游戏目录。
@@ -2859,6 +2869,7 @@ func (d *joinDialog) restoreAction() {
 	hwnd := d.hwnd
 	go func() {
 		started := time.Now()
+		d.closeLoginProxy()
 		summary, err := restoreSummary()
 		logf("还原完成（用时 %dms）: %v %v", time.Since(started).Milliseconds(), summary, err)
 		d.restoreMu.Lock()
@@ -3045,6 +3056,9 @@ func (d *joinDialog) loginAction() {
 		// 服务器启动前置：目标就是本机时，先把本地服务端拉起来。
 		// 连别人开好的服务器（非回环地址）不碰本机进程。
 		if targetIsLocal && serverMgr != nil {
+			if cfg.Port == 443 {
+				d.closeLoginProxy()
+			}
 			ready, reason := serverMgr.EnsureStarted(75 * time.Second)
 			logf("服务器启动前置：ready=%v reason=%q（用时 %dms）", ready, reason, time.Since(started).Milliseconds())
 			if !ready && reason != "" {
@@ -3164,7 +3178,94 @@ func (d *joinDialog) finishLogin() {
 	}
 }
 
-// startAction 只做输入快照并立即返回消息循环；目录探测、证书比对与落盘都在后台。
+func (d *joinDialog) isClosed() bool {
+	return d != nil && d.closed.Load()
+}
+
+func (d *joinDialog) destroyWindow() {
+	if d.destroyFn != nil {
+		d.destroyFn(d.hwnd)
+		return
+	}
+	if d.hwnd != 0 {
+		procDestroyWindow.Call(d.hwnd)
+	}
+}
+
+// requestManualClose 只在玩家主动点击关闭按钮或触发系统关闭（WM_CLOSE）时调用。
+func (d *joinDialog) requestManualClose(source string) {
+	logfAsync("玩家手动关闭启动器（来源=%s）", source)
+	if d.saveTimer {
+		procKillTimer.Call(d.hwnd, idtimerSave)
+		d.saveTimer = false
+	}
+	// 关闭前同步保存一次：只写服务器/账号/游戏目录，文件很小，不会卡住窗口。
+	d.persistUserInput()
+	d.destroyWindow()
+}
+
+func (d *joinDialog) closeLoginProxy() {
+	if d == nil {
+		return
+	}
+	d.proxyMu.Lock()
+	p := d.loginProxy
+	d.loginProxy = nil
+	d.loginProxyTarget = ""
+	d.proxyMu.Unlock()
+	if p != nil {
+		p.Close()
+	}
+}
+
+func (d *joinDialog) ensureLoginProxy(plan connectionPlan, port int, certPath string) error {
+	d.proxyMu.Lock()
+	defer d.proxyMu.Unlock()
+	if !plan.UseProxy {
+		if d.loginProxy != nil {
+			d.loginProxy.Close()
+			d.loginProxy = nil
+			d.loginProxyTarget = ""
+		}
+		return nil
+	}
+	if d.isClosed() {
+		if d.loginProxy != nil {
+			d.loginProxy.Close()
+			d.loginProxy = nil
+			d.loginProxyTarget = ""
+		}
+		return errors.New("启动器正在关闭")
+	}
+	target := fmt.Sprintf("%s:%d|%s", plan.ProxyHost, port, certPath)
+	if d.loginProxy != nil && d.loginProxyTarget == target {
+		return nil
+	}
+	if d.loginProxy != nil {
+		d.loginProxy.Close()
+		d.loginProxy = nil
+		d.loginProxyTarget = ""
+	}
+	startFn := d.startProxyFn
+	if startFn == nil {
+		startFn = startLoginProxy
+	}
+	p, err := startFn(plan.ProxyHost, port, certPath)
+	if err != nil {
+		return err
+	}
+	if d.isClosed() {
+		if p != nil {
+			p.Close()
+		}
+		return errors.New("启动器正在关闭")
+	}
+	d.loginProxy = p
+	d.loginProxyTarget = target
+	return nil
+}
+
+// startAction 只做输入快照并立即返回消息循环；目录探测、证书比对、hosts/Session 准备与启动游戏都在后台。
 func (d *joinDialog) startAction() {
 	if d.loginBusy {
 		d.setError("正在登录，请稍候…", targetNone)
@@ -3210,39 +3311,44 @@ func (d *joinDialog) startAction() {
 	d.refreshStartReady()
 	d.setInfo("正在校验游戏目录与登录状态…")
 
-	serverText := d.fields[targetServer].value()
-	accountText := d.fields[targetAccount].value()
-	gameText := d.fields[targetGame].value()
-	base, dirty, locked, path := d.base, d.serverDirty, d.serverLocked, d.path
-	sessionBase, sessionFallback := d.result.Config, d.base
-	session := *d.session
+	launch := d.launchFn
+	if launch == nil {
+		launch = executeGameLaunch
+	}
+	serverMgr := d.server
 	hwnd := d.hwnd
+	req := launchRequest{
+		Base:             d.base,
+		ServerDirty:      d.serverDirty,
+		ServerLocked:     d.serverLocked,
+		ConfigPath:       d.path,
+		ServerText:       d.fields[targetServer].value(),
+		AccountText:      d.fields[targetAccount].value(),
+		GameText:         d.fields[targetGame].value(),
+		SessionBase:      d.result.Config,
+		SessionFallback:  d.base,
+		Session:          *d.session,
+		EnsureLoginProxy: d.ensureLoginProxy,
+		OnGameExit: func(pid int, waitErr error) {
+			if serverMgr != nil {
+				serverMgr.RefreshExternalProcesses()
+			}
+			if hwnd != 0 && !d.isClosed() {
+				procPostMessage.Call(hwnd, wmAppStatusTick, 0, 0)
+			}
+		},
+	}
 	go func() {
 		started := time.Now()
-		res := startTaskResult{Field: targetNone}
-		cfg, field, err := collectConfigFrom(base, dirty, locked, serverText, accountText, gameText, true)
-		if err != nil {
-			res.Err, res.Field = err.Error(), field
-		}
-		if res.Err == "" {
-			sessionCfg := sessionConfigFrom(sessionBase, sessionFallback, cfg)
-			if err := evaluateStartSession(session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession); err != nil {
-				res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
-			} else {
-				cfg.Cert, cfg.certPEM, cfg.certFromLocal = sessionCfg.Cert, sessionCfg.certPEM, false
-				cfg.Region = sessionCfg.Region
-				if err := saveConfig(path, cfg); err != nil {
-					res.Err = "保存配置失败: " + err.Error()
-				} else {
-					res.Config = cfg
-				}
-			}
-		}
-		logf("启动前校验完成（用时 %dms）: 游戏=%q err=%q", time.Since(started).Milliseconds(), res.Config.GamePath, res.Err)
+		res := launch(req)
+		logf("启动游戏流程完成（用时 %dms）: 游戏=%q launched=%v pid=%d err=%q",
+			time.Since(started).Milliseconds(), res.Config.GamePath, res.Launched, res.GamePID, res.Err)
 		d.taskMu.Lock()
 		d.startResult = &res
 		d.taskMu.Unlock()
-		procPostMessage.Call(hwnd, wmAppStartDone, 0, 0)
+		if hwnd != 0 && !d.isClosed() {
+			procPostMessage.Call(hwnd, wmAppStartDone, 0, 0)
+		}
 	}()
 }
 
@@ -3257,7 +3363,7 @@ func evaluateStartSession(session launcherSession, sessionCfg config, account st
 	return nil
 }
 
-// finishStart 在 UI 线程应用后台校验结果，通过后销毁窗口并返回主流程。
+// finishStart 在 UI 线程应用后台校验与游戏启动结果，窗口保持打开直到玩家手动关闭。
 func (d *joinDialog) finishStart() {
 	d.starting = false
 	d.taskMu.Lock()
@@ -3272,15 +3378,23 @@ func (d *joinDialog) finishStart() {
 		d.invalidateLogin()
 	}
 	if res.Err != "" {
-		logfAsync("启动前校验失败: %s", res.Err)
+		logfAsync("启动游戏失败: %s", res.Err)
 		d.setError(res.Err, res.Field)
+		if res.PopupErr != "" && d.hwnd != 0 {
+			messageBox(res.PopupErr, appTitle, mbOK|mbIconError)
+		}
 		return
 	}
 	d.result = runtimeConfig{Config: res.Config, Path: d.path, Sources: d.result.Sources}
-	logfAsync("确认游戏路径: %s", res.Config.GamePath)
-	d.ok = true
-	procDestroyWindow.Call(d.hwnd)
-	logfAsync("配置窗口已销毁，返回主流程")
+	if res.Config.GamePath != "" {
+		d.base.GamePath = res.Config.GamePath
+	}
+	if res.RepairedNotice != "" && d.hwnd != 0 {
+		messageBox(res.RepairedNotice, appTitle, mbOK|mbIconInfo)
+	}
+	logfAsync("游戏已启动 pid=%d，启动器窗口保持运行", res.GamePID)
+	d.setInfo("游戏已启动，启动器保持运行（手动关闭启动器时才会停止本地服务）")
+	d.refreshServerSnapshotAsync()
 }
 
 func (d *joinDialog) setFieldText(idx int, text string) {
@@ -3430,17 +3544,11 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		return 1
 
 	case wmClose:
-		logfAsync("窗口收到关闭请求")
-		if d.saveTimer {
-			procKillTimer.Call(d.hwnd, idtimerSave)
-			d.saveTimer = false
-		}
-		// 关闭前同步保存一次：只写服务器/账号/游戏目录，文件很小，不会卡住窗口。
-		d.persistUserInput()
-		procDestroyWindow.Call(d.hwnd)
+		d.requestManualClose("WM_CLOSE")
 		return 0
 
 	case wmDestroy:
+		d.closed.Store(true)
 		if d.animTimer {
 			procKillTimer.Call(d.hwnd, idtimerAnim)
 		}
@@ -3583,12 +3691,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		procSetCapture.Call(d.hwnd)
 		switch tr {
 		case targetClose:
-			if d.saveTimer {
-				procKillTimer.Call(d.hwnd, idtimerSave)
-				d.saveTimer = false
-			}
-			d.persistUserInput()
-			procDestroyWindow.Call(d.hwnd)
+			d.requestManualClose("close_button")
 		case targetMinimize:
 			// SC_MINIMIZE 交给系统：它负责还原动画、任务栏状态与后续恢复。
 			procShowWindow.Call(d.hwnd, swMinimize)
@@ -3952,11 +4055,12 @@ func (d *joinDialog) handleKey(vk uint32) bool {
 				d.activeTab = tabLaunch
 				d.fixStatus = ""
 				d.fixStatusErr = false
-				procInvalidateRect.Call(d.hwnd, 0, 1)
+				if d.hwnd != 0 {
+					procInvalidateRect.Call(d.hwnd, 0, 1)
+				}
 			}
 			return true
 		}
-		procDestroyWindow.Call(d.hwnd)
 		return true
 	case vkReturn:
 		if d.activeTab != tabLaunch {
@@ -6264,8 +6368,10 @@ func (d *joinDialog) serverAction(kind int) {
 			mgr.Stop()
 			ready, msg = false, ""
 		case serverActionRestart:
+			d.closeLoginProxy()
 			ready, msg = mgr.Restart()
 		default:
+			d.closeLoginProxy()
 			ready, msg = mgr.EnsureStarted(75 * time.Second)
 		}
 		logf("服务端组件操作 kind=%d ready=%v msg=%q（用时 %dms）", kind, ready, msg, time.Since(started).Milliseconds())
@@ -6337,8 +6443,14 @@ func (d *joinDialog) componentAction(name, op string) {
 		case "stop":
 			ok, msg = mgr.StopComponent(name)
 		case "restart":
+			if name == "gateway" {
+				d.closeLoginProxy()
+			}
 			ok, msg = mgr.RestartComponent(name)
 		default:
+			if name == "gateway" {
+				d.closeLoginProxy()
+			}
 			ok, msg = mgr.StartComponent(name)
 		}
 		d.serverMu.Lock()

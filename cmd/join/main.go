@@ -940,28 +940,19 @@ func main() {
 		}
 		resolved = preview
 	}
-	cfg, cfgPath := resolved.Config, resolved.Path
+	cfg := resolved.Config
 	if dryRun {
 		logRuntimeConfig(resolved)
 		logf("配置: 游戏=%q 区域=%s 证书=%s", cfg.GamePath, cfg.Region, cfg.Cert)
 	}
-	var session launcherSession
-	var localServer *serverManager
-	defer func() {
-		if localServer != nil {
-			localServer.Close()
-		}
-	}()
 	if !dryRun {
 		started := time.Now()
-		dialog, ok := promptConfig(resolved, localCfg, overrides)
-		if !ok {
-			logf("用户关闭配置窗口，退出（窗口存活 %dms）", time.Since(started).Milliseconds())
-			return
-		}
-		resolved, cfg, cfgPath, session, localServer = dialog.Resolved, dialog.Resolved.Config, dialog.Resolved.Path, dialog.Session, dialog.Server
-		logf("用户确认登录与配置: 服务器=%s 账号=%s 游戏=%q（窗口存活 %dms）", cfg.Host, cfg.Account, cfg.GamePath, time.Since(started).Milliseconds())
+		promptConfig(resolved, localCfg, overrides)
+		logf("配置窗口已关闭，退出（窗口存活 %dms）", time.Since(started).Milliseconds())
+		logf("=== " + appTitle + " 退出 ===")
+		return
 	}
+
 	host, port := cfg.Host, cfg.Port
 	logf("服务器: %s:%d", host, port)
 	started := time.Now()
@@ -981,75 +972,131 @@ func main() {
 		game = findGame()
 		logf("自动查找游戏=%q（用时 %dms）", game, time.Since(started).Milliseconds())
 	}
-	if dryRun {
-		for _, s := range steps {
-			fmt.Printf("step=%s title=%s note=%s\n", s.State, s.Title, s.Note)
-		}
-		hostsOK, notes := inspectHostsFile(hostsIP)
-		certState := "ok"
-		if _, certErr := configCertificate(cfg); certErr != nil {
-			certState = "error: " + certErr.Error()
-		}
-		s := resolved.Sources
-		fmt.Printf("config_source host=%s port=%s region=%s cert=%s\n", s.Host, s.Port, s.Region, s.Cert)
-		fmt.Printf("config_bootstrap source=%s key_source=%s url=%s key_id=%s\n", s.Bootstrap, s.Key, s.RemoteURL, s.KeyID)
-		if s.Warning != "" {
-			fmt.Printf("config_warning=%s\n", s.Warning)
-		}
-		fmt.Printf("hosts_ok=%v hosts_notes=%s\n", hostsOK, strings.Join(notes, "; "))
-		fmt.Printf("cert=%s cert_state=%s game=%s region=%s\n", cfg.Cert, certState, game, cfg.Region)
-		if step, err := checkClientDLL(game, false); err != nil {
-			fmt.Printf("client_dll_error=%v\n", err)
-		} else if step != nil {
-			fmt.Printf("client_dll=%s note=%s\n", step.State, step.Note)
+	for _, s := range steps {
+		fmt.Printf("step=%s title=%s note=%s\n", s.State, s.Title, s.Note)
+	}
+	hostsOK, notes := inspectHostsFile(hostsIP)
+	certState := "ok"
+	if _, certErr := configCertificate(cfg); certErr != nil {
+		certState = "error: " + certErr.Error()
+	}
+	s := resolved.Sources
+	fmt.Printf("config_source host=%s port=%s region=%s cert=%s\n", s.Host, s.Port, s.Region, s.Cert)
+	fmt.Printf("config_bootstrap source=%s key_source=%s url=%s key_id=%s\n", s.Bootstrap, s.Key, s.RemoteURL, s.KeyID)
+	if s.Warning != "" {
+		fmt.Printf("config_warning=%s\n", s.Warning)
+	}
+	fmt.Printf("hosts_ok=%v hosts_notes=%s\n", hostsOK, strings.Join(notes, "; "))
+	fmt.Printf("cert=%s cert_state=%s game=%s region=%s\n", cfg.Cert, certState, game, cfg.Region)
+	if step, err := checkClientDLL(game, false); err != nil {
+		fmt.Printf("client_dll_error=%v\n", err)
+	} else if step != nil {
+		fmt.Printf("client_dll=%s note=%s\n", step.State, step.Note)
+	} else {
+		fmt.Printf("client_dll=ok\n")
+	}
+	if step, plans, err := applyPondPatch(exeDir(), filepath.Dir(game), false); err != nil {
+		fmt.Printf("client_pond_error=%v\n", err)
+	} else if step != nil {
+		fmt.Printf("client_pond=%s pending=%s\n", step.State, step.Note)
+	} else if len(plans) == 0 {
+		fmt.Printf("client_pond=absent\n")
+	} else {
+		fmt.Printf("client_pond=ok\n")
+	}
+	exe := exeDir()
+	if m, ok := loadModManifest(filepath.Join(exe, modManifestFile)); ok {
+		if step, plans, err := applyMods(exe, filepath.Dir(game), m, false); err != nil {
+			fmt.Printf("client_mods_error=%v\n", err)
 		} else {
-			fmt.Printf("client_dll=ok\n")
-		}
-		if step, plans, err := applyPondPatch(exeDir(), filepath.Dir(game), false); err != nil {
-			fmt.Printf("client_pond_error=%v\n", err)
-		} else if step != nil {
-			fmt.Printf("client_pond=%s pending=%s\n", step.State, step.Note)
-		} else if len(plans) == 0 {
-			fmt.Printf("client_pond=absent\n")
-		} else {
-			fmt.Printf("client_pond=ok\n")
-		}
-		exe := exeDir()
-		if m, ok := loadModManifest(filepath.Join(exe, modManifestFile)); ok {
-			if step, plans, err := applyMods(exe, filepath.Dir(game), m, false); err != nil {
-				fmt.Printf("client_mods_error=%v\n", err)
+			if step != nil {
+				fmt.Printf("client_mods=%s pending=%s\n", step.State, step.Note)
 			} else {
-				if step != nil {
-					fmt.Printf("client_mods=%s pending=%s\n", step.State, step.Note)
-				} else {
-					fmt.Printf("client_mods=ok\n")
+				fmt.Printf("client_mods=ok\n")
+			}
+			for _, p := range plans {
+				state := "pending"
+				if p.UpToDate {
+					state = "ok"
 				}
-				for _, p := range plans {
-					state := "pending"
-					if p.UpToDate {
-						state = "ok"
-					}
-					fmt.Printf("mod=%s state=%s dst=%s\n", p.Entry.Name, state, p.Entry.Dst)
-				}
+				fmt.Printf("mod=%s state=%s dst=%s\n", p.Entry.Name, state, p.Entry.Dst)
 			}
 		}
-		logf("dry-run 结束")
-		return
+	}
+	logf("dry-run 结束")
+}
+
+type launchRequest struct {
+	Base             config
+	ServerDirty      bool
+	ServerLocked     bool
+	ConfigPath       string
+	ServerText       string
+	AccountText      string
+	GameText         string
+	SessionBase      config
+	SessionFallback  config
+	Session          launcherSession
+	EnsureLoginProxy func(plan connectionPlan, port int, certPath string) error
+	OnGameExit       func(pid int, err error)
+}
+
+// executeGameLaunch 在后台完成配置收集、证书与 hosts 准备、登录代理、Session.dat 写入及启动游戏，
+// 期间不关闭启动器窗口，以便本地服务端与登录代理持续运行直到玩家手动关闭启动器。
+func executeGameLaunch(req launchRequest) startTaskResult {
+	res := startTaskResult{Field: targetNone}
+	cfg, field, err := collectConfigFrom(req.Base, req.ServerDirty, req.ServerLocked, req.ServerText, req.AccountText, req.GameText, true)
+	if err != nil {
+		res.Err, res.Field = err.Error(), field
+		return res
+	}
+	sessionCfg := sessionConfigFrom(req.SessionBase, req.SessionFallback, cfg)
+	if err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession); err != nil {
+		res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
+		return res
+	}
+	cfg.Cert, cfg.certPEM, cfg.certFromLocal = sessionCfg.Cert, sessionCfg.certPEM, false
+	cfg.Region = sessionCfg.Region
+	if err := saveConfig(req.ConfigPath, cfg); err != nil {
+		res.Err = "保存配置失败: " + err.Error()
+		return res
+	}
+	res.Config = cfg
+
+	host, port := cfg.Host, cfg.Port
+	logf("服务器: %s:%d", host, port)
+	started := time.Now()
+	plan, err := planConnection(host, port)
+	if err != nil {
+		logf("解析服务器地址失败: %v", err)
+		res.Err, res.Field = err.Error(), targetServer
+		return res
+	}
+	logf("服务器地址=%s 本机=%v 反代=%v（解析用时 %dms）", plan.IP, plan.Local, plan.UseProxy, time.Since(started).Milliseconds())
+	hostsIP := plan.HostsIP
+	logf("hosts 目标=%s", hostsIP)
+
+	game := cfg.GamePath
+	if !isGameExe(game) {
+		logf("游戏可执行文件无效: %q", game)
+		res.Err, res.Field = "没有找到 rf4_x64.exe，请确认游戏已安装。", targetGame
+		return res
 	}
 
 	if err := materializeRuntimeCertificate(&cfg); err != nil {
 		logf("准备运行时证书失败: %v", err)
-		messageBox(err.Error(), appTitle, mbOK|mbIconError)
-		return
+		res.Err = err.Error()
+		return res
 	}
+	res.Config = cfg
+
 	started = time.Now()
 	certStep, err := ensureCertFile(cfg.Cert)
 	if err != nil {
 		logf("校验证书失败: %v", err)
-		messageBox(err.Error(), appTitle, mbOK|mbIconError)
-		return
+		res.Err = err.Error()
+		return res
 	}
-	steps = append(steps, *certStep)
 	logStep(*certStep)
 	certTrusted := false
 	if thumb, tErr := certThumbprint(cfg.Cert); tErr == nil && certInStore(thumb) {
@@ -1058,8 +1105,8 @@ func main() {
 	if !certTrusted {
 		if err := ensureCert(cfg.Cert); err != nil {
 			logf("安装证书失败: %v", err)
-			messageBox(err.Error(), appTitle, mbOK|mbIconError)
-			return
+			res.Err = err.Error()
+			return res
 		}
 	}
 	logf("证书检查/安装完成（用时 %dms）", time.Since(started).Milliseconds())
@@ -1071,43 +1118,27 @@ func main() {
 		logf("需要提高权限写入 hosts: %s", hostsIP)
 		if err := runElevated(hostsIP); err != nil {
 			logf("写入 hosts 失败: %v", err)
-			messageBox("需要管理员权限写入 hosts。\n"+err.Error(), appTitle, mbOK|mbIconError)
-			return
+			res.Err = "需要管理员权限写入 hosts。\n" + err.Error()
+			return res
 		}
 		logf("hosts 提权写入返回（用时 %dms）", time.Since(started).Milliseconds())
 		hostsOK, notes = verifyHostsWithRetry(hostsIP)
 		logf("hosts 写入后校验: ok=%v %s", hostsOK, strings.Join(notes, "; "))
 		if !hostsOK {
-			messageBox("hosts 自动还原后仍不一致，请手动检查：\n"+strings.Join(notes, "\n"), appTitle, mbOK|mbIconError)
-			return
+			res.Err = "hosts 自动还原后仍不一致，请手动检查：\n" + strings.Join(notes, "\n")
+			return res
 		}
-		steps = append(steps, preflightStep{
+		logStep(preflightStep{
 			Title: "hosts 已被替换，已自动还原为标准映射",
 			Note:  plan.IP + " → api.rf4game.ru / api.rf4game.com",
 			State: "repaired",
 		})
 	} else {
-		steps = append(steps, preflightStep{
+		logStep(preflightStep{
 			Title: "hosts 映射正确",
 			Note:  hostsIP + " → api.rf4game.ru / api.rf4game.com",
 			State: "ok",
 		})
-	}
-	if game == "" {
-		logf("没有可用的游戏路径，弹出选择框")
-		game = pickGame(0)
-		logf("用户选择游戏=%q", game)
-	}
-	if !isGameExe(game) {
-		logf("游戏可执行文件无效: %q", game)
-		messageBox("没有找到 rf4_x64.exe，请确认游戏已安装。", appTitle, mbOK|mbIconError)
-		return
-	}
-	if host != cfg.Host || port != cfg.Port || !strings.EqualFold(cfg.GamePath, game) {
-		cfg.Host, cfg.Port, cfg.GamePath = host, port, game
-		if err := saveConfig(cfgPath, cfg); err != nil {
-			logf("保存配置失败: %v", err)
-		}
 	}
 
 	// 第三方登录器会把 GameAssembly.dll 换成需要其本地服务的补丁版，
@@ -1116,25 +1147,22 @@ func main() {
 	dllStep, err := checkClientDLL(game, true)
 	if err != nil {
 		logf("客户端 DLL 自检失败: %v", err)
-		messageBox(err.Error(), appTitle, mbOK|mbIconError)
-		return
+		res.Err = err.Error()
+		return res
 	}
 	if dllStep != nil {
-		steps = append(steps, *dllStep)
 		logStep(*dllStep)
+		if dllStep.State == "repaired" {
+			res.RepairedNotice = dllStep.Title + "\n\n" + dllStep.Note
+		}
 	}
 	logf("客户端 DLL 检查完成（用时 %dms）", time.Since(started).Milliseconds())
-	if dllStep != nil && dllStep.State == "repaired" {
-		// 只保留还原类提示，其余自检结果静默处理。
-		messageBox(dllStep.Title+"\n\n"+dllStep.Note, appTitle, mbOK|mbIconInfo)
-	}
 
 	// 福袋池塘补丁：native 模式需要它才能显示袋子并开袋。清单缺失时跳过，
 	// 安装失败只记日志，不阻断游戏启动。
 	if pondStep, pondPlans, pondErr := applyPondPatch(exeDir(), filepath.Dir(game), true); pondErr != nil {
 		logf("安装福袋客户端补丁失败（不阻断启动）: %v", pondErr)
 	} else if pondStep != nil {
-		steps = append(steps, *pondStep)
 		logStep(*pondStep)
 	} else if len(pondPlans) > 0 {
 		logf("福袋客户端补丁已是最新")
@@ -1148,12 +1176,11 @@ func main() {
 		modStep, plans, err := applyMods(exeDir(), filepath.Dir(game), m, true)
 		if err != nil {
 			logf("部署模组失败: %v", err)
-			messageBox(err.Error(), appTitle, mbOK|mbIconError)
-			return
+			res.Err = err.Error()
+			return res
 		}
 		modPlans = plans
 		if modStep != nil {
-			steps = append(steps, *modStep)
 			logStep(*modStep)
 		}
 		logf("模组部署完成（用时 %dms）", time.Since(started).Milliseconds())
@@ -1161,28 +1188,27 @@ func main() {
 		logf("没有模组清单，跳过模组部署")
 	}
 
-	var loginProxy *localProxy
-	if plan.UseProxy {
+	if req.EnsureLoginProxy != nil {
 		started = time.Now()
-		loginProxy, err = startLoginProxy(plan.ProxyHost, port, cfg.Cert)
-		if err != nil {
+		if err := req.EnsureLoginProxy(plan, port, cfg.Cert); err != nil {
 			logf("启动登录代理失败: %v", err)
-			messageBox("本机 443 端口无法监听，无法启动登录代理。\n请确认没有其他程序占用 443。\n"+err.Error(), appTitle, mbOK|mbIconError)
-			return
+			res.Err = "本机 443 端口无法监听，无法启动登录代理。\n请确认没有其他程序占用 443。\n" + err.Error()
+			return res
 		}
-		logf("登录代理已监听 127.0.0.1:443 → %s:%d（用时 %dms）", plan.ProxyHost, port, time.Since(started).Milliseconds())
-		defer loginProxy.Close()
+		if plan.UseProxy {
+			logf("登录代理已就绪 127.0.0.1:443 → %s:%d（用时 %dms）", plan.ProxyHost, port, time.Since(started).Milliseconds())
+		}
 	}
 
-	if err := sessionMatches(session, cfg, cfg.Account, time.Now()); err != nil {
+	if err := sessionMatches(req.Session, cfg, cfg.Account, time.Now()); err != nil {
 		logf("启动前登录会话校验失败: %v", err)
-		messageBox(err.Error()+"，请重新打开启动器登录。", appTitle, mbOK|mbIconError)
-		return
+		res.Err, res.Field, res.InvalidSession = err.Error()+"，请重新登录", targetPassword, true
+		return res
 	}
-	if err := writeGameSession(cfg.Region, session, time.Now()); err != nil {
+	if err := writeGameSession(cfg.Region, req.Session, time.Now()); err != nil {
 		logf("写入游戏登录会话失败: %v", err)
-		messageBox("无法写入游戏登录会话，已取消启动。\n"+err.Error(), appTitle, mbOK|mbIconError)
-		return
+		res.Err = "无法写入游戏登录会话，已取消启动。\n" + err.Error()
+		return res
 	}
 	logf("游戏免登录会话已写入")
 
@@ -1193,45 +1219,43 @@ func main() {
 	cmd, err := launchGame(game, cfg.Region)
 	if err != nil {
 		logf("启动游戏失败: %v", err)
-		messageBox("启动游戏失败:\n"+err.Error(), appTitle, mbOK|mbIconError)
-		return
+		res.Err = "启动游戏失败:\n" + err.Error()
+		return res
 	}
-	logf("游戏已启动 pid=%d（用时 %dms）", cmd.Process.Pid, time.Since(started).Milliseconds())
+	pid := cmd.Process.Pid
+	logf("游戏已启动 pid=%d（用时 %dms）", pid, time.Since(started).Milliseconds())
 	if len(modPlans) > 0 {
-		injectMods(cmd.Process.Pid, filepath.Dir(game), modPlans)
+		injectMods(pid, filepath.Dir(game), modPlans)
 	}
 	waitCh := make(chan error, 1)
 	go func() {
 		waitCh <- cmd.Wait()
 	}()
 	exited, exitCode, handoff := monitorGameStartup(cmd, waitCh, 3*time.Second, gameRunning)
-	keepAlive := loginProxy != nil || (localServer != nil && localServer.HasManagedRunning())
 	switch {
 	case exited && handoff:
-		logf("原游戏进程 pid=%d 已由新进程接管运行（exit=%d）", cmd.Process.Pid, exitCode)
-		if keepAlive {
-			logf("等待接管后的游戏进程退出（保持本机服务端与登录代理存活）")
-			for gameRunning() {
-				time.Sleep(time.Second)
-			}
-			logf("接管后的游戏进程已退出")
-		}
+		logf("原游戏进程 pid=%d 已由新进程接管运行（exit=%d）", pid, exitCode)
+		res.Launched = true
+		res.GamePID = pid
+		return res
 	case exited:
 		pLogPath, pLogTail := readRecentUnityPlayerLog(os.Getenv("USERPROFILE"), started, 10)
 		hint := formatGameExitHint(game, exitCode, alreadyRunning, pLogPath, pLogTail)
-		logf("游戏进程启动后立即退出: pid=%d exit=%d (0x%X)\n%s", cmd.Process.Pid, exitCode, uint32(exitCode), hint)
-		messageBox(hint, appTitle, mbOK|mbIconError)
-		return
+		logf("游戏进程启动后立即退出: pid=%d exit=%d (0x%X)\n%s", pid, exitCode, uint32(exitCode), hint)
+		res.Err = "游戏启动后立即退出，请查看错误弹窗说明后重试"
+		res.PopupErr = hint
+		return res
 	default:
-		logf("游戏进程运行正常（pid=%d，3 秒内未退出）", cmd.Process.Pid)
-		if keepAlive {
-			// 代理或本地受管服务端需要存活到游戏退出。
-			logf("等待游戏退出（保持本机服务端与登录代理存活）")
+		logf("游戏进程运行正常（pid=%d，3 秒内未退出）", pid)
+		go func() {
 			waitErr := <-waitCh
-			logf("游戏退出: %v", waitErr)
-		} else {
-			_ = cmd.Process.Release()
-		}
+			logf("游戏进程已退出 pid=%d: %v（启动器保持运行，本地服务端继续运行）", pid, waitErr)
+			if req.OnGameExit != nil {
+				req.OnGameExit(pid, waitErr)
+			}
+		}()
+		res.Launched = true
+		res.GamePID = pid
+		return res
 	}
-	logf("=== " + appTitle + " 退出 ===")
 }

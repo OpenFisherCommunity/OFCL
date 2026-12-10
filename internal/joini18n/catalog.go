@@ -2077,4 +2077,16 @@ var catalog = map[string]translation{
 		Fr: "Le serveur a révoqué cette session (mot de passe modifié, compte désactivé ou connexion expirée). Saisissez à nouveau le mot de passe avant de démarrer.",
 		Ru: "Сервер аннулировал эту сессию (пароль изменён, учётная запись отключена или вход истёк). Введите пароль заново, чтобы запустить.",
 	},
+	"游戏已启动，启动器保持运行（手动关闭启动器时才会停止本地服务）": {
+		En: "Game launched. Launcher will stay open (local server stops only when you close the launcher).",
+		Ja: "ゲームを起動しました。ランチャーは起動したまま維持されます（ローカルサーバーはランチャーを手動で閉じた時に停止します）。",
+		Fr: "Jeu lancé. Le lanceur reste ouvert (le serveur local ne s’arrête que lorsque vous fermez le lanceur).",
+		Ru: "Игра запущена. Лаунчер останется открытым (локальный сервер остановится только при ручном закрытии лаунчера).",
+	},
+	"游戏启动后立即退出，请查看错误弹窗说明后重试": {
+		En: "The game exited immediately after launch. Check the error dialog and try again.",
+		Ja: "ゲームが起動直後に終了しました。エラーダイアログの内容を確認して再試行してください。",
+		Fr: "Le jeu s’est fermé immédiatement après le lancement. Consultez la fenêtre d’erreur puis réessayez.",
+		Ru: "Игра завершилась сразу после запуска. Проверьте окно ошибки и повторите попытку.",
+	},
 }

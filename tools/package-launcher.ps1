@@ -5,6 +5,12 @@ param(
 
 # Build the canonical OFCL client-tool package. Server binaries are supplied by
 # rf4ss and are never copied into or fetched by this repository.
+#
+# Keep this file pure ASCII. Windows PowerShell 5.1 decodes a BOM-less UTF-8
+# script as ANSI, so any non-ASCII literal (comments included) would be decoded
+# differently on every machine codepage. The quick-start body therefore lives in
+# tools/quickstart.txt (read as explicit UTF-8 below), and the Chinese output
+# filename is assembled from code points.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -31,6 +37,7 @@ New-Item -ItemType Directory -Force -Path $docs | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'docs\README.md') -Destination $docs -Force
 Copy-Item -LiteralPath (Join-Path $root 'docs\join-exe.md') -Destination $docs -Force
 Copy-Item -LiteralPath (Join-Path $root 'docs\release.md') -Destination $docs -Force
+Copy-Item -LiteralPath (Join-Path $root 'docs\packaging.md') -Destination $docs -Force
 
 $commit = (& git rev-parse HEAD).Trim()
 $buildTs = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
@@ -52,18 +59,20 @@ $manifest = [ordered]@{
     (New-Object System.Text.UTF8Encoding($false))
 )
 
-$readme = @'
-OFCL Launcher & Online - Latest client tools
-
-Run bin\join.exe to join a server.
-Run bin\launcher.exe only after placing it beside an rf4ss server package's
-seed.exe, gameserver.exe, gateway.exe, and admin.exe.
-
-The recommended end-user download is the complete rf4ss Windows package, which
-already contains these OFCL binaries.
-'@
+# The quick-start body has exactly one source: tools/quickstart.txt.
+# This script and .github/scripts/build-{release,preview}.sh all render that same
+# file, so the three packaging paths cannot drift apart (e.g. one learns a new
+# red line while another keeps telling users to delete WAL sidecars).
+# Only the two placeholders are substituted here; do not inline the body.
+$templatePath = Join-Path $root 'tools\quickstart.txt'
+if (-not (Test-Path -LiteralPath $templatePath -PathType Leaf)) {
+    throw "missing quickstart template: $templatePath"
+}
+$readme = [IO.File]::ReadAllText($templatePath, [Text.Encoding]::UTF8)
+$readme = $readme.Replace('{{VERSION}}', 'latest').Replace('{{COMMIT}}', $commit)
 $quickStartName = (-join [char[]](0x5FEB, 0x901F, 0x5F00, 0x59CB)) + '.txt'
-[IO.File]::WriteAllText((Join-Path $out $quickStartName), $readme, (New-Object System.Text.UTF8Encoding($false)))
+# Write with BOM: old Notepad reads BOM-less UTF-8 Chinese as mojibake.
+[IO.File]::WriteAllText((Join-Path $out $quickStartName), $readme, (New-Object System.Text.UTF8Encoding($true)))
 
 $zipPath = "$out.zip"
 if ($Zip) {

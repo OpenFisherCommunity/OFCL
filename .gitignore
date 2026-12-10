@@ -38,6 +38,7 @@ il2csharp_full
 tools/*
 !tools/*.ps1
 !tools/*.py
+!tools/*.txt
 !tools/join-config-key/
 !tools/join-config-key/**
 

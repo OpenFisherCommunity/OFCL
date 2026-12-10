@@ -92,6 +92,7 @@ type serverManager struct {
 	binDir           string
 	workDir          string
 	cfgPath          string
+	closed           bool   // Close 后拒绝任何迟到的启动请求
 	ready            bool   // 是否找得到完整服务端包（4 个服务端二进制 + config.yaml + static.sqlite3）
 	reason           string // ready=false 时说明原因
 	readyFlag        int32  // ready 的无锁镜像，供 WM_PAINT 读取
@@ -602,6 +603,10 @@ func (m *serverManager) hasLiveComponentsLocked() bool {
 // (false, 原因)；可用时若外部已运行则直接放行，否则跑 seed 并按序拉起组件。
 func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	if !m.ready {
 		reason := m.reason
 		m.mu.Unlock()
@@ -628,6 +633,10 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 	}
 
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	// 二次检查：RefreshExternalProcesses 期间状态可能变（外部进程已被 stop），
 	// 但更关键的是 starting/seedState 可能被并发的 RunSeed 设置。
 	if m.starting || m.seedState == "running" {
@@ -682,7 +691,14 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 	m.seedNote = "已完成"
 	m.mu.Unlock()
 
-	if err := sup.StartAll(); err != nil {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
+	err = sup.StartAll()
+	m.mu.Unlock()
+	if err != nil {
 		msg := "启动服务器组件失败: " + err.Error()
 		m.setErr(msg)
 		return false, msg
@@ -709,6 +725,10 @@ func (m *serverManager) RunSeed() (bool, string) {
 		return false, "服务端管理器未初始化"
 	}
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	if !m.binExists[seedExeName] {
 		m.mu.Unlock()
 		return false, "找不到 seed.exe"
@@ -841,6 +861,10 @@ func (m *serverManager) RestartComponent(name string) (bool, string) {
 	switch name {
 	case "gameserver", "gateway", "admin":
 		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return false, "启动器正在关闭"
+		}
 		exists := m.binExists[name+".exe"]
 		cfgOK := m.cfgPath != "" && fileExists(m.cfgPath)
 		sup := m.supervisorForLocked()
@@ -895,6 +919,10 @@ func (m *serverManager) RestartComponent(name string) (bool, string) {
 func (m *serverManager) startManagedDaemon(name string) (bool, string) {
 	exe := name + ".exe"
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	exists := m.binExists[exe]
 	cfgOK := m.cfgPath != "" && fileExists(m.cfgPath)
 	sup := m.supervisorForLocked()
@@ -934,7 +962,14 @@ func (m *serverManager) startManagedDaemon(name string) (bool, string) {
 	if pid := m.externalPID(exe); pid > 0 {
 		return true, fmt.Sprintf("%s 已在后台运行 (PID %d)", exe, pid)
 	}
-	if err := sup.StartOne(name); err != nil {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
+	err := sup.StartOne(name)
+	m.mu.Unlock()
+	if err != nil {
 		return false, fmt.Sprintf("启动 %s 失败: %v", exe, err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
@@ -990,6 +1025,10 @@ func (m *serverManager) startLauncher() (bool, string) {
 
 func (m *serverManager) startLauncherMode(attached bool) (bool, string) {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	exists := m.binExists[launcherExeName]
 	cfgPath := m.cfgPath
 	binDir := m.binDir
@@ -1030,14 +1069,19 @@ func (m *serverManager) startLauncherMode(attached bool) (bool, string) {
 		HideWindow:    true,
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
 	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	if err := cmd.Start(); err != nil {
+		m.mu.Unlock()
 		return false, fmt.Sprintf("启动 launcher.exe 失败: %v", err)
 	}
 	pid := cmd.Process.Pid
-	_ = cmd.Process.Release()
-	m.mu.Lock()
 	m.launcherPID = pid
 	m.mu.Unlock()
+	_ = cmd.Process.Release()
 	m.RefreshExternalProcesses()
 	return true, fmt.Sprintf("已启动本地控制中心 launcher.exe (PID %d · %s)", pid, panelURL)
 }
@@ -1259,6 +1303,10 @@ type serverComponentStatus struct {
 // Restart 重启全部受管常驻组件（先停再跑 seed 并按序拉起）。
 func (m *serverManager) Restart() (bool, string) {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false, "启动器正在关闭"
+	}
 	if !m.ready {
 		reason := m.reason
 		m.mu.Unlock()
@@ -1292,6 +1340,10 @@ func (m *serverManager) Stop() {
 // Close 释放监督器资源。程序退出前调用，并停止由 join.exe 拉起的 launcher.exe。
 func (m *serverManager) Close() {
 	m.mu.Lock()
+	m.closed = true
+	m.ready = false
+	m.reason = "启动器已关闭"
+	atomic.StoreInt32(&m.readyFlag, 0)
 	sup := m.sup
 	m.sup = nil
 	launcherPID := m.launcherPID

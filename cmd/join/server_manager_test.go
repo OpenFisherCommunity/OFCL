@@ -56,6 +56,30 @@ func TestServerManagerUnavailableWithoutBinaries(t *testing.T) {
 	}
 }
 
+func TestServerManagerCloseRejectsLateStart(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeServer(t, binDir, []string{"seed.exe", "gameserver.exe", "gateway.exe", "admin.exe"})
+	writeFakeStaticDB(t, root)
+	cfgPath := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("env: dev\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := newServerManager(binDir, cfgPath)
+	m.Close()
+	started, msg := m.EnsureStarted(0)
+	if started {
+		t.Fatal("关闭后的管理器不应再启动服务端")
+	}
+	if !strings.Contains(msg, "关闭") {
+		t.Fatalf("迟到启动应报告管理器已关闭，实际=%q", msg)
+	}
+}
+
 // TestServerManagerReportsMissingSeed 钉住「缺 seed.exe 也算不完整」。
 // 只放三个常驻进程、漏掉 seed 时，数据库不会初始化，登录必然失败，
 // 这种半成品必须在探测阶段就识别出来。

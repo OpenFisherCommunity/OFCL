@@ -28,6 +28,7 @@ import (
 	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 	"github.com/OpenFisherCommunity/OFCL/internal/logging"
+	"github.com/OpenFisherCommunity/OFCL/internal/portscan"
 	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 	"github.com/OpenFisherCommunity/OFCL/internal/updatecheck"
 )
@@ -62,6 +63,20 @@ type app struct {
 	trayReady bool
 	trayColor int
 	trayTip   string
+
+	// portStatesFn 是端口快照的注入点，仅测试使用（nil = 走真实的 portscan.Scan）。
+	// 「有外部服务端在跑时不迁移/不回滚」这条保护唯一的输入就是端口快照，
+	// 单测里没法真的拉起一组 gateway/gameserver，只能从这个接缝喂。
+	portStatesFn func() []portscan.State
+
+	// migrationSkipped 记录「这次冷启动因无法确认数据库独占而跳过了迁移」。
+	//
+	// 它只为一件事存在：用户按提示点「接管并重启」后，要知道**该不该补跑迁移**。
+	// 不能无条件在重启路径里调 prepareServer——那会让每次重启都产生一份快照，
+	// 而快照只保留最近 3 份，反复重启就会把升级前那份（用户唯一能回退的依据）
+	// 挤出队列。正常重启沿用原口径：不重复备份、不动 data/。
+	migrationMu      sync.Mutex
+	migrationSkipped bool
 }
 
 type logger interface {
@@ -219,6 +234,16 @@ func (a *app) prepareServer() error {
 	if a.sup == nil {
 		return errors.New("监督器未初始化")
 	}
+	// 迁移会改写主库。外部服务端（join.exe / 一键启动服务端.cmd / 上次会话遗留）
+	// 可能正占用着它，此时 seed.exe 的报错多半是「被占用」而不是「库损坏」，
+	// 接着的回滚会拿快照覆盖活库。所以在动手之前先确认独占，确认不了就一次都不跑。
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		a.setMigrationSkipped(true)
+		msg := migrationBlockedMessage(reason)
+		a.log.Warn(msg)
+		return errors.New(msg)
+	}
+	a.setMigrationSkipped(false)
 	guard := a.dataGuard()
 	snap, err := a.backupDataBeforeSeed(guard)
 	if err != nil {
@@ -304,9 +329,19 @@ func (a *app) backupDataBeforeSeed(guard *dataguard.Guard) (*dataguard.Snapshot,
 
 // rollbackDataAfterSeedFailure 在迁移失败后用快照还原 data 目录，
 // 并把可操作的提示写进界面错误与日志，而不是只丢一句 seed 失败。
+//
+// 回滚是「覆盖」操作，前提同样是数据库独占：迁移开始后才会冒出外部服务端的场景
+// （用户在另一个窗口把服务端拉起来了）必须当成「不能回滚」处理——覆盖一个仍被
+// 写入的库，比不回滚坏得多。宁可与用户说清「快照在 snap.Dir，等你确认没人用了
+// 再来恢复」，也不在背后动活库。
 func (a *app) rollbackDataAfterSeedFailure(guard *dataguard.Guard, snap *dataguard.Snapshot, seedErr error) {
 	if guard == nil || snap == nil {
 		a.log.Error("迁移失败且没有可用备份，请手工恢复 data 目录后重试: " + seedErr.Error())
+		return
+	}
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		a.log.Error("迁移失败，但" + reason + "，已跳过自动回滚以免覆盖正在使用的 data 目录；" +
+			"快照仍在 " + snap.Dir + "，确认没有服务端在运行后可手动恢复: " + seedErr.Error())
 		return
 	}
 	if err := guard.Restore(snap); err != nil {
@@ -634,6 +669,26 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 				a.adoptExternalServers()
 				a.sup.StopAll()
 				time.Sleep(500 * time.Millisecond)
+				// 冷启动时若因外部服务端在跑而跳过了迁移，这里必须补上：接管已结束
+				// 外部进程、数据库此时才真正独占。不补的话服务会带着旧 schema 起来，
+				// 迁移永远等不到第二次机会——而界面上的提示正是让用户点这个按钮来
+				// 解围的，说了就得做到。
+				//
+				// 只在「确实被跳过」时补跑，不无条件重跑：每次重启都备份会把升级前
+				// 那份快照挤出保留队列（只留 3 份），反而毁掉用户的回退依据。
+				// 先等被结束的进程真正退出（Kill 返回只代表指令已下达）再判定独占；
+				// 仍不独占就如实报错，不在别人的服务器还活着时改写它的库。
+				if a.takeMigrationSkipped() {
+					if reason := a.waitDataExclusive(3 * time.Second); reason != "" {
+						a.setMigrationSkipped(true)
+						err = errors.New(migrationBlockedMessage(reason))
+						break
+					}
+					if prepErr := a.prepareServer(); prepErr != nil {
+						err = prepErr
+						break
+					}
+				}
 				err = a.sup.StartAll()
 			} else {
 				err = a.sup.RestartOne(name)

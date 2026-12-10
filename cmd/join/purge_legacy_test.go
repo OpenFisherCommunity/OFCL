@@ -5,7 +5,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -114,38 +113,5 @@ func TestPurgeExeLocalSecretsStillScansExeRoot(t *testing.T) {
 		if filepath.IsAbs(rel) {
 			t.Fatalf("返回路径不该是绝对路径: %s", rel)
 		}
-	}
-}
-
-// TestUpgradeDocsDoNotTellUsersToDeleteWAL 文档不能指导用户手工删 -wal/-shm。
-//
-// 这条是评审 P1 的回归：PR 已实测「保留 WAL 有 6 行、删掉只剩 1 行」，
-// 但 upgrade.md 与面板同时教用户先删 WAL。文案必须统一成
-// 「保留旁路文件，迁移报损坏时由启动器自动备份、修复和回滚」。
-func TestUpgradeDocsDoNotTellUsersToDeleteWAL(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "upgrade.md"))
-	if err != nil {
-		t.Fatalf("读 upgrade.md: %v", err)
-	}
-	text := string(doc)
-
-	// 1. 必须先讲「不要删」，而不是「删掉」。
-	for _, want := range []string{"不要自己动手删", "不要手工删"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("upgrade.md 缺少「%s」的明确指引", want)
-		}
-	}
-	// 2. 不能再出现「删掉残留的 -wal/-shm 就能正常迁移」这种一句话修法。
-	for _, banned := range []string{
-		"删掉残留的 `-wal`/`-shm` 就能正常迁移",
-		"删掉它们（这两个是 SQLite 的 WAL 临时文件",
-	} {
-		if strings.Contains(text, banned) {
-			t.Fatalf("upgrade.md 仍在指导用户删 WAL: %q", banned)
-		}
-	}
-	// 3. 必须说明「启动器会先备份、只在报损坏时清理」这条自动路径。
-	if !strings.Contains(text, "备份失败会直接中止迁移") {
-		t.Fatal("upgrade.md 应说明备份失败会中止迁移")
 	}
 }

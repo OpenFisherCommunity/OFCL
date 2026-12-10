@@ -807,6 +807,9 @@ func main() {
 	initLogging()
 	logf("=== " + appTitle + " 启动 ===")
 	logEnv()
+	// 老版本把登录凭据写在可执行文件目录；打包分发会把它们一起带走，
+	// 导致收到包的人登录到打包者的账号。启动时主动清掉残留。
+	purgeExeLocalSecrets(exeDir(), logf)
 	defer func() {
 		if r := recover(); r != nil {
 			logPanic("main", r)

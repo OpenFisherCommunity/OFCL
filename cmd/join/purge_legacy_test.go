@@ -1,0 +1,117 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestPurgeExeLocalSecretsScansLegacyStateDir 旧凭据的主要落点是 exe/.rf4-join，
+// 只扫 exe 直属文件会漏掉它们。
+//
+// 事故背景：老版本 join.exe 把 login.bin 与证书缓存写在 exe/.rf4-join/ 里。
+// 打包分发时整个 exe 目录被复制，收到包的人运行后就会免密登进打包者的账号。
+// 只在 exe 目录直属里扫 login.bin 是清不掉的——必须下钻到 .rf4-join 子目录。
+func TestPurgeExeLocalSecretsScansLegacyStateDir(t *testing.T) {
+	exe := t.TempDir()
+	legacy := filepath.Join(exe, ".rf4-join")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	secrets := []string{
+		filepath.Join(legacy, "login.bin"),
+		filepath.Join(legacy, "login-cert-0123456789abcdef.crt"),
+		filepath.Join(legacy, "join-active-fedcba9876543210.crt"),
+	}
+	for _, path := range secrets {
+		if err := os.WriteFile(path, []byte("secret"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// join.json 是服务端配置，必须活着；通用缓存（主题等）不是凭据，也不该动。
+	keep := []string{
+		filepath.Join(legacy, "join.json"),
+		filepath.Join(legacy, "ui_prefs.json"),
+	}
+	for _, path := range keep {
+		if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	removed := purgeExeLocalSecrets(exe, nil)
+	if len(removed) != len(secrets) {
+		t.Fatalf("应清理 %d 个旧凭据，实得 %d: %v", len(secrets), len(removed), removed)
+	}
+	for _, path := range secrets {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("旧凭据未被清理: %s", path)
+		}
+	}
+	for _, path := range keep {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("不应删除 %s: %v", path, err)
+		}
+	}
+	// 目录里还有合法文件（join.json / ui_prefs.json），不能整个删掉。
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("还有合法文件时不该删除 .rf4-join 目录: %v", err)
+	}
+}
+
+// TestPurgeExeLocalSecretsRemovesLegacyDirWhenEmpty 凭据清空后 .rf4-join 只剩空壳，
+// 应该整个删掉——它没有任何发布必需品。
+func TestPurgeExeLocalSecretsRemovesLegacyDirWhenEmpty(t *testing.T) {
+	exe := t.TempDir()
+	legacy := filepath.Join(exe, ".rf4-join")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "login.bin"), []byte("token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exe, "join.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	removed := purgeExeLocalSecrets(exe, nil)
+	if len(removed) != 1 {
+		t.Fatalf("应清理 1 个凭据，实得 %v", removed)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("凭据清空后应删除 .rf4-join 目录: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(exe, "join.json")); err != nil {
+		t.Fatalf("exe 目录的 join.json 不能被误删: %v", err)
+	}
+}
+
+// TestPurgeExeLocalSecretsStillScansExeRoot 老版本的残留也可能直接写在 exe 目录下，
+// 收窄到 .rf4-join 之后不能把这条路径丢掉。
+func TestPurgeExeLocalSecretsStillScansExeRoot(t *testing.T) {
+	exe := t.TempDir()
+	legacy := filepath.Join(exe, ".rf4-join")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exe, "login.bin"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "login.bin"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	removed := purgeExeLocalSecrets(exe, nil)
+	if len(removed) != 2 {
+		t.Fatalf("exe 直属与 .rf4-join 里的凭据都要清，实得 %v", removed)
+	}
+	// 返回的是相对路径，便于日志里不输出本机绝对路径。
+	for _, rel := range removed {
+		if filepath.IsAbs(rel) {
+			t.Fatalf("返回路径不该是绝对路径: %s", rel)
+		}
+	}
+}

@@ -53,8 +53,12 @@ func TestCreditsLayoutFitsAtMinimumSize(t *testing.T) {
 
 // Tab 常量一致性：贡献者页必须是最后一个 Tab，且 target 在数组容量内。
 func TestCreditsTabConstants(t *testing.T) {
-	if tabTotal != tabAccount+2 {
-		t.Fatalf("tabTotal=%d, 期望 %d", tabTotal, tabAccount+2)
+	// 「数据迁移」插在贡献者页之前，故贡献者是 tabAccount+3。
+	if tabTotal != tabAccount+3 {
+		t.Fatalf("tabTotal=%d, 期望 %d", tabTotal, tabAccount+3)
+	}
+	if tabMigrate != tabAccount+1 {
+		t.Fatalf("tabMigrate=%d, 期望 %d", tabMigrate, tabAccount+1)
 	}
 	if tabCredits != tabTotal-1 {
 		t.Fatalf("tabCredits 必须是最后一个 Tab: %d vs %d", tabCredits, tabTotal-1)

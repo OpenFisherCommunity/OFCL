@@ -476,6 +476,15 @@ body.in-admin #backHome{display:inline-flex}
 .guide p{margin:0;color:var(--text-2);font-size:13.6px;line-height:1.74}
 .guide code{font-family:var(--mono);font-size:11.6px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 .log-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px}
+/* 第 6 节：升级顺序警告与 data 备份状态 */
+.upgrade-warn{border-left:3px solid var(--warn);background:var(--surface);border-radius:8px;padding:10px 12px}
+.upgrade-steps{line-height:1.9}
+.data-guard{margin-top:12px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.data-guard-row{display:flex;justify-content:space-between;gap:16px;padding:4px 0;font-size:13px}
+.data-guard-row strong{font-weight:600;color:var(--text)}
+.data-guard-row strong.warn{color:var(--warn)}
+.data-guard-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.data-guard-note{margin:8px 0 0;font-size:12px;color:var(--muted)}
 .log-bar .check{margin:0}
 .log-bar .seg button{padding:0 12px;height:30px;font-size:12.4px}
 .home-log{height:352px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px 0;font:12px/1.72 var(--mono)}
@@ -668,9 +677,23 @@ body.in-admin #backHome{display:inline-flex}
             <h3>5 · 出问题了看哪里</h3>
             <p>右侧「运行日志」显示所选组件的标准输出。重启服务会让正在游戏的玩家掉线。</p>
           </section>
-          <section>
-            <h3>6 · 存档与备份</h3>
-            <p>角色数据都在本目录的 <code>data/rf4server.db</code>，复制这个文件就是完整备份；换版本前先备份它。</p>
+          <section id="upgradeSection">
+            <h3>6 · 存档、备份与版本升级</h3>
+            <p>角色数据都在本目录的 <code>data/</code> 里（主库 <code>data/rf4server.db</code>）。这里是完整存档，换版本时只搬它，<b>不要搬</b> <code>server_data/</code>：静态资料随新版发布，搬旧的会让新版本读到缺表或缺列的旧资料。</p>
+            <p class="upgrade-warn"><b>顺序很重要：先复制 data，再启动新版。</b>新版一旦启动过，<code>data/</code> 里会多出 <code>rf4server.db-wal</code>、<code>rf4server.db-shm</code>。Windows 复制文件夹是「合并」，只覆盖同名文件、不清这些残留，于是旧版主库配上新版旁路文件，启动会报 <code>database disk image is malformed</code>，服务起不来。</p>
+            <p class="upgrade-steps">正确步骤：① 完全退出旧版（托盘退出，确认没有服务在运行）→ ② 解压新版到一个新目录，<b>先不要启动</b> → ③ 把旧版 <code>data/</code> 整个复制进新版目录，覆盖同名文件 → ④ <b>不要手工删 -wal / -shm</b>：启动器会先整份备份，只在迁移确实报库损坏时才清理并重试 → ⑤ 启动新版，等它自动完成迁移。</p>
+            <p>启动器在迁移前会自动备份整份 <code>data/</code>：<code>data/backups/</code>。备份失败会中止本次迁移（不改写没有退路的存档），迁移失败时若没有服务端在用它会自动回滚。它救不了「先启动再复制」已经造成的混合目录，所以顺序仍然要自己守住。</p>
+            <p class="upgrade-warn"><b>服务端还在跑时会先跳过迁移。</b>只要检测到本包的服务端仍被占用，启动器就不改写正在使用的主库，而是跳过这次迁移并在下方报错处说明原因。这时无需手工动任何文件：点首页的「接管并重启」即可结束外部服务端并补跑迁移。</p>
+            <div id="dataGuardBox" class="data-guard" hidden>
+              <div class="data-guard-row"><span>备份份数</span><strong id="dgCount">—</strong></div>
+              <div class="data-guard-row"><span>最近一次备份</span><strong id="dgLatest">—</strong></div>
+              <div class="data-guard-row"><span>残留旁路文件</span><strong id="dgSidecar">—</strong></div>
+              <div class="data-guard-actions">
+                <button class="btn ghost sm" onclick="refreshDataGuard()">刷新</button>
+                <button class="btn ghost sm" onclick="openBackupDir()">打开备份目录</button>
+              </div>
+              <p class="data-guard-note" id="dgNote"></p>
+            </div>
           </section>
         </div>
 
@@ -742,15 +765,18 @@ body.in-admin #backHome{display:inline-flex}
     "3 · 连本地服务器还是官方": "3 · Local server or official",
     "4 · 管理后台能做什么": "4 · What the admin console does",
     "5 · 出问题了看哪里": "5 · Where to look when something breaks",
-    "6 · 存档与备份": "6 · Save data and backups",
+    "6 · 存档、备份与版本升级": "6 · Save data, backups and upgrades",
     "GitHub 发布页": "Releases on GitHub",
     "HTTPS 登录": "HTTPS sign-in",
     "RF4 本地服务器": "RF4 Local Server",
     "· 外部启动": "· started externally",
     "· 来源：": "· source:",
     "»": "»",
+    "→ ③ 把旧版": "→ (3) copy the whole old",
     "、": ", ",
     "。": ".",
+    "。Windows 复制文件夹是「合并」，只覆盖同名文件、不清这些残留，于是旧版主库配上新版旁路文件，启动会报": ". Windows folder copy \"merges\": it only overwrites files with the same name and never clears these leftovers, so an old main database paired with new sidecar files fails at start-up with",
+    "。备份失败会中止本次迁移（不改写没有退路的存档），迁移失败时若没有服务端在用它会自动回滚。它救不了「先启动再复制」已经造成的混合目录，所以顺序仍然要自己守住。": ". If that backup fails, this migration is aborted (it will not rewrite save data you cannot roll back); a failed migration rolls back automatically only when no server is using it. It cannot rescue a mixed directory that \"start first, copy later\" already created, so the order is still on you.",
     "「": "\"",
     "「让游戏连到本地服务器」里选本地，游戏登录时会连到这台电脑；想回官方服就切回官方，然后重新登录游戏。切换只改本机 hosts，不改游戏文件。": "Under \"Make the game connect to the local server\", pick local and game sign-in connects to this PC; to go back to the official server, switch back and sign in to the game again. Switching only changes this PC's hosts file, not the game files.",
     "」": "\"",
@@ -758,6 +784,8 @@ body.in-admin #backHome{display:inline-flex}
     "」没有正常运行。请在组件表中查看对应进程日志。": "\" is not running properly. Check that process's log in the component table.",
     "一切就绪，可以开始游戏了。已稳定运行": "Everything is ready; you can start the game. Running stable for",
     "下载（国内加速）": "Download (mirror)",
+    "不要手工删 -wal / -shm": "do not delete -wal / -shm by hand",
+    "不要搬": "do not copy",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "Once both components are running, start the game itself. \"Launch game client only\" does not start or restart the services.",
     "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " is still in use (possibly held by a system component). Use a different port or restart the computer.",
     "从 GitHub 下载": "Download from GitHub",
@@ -772,6 +800,7 @@ body.in-admin #backHome{display:inline-flex}
     "停止中": "Stopping",
     "停止后正在游戏中的玩家会掉线。确定停止吗？": "Stopping drops players who are in game. Stop anyway?",
     "停止服务器": "Stop server",
+    "先不要启动": "do not start it yet",
     "先填密码": "Enter the password first",
     "全部完成": "All done",
     "全部运行中": "All running",
@@ -789,6 +818,7 @@ body.in-admin #backHome{display:inline-flex}
     "发布页（国内加速）": "Releases (mirror)",
     "只启动游戏客户端": "Launch game client only",
     "只看警告和错误": "Warnings and errors only",
+    "只要检测到本包的服务端仍被占用，启动器就不改写正在使用的主库，而是跳过这次迁移并在下方报错处说明原因。这时无需手工动任何文件：点首页的「接管并重启」即可结束外部服务端并补跑迁移。": "Whenever a server from this package is still occupying the database, the launcher will not rewrite the live main database: it skips this migration and explains why in the error area below. No file needs to be touched by hand here: click \"Take over & restart\" on the home page to stop the external server and complete the pending migration.",
     "可调参数": "Tunables",
     "右侧「运行日志」显示所选组件的标准输出。重启服务会让正在游戏的玩家掉线。": "\"Runtime logs\" on the right show the standard output of the selected component. Restarting the services drops players who are in game.",
     "后台信息": "Console info",
@@ -798,10 +828,13 @@ body.in-admin #backHome{display:inline-flex}
     "启动后会在后台检查新版本，不影响正常使用。": "New versions are checked in the background after start; this does not affect normal use.",
     "启动后才能进入游戏。": "Start it before entering the game.",
     "启动器可能已经退出。请重新打开「启动服务器」，再刷新本页面。": "The launcher may have exited. Open \"Start server\" again, then refresh this page.",
+    "启动器在迁移前会自动备份整份": "Before migrating, the launcher backs up the whole",
     "启动失败": "Launch failed",
     "启动服务器": "Start server",
     "告诉我游戏装在哪里": "Tell me where the game is installed",
     "处理游戏登录，把游戏连接转给游戏逻辑": "Handles game sign-in and passes the connection to game logic",
+    "备份份数": "Backups",
+    "备份失败会中止本次迁移": "if that backup fails, this migration is aborted",
     "复制全部": "Copy all",
     "复制失败，请手动选中日志复制。": "Copy failed; select the logs and copy them manually.",
     "复制筛选结果": "Copy filtered",
@@ -832,6 +865,7 @@ body.in-admin #backHome{display:inline-flex}
     "异常": "Error",
     "强制结束": "Force quit",
     "强制结束失败：": "Force quit failed: ",
+    "打开备份目录": "Open backup folder",
     "打开管理后台": "Open admin console",
     "找到游戏安装目录下的": "In the game install folder, find",
     "抢先体验预览版": "Try the preview",
@@ -839,9 +873,12 @@ body.in-admin #backHome{display:inline-flex}
     "提供": "Provides",
     "操作": "Actions",
     "操作失败": "Action failed",
+    "整个复制进新版目录，覆盖同名文件 → ④": "folder into the new directory, overwriting files with the same name → (4)",
+    "新版一旦启动过，": "Once the new version has started,",
     "日志": "Logs",
     "日志读取失败": "Failed to read logs",
     "暂无": "None",
+    "暂无备份": "No backups yet",
     "暂时读不到版本信息。": "Can't read version info right now.",
     "暂时连不上更新服务器，显示的是上次检查到的版本。稍后会自动重试。": "Can't reach the update server right now; showing the version from the last check. It retries automatically.",
     "暂时连不上更新服务器，稍后会自动重试。不影响正常使用。": "Can't reach the update server right now; it retries automatically. This does not affect normal use.",
@@ -850,6 +887,7 @@ body.in-admin #backHome{display:inline-flex}
     "最新发布": "Latest release",
     "最新预览版": "Latest preview",
     "最近一次出错：": "Last error:",
+    "最近一次备份": "Latest backup",
     "有新版本": "Update available",
     "有新版本可以下载。": "A new version is available.",
     "有组件异常": "A component has an error",
@@ -865,6 +903,7 @@ body.in-admin #backHome{display:inline-flex}
     "服务器状态": "Server status",
     "服务器运行中": "Server running",
     "服务地址": "Service address",
+    "服务端还在跑时会先跳过迁移。": "If the server is still running, the migration is skipped first.",
     "未就绪": "Not ready",
     "未登录": "Signed out",
     "未知": "Unknown",
@@ -898,6 +937,8 @@ body.in-admin #backHome{display:inline-flex}
     "正在连接本地服务器…": "Connecting to the local server…",
     "正在重试…": "Retrying…",
     "正式版": "stable release",
+    "正确步骤：① 完全退出旧版（托盘退出，确认没有服务在运行）→ ② 解压新版到一个新目录，": "Correct steps: (1) exit the old version completely (quit from the tray and confirm no service is running) → (2) extract the new version into a new folder and",
+    "残留旁路文件": "Leftover sidecar files",
     "没有可复制的日志。": "No logs to copy.",
     "没有警告或错误。": "No warnings or errors.",
     "没能启动游戏：": "Could not launch the game: ",
@@ -966,6 +1007,7 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "Runtime logs",
     "返回首页": "Back to home",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "One step left: set the game location below and you can start the game from here.",
+    "还没有数据库，首次启动后才会有备份。": "No database yet; backups appear after the first start.",
     "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "That program is running. Force-quitting interrupts it immediately and unsaved data may be lost.",
     "这个组件还没有输出。": "This component has no output yet.",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "These numbers are read-only stats from the server database, refreshed with the status every 30 seconds; go to the admin console to change anything.",
@@ -981,6 +1023,8 @@ body.in-admin #backHome{display:inline-flex}
     "选「本地服务器」后，游戏登录时会连到这台电脑；想回官方服务器玩，切回来即可。切换后需要重新登录游戏。": "After choosing \"Local server\", game sign-in goes to this PC; to play on the official server again, switch back. Sign in to the game again after switching.",
     "邮件 / 审计": "Mail / audit",
     "部分运行": "Partly running",
+    "里会多出": "gains",
+    "里（主库": ") in this folder (main database",
     "重启": "Restart",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "Restarting briefly stops the service and drops players who are in game. Restart anyway?",
     "重启服务器": "Restart server",
@@ -990,6 +1034,7 @@ body.in-admin #backHome{display:inline-flex}
     "钓鱼、背包、任务等玩法都在这里计算": "Fishing, inventory, quests and other gameplay are all computed here",
     "页面": "Page",
     "项": "items",
+    "顺序很重要：先复制 data，再启动新版。": "Order matters: copy data first, then start the new version.",
     "预览版": "preview",
     "首次启动，正在准备数据": "First launch; preparing data",
     "首页": "Home",
@@ -997,12 +1042,15 @@ body.in-admin #backHome{display:inline-flex}
     "！": "!",
     "（": " (",
     "）": ")",
+    "）。这里是完整存档，换版本时只搬它，": "). This is the complete save data — it is the only thing to move when switching versions, and",
     "）来让出端口": ") to free port ",
     "，": ", ",
-    "，复制这个文件就是完整备份；换版本前先备份它。": "in this folder; copying that file is a complete backup. Back it up before switching versions.",
     "，密码在": ", the password is in",
     "，把它的完整路径粘贴到这里。只需设置一次。": ", then paste its full path here. You only need to do this once.",
-    "：": ":",
+    "，服务起不来。": ", and the service will not start.",
+    "：": ": ",
+    "：启动器会先整份备份，只在迁移确实报库损坏时才清理并重试 → ⑤ 启动新版，等它自动完成迁移。": " by hand: the launcher backs up everything first and only clears them when the migration actually reports a corrupt database, then retries → (5) start the new version and let it finish the migration automatically.",
+    "：静态资料随新版发布，搬旧的会让新版本读到缺表或缺列的旧资料。": ": static content ships with the new version, and the old copy makes it read missing tables or columns.",
     "；": "; ",
     "？": "?"
   },
@@ -1013,15 +1061,18 @@ body.in-admin #backHome{display:inline-flex}
     "3 · 连本地服务器还是官方": "3 · Serveur local ou serveur officiel",
     "4 · 管理后台能做什么": "4 · Ce que permet la console d'administration",
     "5 · 出问题了看哪里": "5 · Où regarder en cas de problème",
-    "6 · 存档与备份": "6 · Sauvegardes et copies de sauvegarde",
+    "6 · 存档、备份与版本升级": "6 · Sauvegardes, copies et mises à niveau",
     "GitHub 发布页": "Page Releases sur GitHub",
     "HTTPS 登录": "Connexion HTTPS",
     "RF4 本地服务器": "Serveur local RF4",
     "· 外部启动": "· démarré en externe",
     "· 来源：": "· source :",
     "»": "»",
+    "→ ③ 把旧版": "→ (3) copiez tout l'ancien dossier",
     "、": ", ",
     "。": ".",
+    "。Windows 复制文件夹是「合并」，只覆盖同名文件、不清这些残留，于是旧版主库配上新版旁路文件，启动会报": ". La copie de dossier Windows « fusionne » : elle n'écrase que les fichiers de même nom et ne supprime jamais ces résidus ; une ancienne base principale associée à de nouveaux fichiers annexes échoue donc au démarrage avec",
+    "。备份失败会中止本次迁移（不改写没有退路的存档），迁移失败时若没有服务端在用它会自动回滚。它救不了「先启动再复制」已经造成的混合目录，所以顺序仍然要自己守住。": ". Si cette sauvegarde échoue, la migration est annulée (il ne réécrit pas des données sans retour possible) ; une migration échouée n'est annulée automatiquement que si aucun serveur ne l'utilise. Il ne peut pas rattraper un dossier mixte déjà créé par « démarrer puis copier » : l'ordre reste à votre charge.",
     "「": "«",
     "「让游戏连到本地服务器」里选本地，游戏登录时会连到这台电脑；想回官方服就切回官方，然后重新登录游戏。切换只改本机 hosts，不改游戏文件。": "Dans « Faire connecter le jeu au serveur local », choisissez local : la connexion au jeu se fera vers cet ordinateur. Pour revenir au serveur officiel, rebasculez sur officiel, puis reconnectez-vous au jeu. Le basculement ne modifie que le fichier hosts de cette machine, pas les fichiers du jeu.",
     "」": "»",
@@ -1029,6 +1080,8 @@ body.in-admin #backHome{display:inline-flex}
     "」没有正常运行。请在组件表中查看对应进程日志。": " » ne fonctionne pas correctement. Consultez le journal du processus correspondant dans le tableau des composants.",
     "一切就绪，可以开始游戏了。已稳定运行": "Tout est prêt, vous pouvez lancer le jeu. En fonctionnement stable depuis",
     "下载（国内加速）": "Téléchargement (miroir)",
+    "不要手工删 -wal / -shm": "ne supprimez pas -wal / -shm à la main",
+    "不要搬": "ne copiez pas",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "Une fois les deux composants en cours d'exécution, lancez le jeu lui-même. « Lancer uniquement le client de jeu » ne démarre ni ne redémarre les services.",
     "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " est toujours utilisé (peut-être par un composant système). Changez de port ou redémarrez l'ordinateur.",
     "从 GitHub 下载": "Télécharger depuis GitHub",
@@ -1043,6 +1096,7 @@ body.in-admin #backHome{display:inline-flex}
     "停止中": "Arrêt en cours",
     "停止后正在游戏中的玩家会掉线。确定停止吗？": "L'arrêt déconnectera les joueurs en cours de partie. Confirmer l'arrêt ?",
     "停止服务器": "Arrêter le serveur",
+    "先不要启动": "ne la démarrez pas encore",
     "先填密码": "Saisissez d'abord le mot de passe",
     "全部完成": "Terminé",
     "全部运行中": "Tout est en cours d'exécution",
@@ -1060,6 +1114,7 @@ body.in-admin #backHome{display:inline-flex}
     "发布页（国内加速）": "Versions (miroir)",
     "只启动游戏客户端": "Lancer uniquement le client de jeu",
     "只看警告和错误": "Avertissements et erreurs uniquement",
+    "只要检测到本包的服务端仍被占用，启动器就不改写正在使用的主库，而是跳过这次迁移并在下方报错处说明原因。这时无需手工动任何文件：点首页的「接管并重启」即可结束外部服务端并补跑迁移。": "Dès qu'un serveur de ce paquet occupe encore la base, le lanceur ne réécrit pas la base principale en service : il ignore cette migration et en explique la raison dans la zone d'erreur ci-dessous. Aucun fichier n'est à toucher à la main : cliquez sur « Reprendre et redémarrer » en page d'accueil pour arrêter le serveur externe et terminer la migration en attente.",
     "可调参数": "Paramètres ajustables",
     "右侧「运行日志」显示所选组件的标准输出。重启服务会让正在游戏的玩家掉线。": "Le « Journal d'exécution » à droite affiche la sortie standard du composant sélectionné. Redémarrer les services déconnecte les joueurs en cours de partie.",
     "后台信息": "Infos de la console",
@@ -1069,10 +1124,13 @@ body.in-admin #backHome{display:inline-flex}
     "启动后会在后台检查新版本，不影响正常使用。": "Les nouvelles versions sont recherchées en arrière-plan après le démarrage ; cela n'affecte pas l'utilisation normale.",
     "启动后才能进入游戏。": "Démarrez-le avant d'entrer dans le jeu.",
     "启动器可能已经退出。请重新打开「启动服务器」，再刷新本页面。": "Le lanceur a peut-être quitté. Rouvrez « Démarrer le serveur », puis actualisez cette page.",
+    "启动器在迁移前会自动备份整份": "Avant la migration, le lanceur sauvegarde tout",
     "启动失败": "Échec du démarrage",
     "启动服务器": "Démarrer le serveur",
     "告诉我游戏装在哪里": "Indiquez où le jeu est installé",
     "处理游戏登录，把游戏连接转给游戏逻辑": "Gère la connexion au jeu et transmet la connexion à la logique du jeu",
+    "备份份数": "Sauvegardes",
+    "备份失败会中止本次迁移": "si cette sauvegarde échoue, la migration est annulée",
     "复制全部": "Tout copier",
     "复制失败，请手动选中日志复制。": "Échec de la copie ; sélectionnez le journal et copiez-le manuellement.",
     "复制筛选结果": "Copier le résultat filtré",
@@ -1103,6 +1161,7 @@ body.in-admin #backHome{display:inline-flex}
     "异常": "Erreur",
     "强制结束": "Forcer l'arrêt",
     "强制结束失败：": "Échec de l'arrêt forcé : ",
+    "打开备份目录": "Ouvrir le dossier de sauvegarde",
     "打开管理后台": "Ouvrir la console d'administration",
     "找到游戏安装目录下的": "Dans le dossier d'installation du jeu, trouvez",
     "抢先体验预览版": "Essayer la version d'aperçu",
@@ -1110,9 +1169,12 @@ body.in-admin #backHome{display:inline-flex}
     "提供": "Fournit",
     "操作": "Actions",
     "操作失败": "Échec de l'action",
+    "整个复制进新版目录，覆盖同名文件 → ④": "dans le nouveau répertoire en écrasant les fichiers de même nom → (4)",
+    "新版一旦启动过，": "Une fois la nouvelle version démarrée,",
     "日志": "Journaux",
     "日志读取失败": "Échec de la lecture des journaux",
     "暂无": "Aucun",
+    "暂无备份": "Aucune sauvegarde",
     "暂时读不到版本信息。": "Impossible de lire les informations de version pour le moment.",
     "暂时连不上更新服务器，显示的是上次检查到的版本。稍后会自动重试。": "Impossible de joindre le serveur de mise à jour pour le moment ; la version affichée est celle de la dernière vérification. Une nouvelle tentative aura lieu automatiquement.",
     "暂时连不上更新服务器，稍后会自动重试。不影响正常使用。": "Impossible de joindre le serveur de mise à jour pour le moment ; une nouvelle tentative aura lieu automatiquement. Cela n'affecte pas l'utilisation normale.",
@@ -1121,6 +1183,7 @@ body.in-admin #backHome{display:inline-flex}
     "最新发布": "Dernière version publiée",
     "最新预览版": "Dernière version d'aperçu",
     "最近一次出错：": "Dernière erreur :",
+    "最近一次备份": "Dernière sauvegarde",
     "有新版本": "Mise à jour disponible",
     "有新版本可以下载。": "Une nouvelle version est disponible.",
     "有组件异常": "Un composant est en erreur",
@@ -1136,6 +1199,7 @@ body.in-admin #backHome{display:inline-flex}
     "服务器状态": "État du serveur",
     "服务器运行中": "Serveur en cours d'exécution",
     "服务地址": "Adresse du service",
+    "服务端还在跑时会先跳过迁移。": "Si le serveur tourne encore, la migration est d'abord ignorée.",
     "未就绪": "Pas prêt",
     "未登录": "Non connecté",
     "未知": "Inconnu",
@@ -1169,6 +1233,8 @@ body.in-admin #backHome{display:inline-flex}
     "正在连接本地服务器…": "Connexion au serveur local…",
     "正在重试…": "Nouvelle tentative…",
     "正式版": "version stable",
+    "正确步骤：① 完全退出旧版（托盘退出，确认没有服务在运行）→ ② 解压新版到一个新目录，": "Étapes correctes : (1) quittez complètement l'ancienne version (via la zone de notification, en vérifiant qu'aucun service ne tourne) → (2) extrayez la nouvelle version dans un nouveau dossier et",
+    "残留旁路文件": "Fichiers annexes restants",
     "没有可复制的日志。": "Aucun journal à copier.",
     "没有警告或错误。": "Aucun avertissement ni erreur.",
     "没能启动游戏：": "Impossible de lancer le jeu : ",
@@ -1237,6 +1303,7 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "Journal d'exécution",
     "返回首页": "Retour à l'accueil",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "Une étape restante : indiquez l'emplacement du jeu ci-dessous pour pouvoir le lancer directement d'ici.",
+    "还没有数据库，首次启动后才会有备份。": "Pas encore de base ; les sauvegardes apparaissent après le premier démarrage.",
     "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "Ce programme est en cours d'exécution. Le forcer à s'arrêter l'interrompt immédiatement et des données non enregistrées peuvent être perdues.",
     "这个组件还没有输出。": "Ce composant n'a encore rien affiché.",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "Ces chiffres sont des statistiques en lecture seule de la base du serveur, actualisées avec l'état toutes les 30 secondes ; pour modifier le contenu, ouvrez la console d'administration.",
@@ -1252,6 +1319,8 @@ body.in-admin #backHome{display:inline-flex}
     "选「本地服务器」后，游戏登录时会连到这台电脑；想回官方服务器玩，切回来即可。切换后需要重新登录游戏。": "Après avoir choisi « Serveur local », la connexion au jeu se fera vers cet ordinateur ; pour rejouer sur le serveur officiel, il suffit de rebasculer. Reconnectez-vous au jeu après le basculement.",
     "邮件 / 审计": "Courriers / audit",
     "部分运行": "Partiellement en cours",
+    "里会多出": "contient en plus",
+    "里（主库": "de ce dossier (base principale",
     "重启": "Redémarrer",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "Le redémarrage interrompt brièvement le service et déconnecte les joueurs en cours de partie. Confirmer le redémarrage ?",
     "重启服务器": "Redémarrer le serveur",
@@ -1261,6 +1330,7 @@ body.in-admin #backHome{display:inline-flex}
     "钓鱼、背包、任务等玩法都在这里计算": "La pêche, l'inventaire, les quêtes et les autres mécaniques sont calculés ici",
     "页面": "Page",
     "项": "éléments",
+    "顺序很重要：先复制 data，再启动新版。": "L'ordre compte : copiez d'abord data, puis démarrez la nouvelle version.",
     "预览版": "aperçu",
     "首次启动，正在准备数据": "Premier lancement ; préparation des données",
     "首页": "Accueil",
@@ -1268,12 +1338,15 @@ body.in-admin #backHome{display:inline-flex}
     "！": " !",
     "（": " (",
     "）": ")",
+    "）。这里是完整存档，换版本时只搬它，": "). C'est la sauvegarde complète : c'est le seul élément à déplacer lors d'un changement de version, et",
     "）来让出端口": ") pour libérer le port ",
     "，": ", ",
-    "，复制这个文件就是完整备份；换版本前先备份它。": ", copier ce fichier constitue une sauvegarde complète ; sauvegardez-le avant de changer de version.",
     "，密码在": ", le mot de passe se trouve dans",
     "，把它的完整路径粘贴到这里。只需设置一次。": ", puis collez son chemin complet ici. Cette opération n'est à faire qu'une fois.",
+    "，服务起不来。": ", et le service ne démarre pas.",
     "：": " :",
+    "：启动器会先整份备份，只在迁移确实报库损坏时才清理并重试 → ⑤ 启动新版，等它自动完成迁移。": " : le lanceur sauvegarde tout d'abord et ne les nettoie, puis ne réessaie, que si la migration signale réellement une base corrompue → (5) démarrez la nouvelle version et laissez la migration se terminer automatiquement.",
+    "：静态资料随新版发布，搬旧的会让新版本读到缺表或缺列的旧资料。": " : le contenu statique est livré avec la nouvelle version, une ancienne copie lui fait lire des tables ou colonnes manquantes.",
     "；": " ; ",
     "？": " ?"
   },
@@ -1284,15 +1357,18 @@ body.in-admin #backHome{display:inline-flex}
     "3 · 连本地服务器还是官方": "3 · ローカルサーバーか公式か",
     "4 · 管理后台能做什么": "4 · 管理コンソールでできること",
     "5 · 出问题了看哪里": "5 · 問題が起きたときの確認先",
-    "6 · 存档与备份": "6 · セーブデータとバックアップ",
+    "6 · 存档、备份与版本升级": "6 · セーブデータ・バックアップ・バージョン更新",
     "GitHub 发布页": "GitHub のリリースページ",
     "HTTPS 登录": "HTTPS ログイン",
     "RF4 本地服务器": "RF4 ローカルサーバー",
     "· 外部启动": "· 外部で起動",
     "· 来源：": "· ソース:",
     "»": "»",
+    "→ ③ 把旧版": "→ (3) 旧バージョンの",
     "、": "、",
     "。": "。",
+    "。Windows 复制文件夹是「合并」，只覆盖同名文件、不清这些残留，于是旧版主库配上新版旁路文件，启动会报": "。Windows のフォルダーコピーは「マージ」で、同名ファイルを上書きするだけで残りを消しません。そのため古い本体データベースに新しいサイドカーファイルが組み合わさり、起動時に",
+    "。备份失败会中止本次迁移（不改写没有退路的存档），迁移失败时若没有服务端在用它会自动回滚。它救不了「先启动再复制」已经造成的混合目录，所以顺序仍然要自己守住。": "。このバックアップに失敗した場合は移行を中止します（戻せないセーブデータは書き換えません）。移行に失敗した場合、サーバーが使用中でなければ自動で元に戻します。ただし「先に起動してからコピー」で既に作られた混在フォルダーは復旧できないため、順序はご自身で守ってください。",
     "「": "「",
     "「让游戏连到本地服务器」里选本地，游戏登录时会连到这台电脑；想回官方服就切回官方，然后重新登录游戏。切换只改本机 hosts，不改游戏文件。": "「ゲームをローカルサーバーに接続」でローカルを選ぶと、ゲームのログイン時にこの PC へ接続します。公式サーバーに戻したいときは公式に切り替えてからゲームに再ログインしてください。切り替えはこの PC の hosts のみを変更し、ゲームのファイルは変更しません。",
     "」": "」",
@@ -1300,6 +1376,8 @@ body.in-admin #backHome{display:inline-flex}
     "」没有正常运行。请在组件表中查看对应进程日志。": "」が正常に動作していません。コンポーネント表で該当プロセスのログを確認してください。",
     "一切就绪，可以开始游戏了。已稳定运行": "準備が整いました。ゲームを開始できます。安定稼働: ",
     "下载（国内加速）": "ダウンロード（国内ミラー）",
+    "不要手工删 -wal / -shm": "手動で -wal / -shm を削除しないでください",
+    "不要搬": "移さないでください",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "2 つのコンポーネントが実行中になってから、ゲーム本体を起動してください。「ゲームクライアントのみ起動」はサービスを起動・再起動しません。",
     "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " はまだ使用中です（システムコンポーネントが保持している可能性があります）。別のポートに変えるか、PC を再起動してください。",
     "从 GitHub 下载": "GitHub からダウンロード",
@@ -1314,6 +1392,7 @@ body.in-admin #backHome{display:inline-flex}
     "停止中": "停止中",
     "停止后正在游戏中的玩家会掉线。确定停止吗？": "停止すると、プレイ中のプレイヤーは切断されます。停止しますか？",
     "停止服务器": "サーバーを停止",
+    "先不要启动": "まだ起動しない",
     "先填密码": "先にパスワードを入力してください",
     "全部完成": "すべて完了",
     "全部运行中": "すべて実行中",
@@ -1331,6 +1410,7 @@ body.in-admin #backHome{display:inline-flex}
     "发布页（国内加速）": "リリースページ（国内ミラー）",
     "只启动游戏客户端": "ゲームクライアントのみ起動",
     "只看警告和错误": "警告とエラーのみ表示",
+    "只要检测到本包的服务端仍被占用，启动器就不改写正在使用的主库，而是跳过这次迁移并在下方报错处说明原因。这时无需手工动任何文件：点首页的「接管并重启」即可结束外部服务端并补跑迁移。": "このパッケージのサーバーがデータベースを使用している間は、起動ツールは稼働中の本体データベースを書き換えません。今回の移行をスキップし、下のエラー欄で理由を説明します。このとき手動でファイルに触れる必要はありません。ホーム画面の「引き継いで再起動」を押すと、外部サーバーを終了して保留中の移行を実行します。",
     "可调参数": "調整可能なパラメータ",
     "右侧「运行日志」显示所选组件的标准输出。重启服务会让正在游戏的玩家掉线。": "右側の「実行ログ」に選択中コンポーネントの標準出力が表示されます。サービスを再起動すると、プレイ中のプレイヤーは切断されます。",
     "后台信息": "コンソール情報",
@@ -1340,10 +1420,13 @@ body.in-admin #backHome{display:inline-flex}
     "启动后会在后台检查新版本，不影响正常使用。": "起動後にバックグラウンドで新しいバージョンを確認します。通常の利用には影響しません。",
     "启动后才能进入游戏。": "起動するとゲームに入れます。",
     "启动器可能已经退出。请重新打开「启动服务器」，再刷新本页面。": "ランチャーが終了している可能性があります。「サーバーを起動」を開き直してから、このページを更新してください。",
+    "启动器在迁移前会自动备份整份": "起動ツールは移行前にフォルダー全体をバックアップします：",
     "启动失败": "起動に失敗しました",
     "启动服务器": "サーバーを起動",
     "告诉我游戏装在哪里": "ゲームのインストール先を指定してください",
     "处理游戏登录，把游戏连接转给游戏逻辑": "ゲームのログインを処理し、ゲームの接続をゲームロジックへ転送します",
+    "备份份数": "バックアップ数",
+    "备份失败会中止本次迁移": "このバックアップに失敗した場合は移行を中止します",
     "复制全部": "すべてコピー",
     "复制失败，请手动选中日志复制。": "コピーに失敗しました。ログを選択して手動でコピーしてください。",
     "复制筛选结果": "絞り込み結果をコピー",
@@ -1374,6 +1457,7 @@ body.in-admin #backHome{display:inline-flex}
     "异常": "エラー",
     "强制结束": "強制終了",
     "强制结束失败：": "強制終了に失敗しました: ",
+    "打开备份目录": "バックアップフォルダーを開く",
     "打开管理后台": "管理コンソールを開く",
     "找到游戏安装目录下的": "ゲームのインストールフォルダー内にある",
     "抢先体验预览版": "プレビュー版を先行体験",
@@ -1381,9 +1465,12 @@ body.in-admin #backHome{display:inline-flex}
     "提供": "提供",
     "操作": "操作",
     "操作失败": "操作に失敗しました",
+    "整个复制进新版目录，覆盖同名文件 → ④": "フォルダーを新しいディレクトリに丸ごとコピーして同名ファイルを上書き → (4)",
+    "新版一旦启动过，": "新しいバージョンを一度起動すると、",
     "日志": "ログ",
     "日志读取失败": "ログの読み込みに失敗しました",
     "暂无": "なし",
+    "暂无备份": "バックアップはまだありません",
     "暂时读不到版本信息。": "現在バージョン情報を読み込めません。",
     "暂时连不上更新服务器，显示的是上次检查到的版本。稍后会自动重试。": "現在更新サーバーに接続できません。前回の確認時のバージョンを表示しています。後で自動的に再試行します。",
     "暂时连不上更新服务器，稍后会自动重试。不影响正常使用。": "現在更新サーバーに接続できません。後で自動的に再試行します。通常の利用には影響しません。",
@@ -1392,6 +1479,7 @@ body.in-admin #backHome{display:inline-flex}
     "最新发布": "最新リリース",
     "最新预览版": "最新プレビュー版",
     "最近一次出错：": "直近のエラー: ",
+    "最近一次备份": "最新のバックアップ",
     "有新版本": "新しいバージョンがあります",
     "有新版本可以下载。": "新しいバージョンをダウンロードできます。",
     "有组件异常": "コンポーネントにエラーがあります",
@@ -1407,6 +1495,7 @@ body.in-admin #backHome{display:inline-flex}
     "服务器状态": "サーバー状態",
     "服务器运行中": "サーバー実行中",
     "服务地址": "サービスアドレス",
+    "服务端还在跑时会先跳过迁移。": "サーバーがまだ実行中の場合は、先に移行をスキップします。",
     "未就绪": "準備未完了",
     "未登录": "未ログイン",
     "未知": "不明",
@@ -1440,6 +1529,8 @@ body.in-admin #backHome{display:inline-flex}
     "正在连接本地服务器…": "ローカルサーバーに接続しています…",
     "正在重试…": "再試行中…",
     "正式版": "正式版",
+    "正确步骤：① 完全退出旧版（托盘退出，确认没有服务在运行）→ ② 解压新版到一个新目录，": "正しい手順：(1) 旧バージョンを完全に終了し（トレイから終了し、サービスが動いていないことを確認）→ (2) 新しいバージョンを新しいフォルダーに解凍し、",
+    "残留旁路文件": "残っているサイドカーファイル",
     "没有可复制的日志。": "コピーできるログがありません。",
     "没有警告或错误。": "警告もエラーもありません。",
     "没能启动游戏：": "ゲームを起動できませんでした: ",
@@ -1508,6 +1599,7 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "実行ログ",
     "返回首页": "ホームに戻る",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "あと 1 ステップです。下にゲームの場所を入力すると、ここから直接ゲームを開始できます。",
+    "还没有数据库，首次启动后才会有备份。": "データベースがまだありません。初回起動後にバックアップが作成されます。",
     "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "そのプログラムは実行中です。強制終了すると即座に中断され、保存されていないデータが失われる可能性があります。",
     "这个组件还没有输出。": "このコンポーネントにはまだ出力がありません。",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "この数値はサーバーデータベースの読み取り専用の統計で、30 秒ごとに状態と一緒に更新されます。内容を変更するときは管理コンソールに移動してください。",
@@ -1523,6 +1615,8 @@ body.in-admin #backHome{display:inline-flex}
     "选「本地服务器」后，游戏登录时会连到这台电脑；想回官方服务器玩，切回来即可。切换后需要重新登录游戏。": "「ローカルサーバー」を選ぶと、ゲームのログイン時にこの PC へ接続します。公式サーバーでプレイしたいときは切り替えてください。切り替え後はゲームへの再ログインが必要です。",
     "邮件 / 审计": "メール / 監査",
     "部分运行": "一部実行中",
+    "里会多出": "に次のファイルが増えます：",
+    "里（主库": "にあります（本体データベース",
     "重启": "再起動",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "再起動するとサービスが一時停止し、プレイ中のプレイヤーは切断されます。再起動しますか？",
     "重启服务器": "サーバーを再起動",
@@ -1532,6 +1626,7 @@ body.in-admin #backHome{display:inline-flex}
     "钓鱼、背包、任务等玩法都在这里计算": "釣り、バックパック、クエストなどのゲームプレイはここで計算されます",
     "页面": "ページ",
     "项": "件",
+    "顺序很重要：先复制 data，再启动新版。": "順序が重要です。先に data をコピーし、その後に新しいバージョンを起動してください。",
     "预览版": "プレビュー版",
     "首次启动，正在准备数据": "初回起動のため、データを準備しています",
     "首页": "ホーム",
@@ -1539,12 +1634,15 @@ body.in-admin #backHome{display:inline-flex}
     "！": "！",
     "（": "（",
     "）": "）",
+    "）。这里是完整存档，换版本时只搬它，": "）。ここが完全なセーブデータで、バージョン変更時に移すのはこれだけで、",
     "）来让出端口": "）を終了してポート",
     "，": "、",
-    "，复制这个文件就是完整备份；换版本前先备份它。": "にあります。このファイルをコピーすれば完全なバックアップになります。バージョンを変更する前にバックアップしてください。",
     "，密码在": "、パスワードは",
     "，把它的完整路径粘贴到这里。只需设置一次。": "、そのフルパスをここに貼り付けてください。設定は 1 回だけで済みます。",
+    "，服务起不来。": "と表示されてサービスが起動しません。",
     "：": "：",
+    "：启动器会先整份备份，只在迁移确实报库损坏时才清理并重试 → ⑤ 启动新版，等它自动完成迁移。": "。起動ツールが先に全体をバックアップし、移行が実際にデータベース破損を報告したときだけ整理して再試行します → (5) 新しいバージョンを起動し、移行が自動で完了するのを待ちます。",
+    "：静态资料随新版发布，搬旧的会让新版本读到缺表或缺列的旧资料。": "：静的データは新版に同梱されるため、古いものを移すと新版が存在しないテーブルや列を読みます。",
     "；": "；",
     "？": "？"
   },
@@ -1555,15 +1653,18 @@ body.in-admin #backHome{display:inline-flex}
     "3 · 连本地服务器还是官方": "3 · Локальный сервер или официальный",
     "4 · 管理后台能做什么": "4 · Что умеет панель управления",
     "5 · 出问题了看哪里": "5 · Куда смотреть при проблемах",
-    "6 · 存档与备份": "6 · Сохранения и резервные копии",
+    "6 · 存档、备份与版本升级": "6 · Сохранения, резервные копии и обновление",
     "GitHub 发布页": "Страница выпусков GitHub",
     "HTTPS 登录": "HTTPS-вход",
     "RF4 本地服务器": "Локальный сервер RF4",
     "· 外部启动": "· запущен извне",
     "· 来源：": "· Источник:",
     "»": "»",
+    "→ ③ 把旧版": "→ (3) скопируйте всю старую папку",
     "、": ",",
     "。": ".",
+    "。Windows 复制文件夹是「合并」，只覆盖同名文件、不清这些残留，于是旧版主库配上新版旁路文件，启动会报": ". Копирование папок в Windows «объединяет»: перезаписывает только одноимённые файлы и не удаляет остатки, поэтому старая основная база с новыми побочными файлами при запуске выдаёт",
+    "。备份失败会中止本次迁移（不改写没有退路的存档），迁移失败时若没有服务端在用它会自动回滚。它救不了「先启动再复制」已经造成的混合目录，所以顺序仍然要自己守住。": ". Если копирование не удалось, миграция отменяется (он не перезаписывает сохранения, которые нельзя вернуть); неудачная миграция откатывается автоматически, только если база никем не используется. Смешанную папку, уже созданную по схеме «сначала запустить, потом копировать», он не спасёт, поэтому порядок по-прежнему на вас.",
     "「": "«",
     "「让游戏连到本地服务器」里选本地，游戏登录时会连到这台电脑；想回官方服就切回官方，然后重新登录游戏。切换只改本机 hosts，不改游戏文件。": "В разделе «Подключение игры к локальному серверу» выберите локальный: при входе игра подключится к этому компьютеру; чтобы вернуться на официальный, переключитесь обратно и войдите в игру заново. Переключение меняет только файл hosts на этом компьютере, файлы игры не затрагиваются.",
     "」": "»",
@@ -1571,6 +1672,8 @@ body.in-admin #backHome{display:inline-flex}
     "」没有正常运行。请在组件表中查看对应进程日志。": "» не работает как положено. Посмотрите журнал соответствующего процесса в таблице компонентов.",
     "一切就绪，可以开始游戏了。已稳定运行": "Всё готово, можно начинать игру. Стабильно работает",
     "下载（国内加速）": "Скачать (ускоренное зеркало для Китая)",
+    "不要手工删 -wal / -shm": "не удаляйте -wal / -shm вручную",
+    "不要搬": "не переносите",
     "两个组件都在运行后，再启动游戏本体。「只启动游戏客户端」不会启动或重启服务。": "Запускайте игру, только когда оба компонента работают. «Запустить только игровой клиент» не запускает и не перезапускает сервис.",
     "仍被占用（可能由系统组件持有）。请换一个端口或重启电脑。": " всё ещё занят (возможно, системным компонентом). Смените порт или перезагрузите компьютер.",
     "从 GitHub 下载": "Скачать с GitHub",
@@ -1585,6 +1688,7 @@ body.in-admin #backHome{display:inline-flex}
     "停止中": "Останавливается",
     "停止后正在游戏中的玩家会掉线。确定停止吗？": "После остановки игроки в игре будут отключены. Остановить?",
     "停止服务器": "Остановить сервер",
+    "先不要启动": "пока не запускайте её",
     "先填密码": "Сначала введите пароль",
     "全部完成": "Всё завершено",
     "全部运行中": "Всё работает",
@@ -1602,6 +1706,7 @@ body.in-admin #backHome{display:inline-flex}
     "发布页（国内加速）": "Страница выпусков (ускоренное зеркало для Китая)",
     "只启动游戏客户端": "Запустить только игровой клиент",
     "只看警告和错误": "Только предупреждения и ошибки",
+    "只要检测到本包的服务端仍被占用，启动器就不改写正在使用的主库，而是跳过这次迁移并在下方报错处说明原因。这时无需手工动任何文件：点首页的「接管并重启」即可结束外部服务端并补跑迁移。": "Пока сервер из этого пакета занимает базу, лаунчер не перезаписывает используемую основную базу: он пропускает эту миграцию и объясняет причину в области ошибок ниже. Вручную трогать файлы не нужно: нажмите «Принять и перезапустить» на главной странице, чтобы остановить внешний сервер и выполнить отложенную миграцию.",
     "可调参数": "Настраиваемые параметры",
     "右侧「运行日志」显示所选组件的标准输出。重启服务会让正在游戏的玩家掉线。": "Справа «Журнал работы» показывает стандартный вывод выбранного компонента. Перезапуск сервиса отключит игроков, находящихся в игре.",
     "后台信息": "Сведения о панели",
@@ -1611,10 +1716,13 @@ body.in-admin #backHome{display:inline-flex}
     "启动后会在后台检查新版本，不影响正常使用。": "После запуска новые версии проверяются в фоне и не мешают работе.",
     "启动后才能进入游戏。": "Войти в игру можно только после запуска.",
     "启动器可能已经退出。请重新打开「启动服务器」，再刷新本页面。": "Лаунчер мог закрыться. Снова откройте «Запустить сервер» и обновите эту страницу.",
+    "启动器在迁移前会自动备份整份": "Перед миграцией лаунчер копирует всю папку",
     "启动失败": "Не удалось запустить",
     "启动服务器": "Запустить сервер",
     "告诉我游戏装在哪里": "Укажите, где установлена игра",
     "处理游戏登录，把游戏连接转给游戏逻辑": "Обрабатывает вход в игру и передаёт подключение игровой логике",
+    "备份份数": "Резервные копии",
+    "备份失败会中止本次迁移": "если копирование не удалось, миграция отменяется",
     "复制全部": "Копировать всё",
     "复制失败，请手动选中日志复制。": "Не удалось скопировать. Выделите журнал вручную и скопируйте его.",
     "复制筛选结果": "Копировать результаты фильтра",
@@ -1645,6 +1753,7 @@ body.in-admin #backHome{display:inline-flex}
     "异常": "Сбой",
     "强制结束": "Завершить принудительно",
     "强制结束失败：": "Принудительное завершение не удалось: ",
+    "打开备份目录": "Открыть папку резервных копий",
     "打开管理后台": "Открыть панель управления",
     "找到游戏安装目录下的": "Найдите в каталоге установки игры",
     "抢先体验预览版": "Предварительная версия Early Access",
@@ -1652,9 +1761,12 @@ body.in-admin #backHome{display:inline-flex}
     "提供": "Предоставляет",
     "操作": "Действие",
     "操作失败": "Не удалось выполнить действие",
+    "整个复制进新版目录，覆盖同名文件 → ④": "в новый каталог, перезаписав одноимённые файлы → (4)",
+    "新版一旦启动过，": "Как только новая версия была запущена,",
     "日志": "Журнал",
     "日志读取失败": "Не удалось прочитать журнал",
     "暂无": "Нет",
+    "暂无备份": "Резервных копий пока нет",
     "暂时读不到版本信息。": "Пока не удаётся прочитать информацию о версии.",
     "暂时连不上更新服务器，显示的是上次检查到的版本。稍后会自动重试。": "Пока не удаётся подключиться к серверу обновлений, показана версия из прошлой проверки. Повтор произойдёт автоматически.",
     "暂时连不上更新服务器，稍后会自动重试。不影响正常使用。": "Пока не удаётся подключиться к серверу обновлений, повтор произойдёт автоматически. Это не мешает работе.",
@@ -1663,6 +1775,7 @@ body.in-admin #backHome{display:inline-flex}
     "最新发布": "Последний выпуск",
     "最新预览版": "Последняя предварительная версия",
     "最近一次出错：": "Последняя ошибка:",
+    "最近一次备份": "Последняя резервная копия",
     "有新版本": "Доступна новая версия",
     "有新版本可以下载。": "Доступна новая версия для скачивания.",
     "有组件异常": "Есть компоненты с ошибкой",
@@ -1678,6 +1791,7 @@ body.in-admin #backHome{display:inline-flex}
     "服务器状态": "Состояние сервера",
     "服务器运行中": "Сервер работает",
     "服务地址": "Адрес сервиса",
+    "服务端还在跑时会先跳过迁移。": "Если сервер ещё работает, миграция сначала пропускается.",
     "未就绪": "Не готово",
     "未登录": "Вход не выполнен",
     "未知": "Неизвестно",
@@ -1711,6 +1825,8 @@ body.in-admin #backHome{display:inline-flex}
     "正在连接本地服务器…": "Подключение к локальному серверу…",
     "正在重试…": "Повторная попытка…",
     "正式版": "Стабильная версия",
+    "正确步骤：① 完全退出旧版（托盘退出，确认没有服务在运行）→ ② 解压新版到一个新目录，": "Правильные шаги: (1) полностью закройте старую версию (через трей, убедившись, что сервисы не работают) → (2) распакуйте новую версию в новую папку и",
+    "残留旁路文件": "Оставшиеся побочные файлы",
     "没有可复制的日志。": "Нет журнала для копирования.",
     "没有警告或错误。": "Предупреждений и ошибок нет.",
     "没能启动游戏：": "Не удалось запустить игру:",
@@ -1779,6 +1895,7 @@ body.in-admin #backHome{display:inline-flex}
     "运行日志": "Журнал работы",
     "返回首页": "На главную",
     "还差一步：在下方填写游戏位置，就能从这里直接开始游戏。": "Остался один шаг: укажите ниже расположение игры, и её можно будет запускать прямо отсюда.",
+    "还没有数据库，首次启动后才会有备份。": "Базы пока нет; резервные копии появятся после первого запуска.",
     "这个程序正在运行，强制结束会立即中断它的工作，未保存的数据可能丢失。": "Эта программа сейчас работает. Принудительное завершение мгновенно прервёт её, и несохранённые данные могут потеряться.",
     "这个组件还没有输出。": "У этого компонента пока нет вывода.",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "Эти числа — статистика только для чтения из базы сервера, она обновляется вместе со статусом каждые 30 секунд; чтобы изменить содержимое, откройте панель управления.",
@@ -1794,6 +1911,8 @@ body.in-admin #backHome{display:inline-flex}
     "选「本地服务器」后，游戏登录时会连到这台电脑；想回官方服务器玩，切回来即可。切换后需要重新登录游戏。": "После выбора «Локальный сервер» игра при входе подключится к этому компьютеру; чтобы вернуться на официальный сервер, достаточно переключиться обратно. После переключения нужно заново войти в игру.",
     "邮件 / 审计": "Почта / Аудит",
     "部分运行": "Частично работает",
+    "里会多出": "получает",
+    "里（主库": "в этой папке (основная база",
     "重启": "Перезапустить",
     "重启会暂时停止服务，正在游戏中的玩家会掉线。确定重启吗？": "Перезапуск временно остановит сервис, игроки в игре будут отключены. Перезапустить?",
     "重启服务器": "Перезапустить сервер",
@@ -1803,6 +1922,7 @@ body.in-admin #backHome{display:inline-flex}
     "钓鱼、背包、任务等玩法都在这里计算": "Рыбалка, рюкзак, задания и другие механики рассчитываются здесь",
     "页面": "Страница",
     "项": "шт",
+    "顺序很重要：先复制 data，再启动新版。": "Важен порядок: сначала скопируйте data, затем запускайте новую версию.",
     "预览版": "Предварительная версия",
     "首次启动，正在准备数据": "Первый запуск, идёт подготовка данных",
     "首页": "Главная",
@@ -1810,12 +1930,15 @@ body.in-admin #backHome{display:inline-flex}
     "！": "!",
     "（": "(",
     "）": ")",
+    "）。这里是完整存档，换版本时只搬它，": "). Это полное сохранение: при смене версии переносится только оно, а",
     "）来让出端口": ") чтобы освободить порт ",
     "，": ",",
-    "，复制这个文件就是完整备份；换版本前先备份它。": ", копия этого файла и есть полная резервная копия; перед сменой версии сделайте её заранее.",
     "，密码在": ", пароль — в",
     "，把它的完整路径粘贴到这里。只需设置一次。": ", вставьте сюда полный путь к нему. Достаточно указать один раз.",
+    "，服务起不来。": ", и сервис не запускается.",
     "：": ":",
+    "：启动器会先整份备份，只在迁移确实报库损坏时才清理并重试 → ⑤ 启动新版，等它自动完成迁移。": ": лаунчер сначала делает полную резервную копию и очищает их только тогда, когда миграция действительно сообщает о повреждении базы, после чего повторяет попытку → (5) запустите новую версию и дождитесь автоматического завершения миграции.",
+    "：静态资料随新版发布，搬旧的会让新版本读到缺表或缺列的旧资料。": ": статические данные поставляются с новой версией, а старая копия заставит её читать отсутствующие таблицы или столбцы.",
     "；": ";",
     "？": "?"
   }
@@ -1859,7 +1982,10 @@ body.in-admin #backHome{display:inline-flex}
     ["^(.+?)没能在预期时间内就绪。系统返回：(.+)$", {"en": "{0} did not become ready in time. System said: {1}", "fr": "{0} n'a pas démarré à temps. Réponse du système : {1}", "ja": "{0} が時間内に準備完了しませんでした。システムの応答: {1}", "ru": "{0} не запустился вовремя. Система сообщила: {1}"}],
     ["^(.+?)没能在预期时间内就绪。$", {"en": "{0} did not become ready in time.", "fr": "{0} n'a pas démarré à temps.", "ja": "{0} が時間内に準備完了しませんでした。", "ru": "{0} не запустился вовремя."}],
     ["^(.+?)缺少可执行文件，请确认服务端发布包已完整解压到启动器同目录。$", {"en": "{0}: executable missing. Make sure the server release package is fully extracted next to the launcher.", "fr": "{0} : exécutable manquant. Vérifiez que le paquet du serveur est bien extrait à côté du lanceur.", "ja": "{0} の実行ファイルが見つかりません。サーバーパッケージがランチャーと同じ場所に展開されているか確認してください。", "ru": "{0}: отсутствует исполняемый файл. Убедитесь, что пакет сервера полностью распакован рядом с лаунчером."}],
-    ["^(.+?)启动失败：(.+)$", {"en": "{0} failed to start: {1}", "fr": "{0} n'a pas pu démarrer : {1}", "ja": "{0} の起動に失敗しました: {1}", "ru": "{0} не удалось запустить: {1}"}]
+    ["^(.+?)启动失败：(.+)$", {"en": "{0} failed to start: {1}", "fr": "{0} n'a pas pu démarrer : {1}", "ja": "{0} の起動に失敗しました: {1}", "ru": "{0} не удалось запустить: {1}"}],
+    ["^(.+?) 份$", {"en": "{0} backups", "fr": "{0} sauvegardes", "ja": "{0} 件", "ru": "{0} копий"}],
+    ["^备份位于 (.+?)，迁移前自动生成，失败时自动回滚。$", {"en": "Backups are in {0}; created automatically before migration and restored on failure.", "fr": "Sauvegardes dans {0} ; créées automatiquement avant la migration et restaurées en cas d'échec.", "ja": "バックアップの場所: {0}。移行前に自動で作成され、失敗時には自動で復元されます。", "ru": "Резервные копии в {0}; создаются автоматически перед миграцией и восстанавливаются при сбое."}],
+    ["^(.+?) 个（迁移报库损坏时才清理）$", {"en": "{0} sidecar file(s) (cleared only if the migration reports a corrupt database)", "fr": "{0} fichier(s) annexe(s) (nettoyé(s) uniquement si la migration signale une base corrompue)", "ja": "{0} 個のサイドカーファイル（移行がデータベース破損を報告したときだけ整理）", "ru": "{0} побочных файл(ов) (очищаются только при сообщении миграции о повреждении базы)"}]
   ];
   var lang = Object.prototype.hasOwnProperty.call(CHAIN, window.RF4_LANG) ? window.RF4_LANG : "zh";
   if (lang === "zh") {
@@ -2037,6 +2163,7 @@ async function refresh(){
     renderStatus(st);
     syncAdminFrame();
     refreshInfo();
+    refreshDataGuard();
     if(currentView === "control") refreshHomeLogs();
   }catch(e){
     lastStatus = null;
@@ -2338,8 +2465,37 @@ async function adminLogin(){
     if(btn) btn.disabled = false;
   }
 }
-async function refreshInfo(){
-  const hint = document.getElementById("infoHint");
+// 第 6 节：读取 data 备份状态。只读接口，不触发备份。
+async function refreshDataGuard(){
+  const box = document.getElementById("dataGuardBox");
+  if(!box) return;
+  try{
+    const r = await fetch("/api/dataguard", {cache:"no-store"});
+    if(!r.ok) throw Error("HTTP " + r.status);
+    const j = await r.json();
+    if(!j.enabled){ box.hidden = true; return; }
+    box.hidden = false;
+    document.getElementById("dgCount").textContent = (j.snapshots || 0) + " 份";
+    document.getElementById("dgLatest").textContent = j.latest || "暂无备份";
+    const side = j.sidecars || 0;
+    const sideEl = document.getElementById("dgSidecar");
+    sideEl.textContent = side === 0 ? "无" : side + " 个（迁移报库损坏时才清理）";
+    sideEl.className = side === 0 ? "" : "warn";
+    document.getElementById("dgNote").textContent = j.db_exists
+      ? "备份位于 " + j.backup_root + "，迁移前自动生成，失败时自动回滚。"
+      : "还没有数据库，首次启动后才会有备份。";
+  }catch(e){
+    box.hidden = true;
+  }
+}
+
+async function openBackupDir(){
+  try{
+    await fetch("/api/dataguard/open", {method:"POST"});
+  }catch(e){}
+}
+
+async function refreshInfo(){  const hint = document.getElementById("infoHint");
   try{
     const r = await fetch("/api/overview", {cache:"no-store"});
     if(!r.ok) throw Error('读取失败');

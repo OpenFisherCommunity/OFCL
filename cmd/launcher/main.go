@@ -25,8 +25,10 @@ import (
 	"github.com/getlantern/systray"
 
 	"github.com/OpenFisherCommunity/OFCL/internal/buildinfo"
+	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/launchercfg"
 	"github.com/OpenFisherCommunity/OFCL/internal/logging"
+	"github.com/OpenFisherCommunity/OFCL/internal/portscan"
 	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 	"github.com/OpenFisherCommunity/OFCL/internal/updatecheck"
 )
@@ -61,6 +63,28 @@ type app struct {
 	trayReady bool
 	trayColor int
 	trayTip   string
+
+	// portStatesFn 是端口快照的注入点，仅测试使用（nil = 走真实的 portscan.Scan）。
+	// 「有外部服务端在跑时不迁移/不回滚」这条保护唯一的输入就是端口快照，
+	// 单测里没法真的拉起一组 gateway/gameserver，只能从这个接缝喂。
+	portStatesFn func() []portscan.State
+
+	// migrationSkipped 记录「本次进程内仍有未完成的迁移」。
+	//
+	// 广义覆盖所有迁移没成功的原因：外部服务端独占、备份失败、seed.exe 最终失败。
+	// 它只为一件事存在：任何 start/restart 入口都必须先看它。
+	// 为 true → schema 可能还没升级，必须先跑 prepareServer()；
+	// 为 false → 说明迁移成功过，直接 StartAll() 即可，不重复备份。
+	// 这样既不会让用户在迁移失败后绕过保护直接启动，也不会在正常重启时浪费快照配额。
+	migrationMu      sync.Mutex
+	migrationSkipped bool
+
+	// migrateMu 保证同一时刻只有一个 prepareServer() 在跑。
+	// 冷启动迁移进入 prepareServerLocked 后，HTTP handler / 托盘 goroutine
+	// 的 ensureMigrationReady() 可能并发进来：migrationSkipped 此时还是 false
+	// （prepareServer 还没走到失败分支），没有这把锁它们会直接 StartAll，
+	// 完全绕过正在执行的迁移。
+	migrateMu sync.Mutex
 }
 
 type logger interface {
@@ -134,6 +158,8 @@ func main() {
 	mux.HandleFunc("/api/game/config", a.handleGameConfig)
 	mux.HandleFunc("/api/game/launch", a.handleGameLaunch)
 	mux.HandleFunc("/api/hosts", a.handleHosts)
+	mux.HandleFunc("/api/dataguard", a.handleDataGuard)
+	mux.HandleFunc("POST /api/dataguard/open", a.handleOpenBackupDir)
 	mux.HandleFunc("POST /api/port/kill", a.handlePortKill)
 	mux.HandleFunc("POST /api/update/dismiss", a.handleUpdateDismiss)
 	mux.HandleFunc("/api/open-admin", func(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +167,13 @@ func main() {
 		_ = r
 		w.WriteHeader(http.StatusNoContent)
 	})
+
+	// 自动启动路径必须在 HTTP 请求入口开放前就持有迁移锁。
+	// 否则 a.sup 初始化后到迁移 goroutine 真正开跑之间，/api/start 仍可能
+	// 通过 ensureMigrationReady 的 TryLock 并抢先拉起服务端。
+	if !*noAutostart {
+		a.migrateMu.Lock()
+	}
 
 	ln, err := net.Listen("tcp", *panelAddr)
 	if err != nil {
@@ -174,7 +207,21 @@ func main() {
 	}
 	go a.trackBuildIdentity()
 	if !*noAutostart {
-		go a.startAll()
+		// migrateMu 已在 HTTP Serve 之前取得；goroutine 直接运行持有锁的核心逻辑，
+		// 返回后释放，让后续 ensureMigrationReady 进入正常路径。
+		// StartAll / hosts 切换仍在锁外，不扩大迁移锁的职责范围。
+		go func() {
+			err := func() error {
+				defer a.migrateMu.Unlock()
+				return a.prepareServerLocked()
+			}()
+			if err != nil {
+				a.setRunError(err.Error())
+				a.log.Error(err.Error())
+				return
+			}
+			a.startAllAfterMigration()
+		}()
 	}
 
 	systray.Run(a.onTrayReady, func() {
@@ -191,12 +238,8 @@ func main() {
 	})
 }
 
-func (a *app) startAll() {
-	if err := a.prepareServer(); err != nil {
-		a.setRunError(err.Error())
-		a.log.Error(err.Error())
-		return
-	}
+// startAllAfterMigration 执行迁移完成后的自动启动流程，不持有 migrateMu。
+func (a *app) startAllAfterMigration() {
 	if err := a.sup.StartAll(); err != nil {
 		a.setRunError(err.Error())
 		a.log.Error("进程启动失败: " + err.Error())
@@ -212,22 +255,143 @@ func (a *app) startAll() {
 	}
 }
 
+// prepareServer 是对外入口：自动持有 migrateMu（整个迁移期间的 single-flight），
+// 确保只有一个 goroutine 能跑备份 → seed → 回滚。
+// 其他入口（HTTP handler / 托盘）请用 ensureMigrationReady，它会 TryLock。
 func (a *app) prepareServer() error {
+	a.migrateMu.Lock()
+	defer a.migrateMu.Unlock()
+	return a.prepareServerLocked()
+}
+
+// prepareServerLocked 是迁移核心逻辑，假定调用方已持有 migrateMu。
+// 不要直接调它——用 prepareServer 或 ensureMigrationReady。
+func (a *app) prepareServerLocked() error {
 	if a.sup == nil {
 		return errors.New("监督器未初始化")
 	}
+	// 迁移会改写主库。外部服务端（join.exe / 一键启动服务端.cmd / 上次会话遗留）
+	// 可能正占用着它，此时 seed.exe 的报错多半是「被占用」而不是「库损坏」，
+	// 接着的回滚会拿快照覆盖活库。所以在动手之前先确认独占，确认不了就一次都不跑。
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		a.setMigrationPending(true)
+		msg := migrationBlockedMessage(reason)
+		a.log.Warn(msg)
+		return errors.New(msg)
+	}
+	guard := a.dataGuard()
+	snap, err := a.backupDataBeforeSeed(guard)
+	if err != nil {
+		// 备份失败 → 迁移完全没开始，schema 肯定没升级，标记置 true 让后续 start/restart
+		// 入口能看到，不会带着旧库启动服务端。
+		a.setMigrationPending(true)
+		return err
+	}
 	a.log.Info("正在初始化 rf4ss 数据库（幂等，请稍候）…")
 	out, err := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
+	a.logSeedOutput(out)
+	if err == nil {
+		a.setMigrationPending(false)
+		a.log.Info("rf4ss 数据库初始化完成")
+		return nil
+	}
+
+	// 库镜像被旁路文件污染时（旧版 .db 配新版 -wal，Windows 合并复制造成），
+	// 清理旁路文件后重试一次即可；其他错误直接回滚，不做多余动作。
+	if dataguard.IsCorruptionError(string(out)) && guard != nil {
+		if repaired, repairErr := guard.RepairSidecars(); repairErr == nil && repaired {
+			a.log.Warn("检测到数据库旁路文件污染，已清理并重试迁移")
+			retryOut, retryErr := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
+			a.logSeedOutput(retryOut)
+			if retryErr == nil {
+				a.setMigrationPending(false)
+				a.log.Info("rf4ss 数据库初始化完成（清理旁路文件后恢复）")
+				return nil
+			}
+			err = retryErr
+		}
+	}
+
+	// seed.exe 最终失败（即便回滚也不等于 schema 升级成功）：
+	// 标记置 true，确保后续 start/restart 入口不会带着旧库直接启动。
+	a.setMigrationPending(true)
+	a.rollbackDataAfterSeedFailure(guard, snap, err)
+	return fmt.Errorf("seed.exe 初始化失败: %w", err)
+}
+
+// logSeedOutput 把 seed.exe 的输出逐行转进面板日志。
+func (a *app) logSeedOutput(out []byte) {
 	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			a.log.Info(line)
 		}
 	}
+}
+
+// dataGuard 按 config 里的 sqlite.path 推出 data 目录与主库名。
+// 解析不出来时返回 nil：宁可少一层保护，也不要猜错目录去删文件。
+func (a *app) dataGuard() *dataguard.Guard {
+	path := filepath.Clean(a.cfg.SQLitePath())
+	dir := filepath.Dir(path)
+	guard, err := dataguard.New(dir, filepath.Base(path), filepath.Join(dir, "backups"))
 	if err != nil {
-		return fmt.Errorf("seed.exe 初始化失败: %w", err)
+		a.log.Warn("数据保护未启用: " + err.Error())
+		return nil
 	}
-	a.log.Info("rf4ss 数据库初始化完成")
-	return nil
+	return guard
+}
+
+// backupDataBeforeSeed 在 seed.exe 改写主库之前备份整份 data 目录。
+//
+// 这里**不清理** -wal/-shm：正常重启时 WAL 里可能还有已提交但未合并的玩家
+// 进度，无条件删除会静默丢数据。旁路文件只在迁移确实因库损坏失败后清理。
+//
+// 备份失败时**必须中止迁移**（返回 error，由 prepareServer 直接返回）：
+// 「迁移失败可回滚」是这套保护对用户的承诺，而回滚完全依赖这份快照。
+// 快照没建起来还照常让 seed.exe 改写主库，等于把承诺换成「出事只能听天由命」。
+// 只有在没有主库（首次启动，Prepare 返回 nil 快照）时，才允许不备份继续。
+func (a *app) backupDataBeforeSeed(guard *dataguard.Guard) (*dataguard.Snapshot, error) {
+	if guard == nil {
+		// dataGuard 解析不出目录时已经记过日志；没有主库路径可保护，按原有
+		// 「宁可少一层保护也不猜错目录」的口径继续迁移。
+		return nil, nil
+	}
+	snap, err := guard.Prepare()
+	if err != nil {
+		a.log.Error("备份 data 目录失败，已中止迁移（不会改写现有存档）: " + err.Error())
+		return nil, fmt.Errorf("迁移前备份 data 目录失败，已中止迁移以免无法回滚: %w", err)
+	}
+	if snap == nil {
+		// 首次启动：没有主库，无需备份。
+		return nil, nil
+	}
+	a.log.Info(fmt.Sprintf("data 目录已备份 files=%d bytes=%d dir=%s",
+		snap.Files, snap.Bytes, snap.Dir))
+	return snap, nil
+}
+
+// rollbackDataAfterSeedFailure 在迁移失败后用快照还原 data 目录，
+// 并把可操作的提示写进界面错误与日志，而不是只丢一句 seed 失败。
+//
+// 回滚是「覆盖」操作，前提同样是数据库独占：迁移开始后才会冒出外部服务端的场景
+// （用户在另一个窗口把服务端拉起来了）必须当成「不能回滚」处理——覆盖一个仍被
+// 写入的库，比不回滚坏得多。宁可与用户说清「快照在 snap.Dir，等你确认没人用了
+// 再来恢复」，也不在背后动活库。
+func (a *app) rollbackDataAfterSeedFailure(guard *dataguard.Guard, snap *dataguard.Snapshot, seedErr error) {
+	if guard == nil || snap == nil {
+		a.log.Error("迁移失败且没有可用备份，请手工恢复 data 目录后重试: " + seedErr.Error())
+		return
+	}
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		a.log.Error("迁移失败，但" + reason + "，已跳过自动回滚以免覆盖正在使用的 data 目录；" +
+			"快照仍在 " + snap.Dir + "，确认没有服务端在运行后可手动恢复: " + seedErr.Error())
+		return
+	}
+	if err := guard.Restore(snap); err != nil {
+		a.log.Error(fmt.Sprintf("迁移失败后回滚 data 目录也失败: %v（备份仍在 %s）", err, snap.Dir))
+		return
+	}
+	a.log.Warn(fmt.Sprintf("迁移失败，已把 data 目录回滚到迁移前状态 dir=%s", snap.Dir))
 }
 
 func (a *app) setRunError(message string) {
@@ -293,7 +457,13 @@ func (a *app) onTrayReady() {
 	}()
 	go func() {
 		for range mItemStart.ClickedCh {
-			go func() { _ = a.sup.StartAll() }()
+			go func() {
+				if err := a.ensureMigrationReady(); err != nil {
+					a.log.Error("托盘「启动全部」被迁移门禁挡住: " + err.Error())
+					return
+				}
+				_ = a.sup.StartAll()
+			}()
 		}
 	}()
 	go func() {
@@ -305,7 +475,13 @@ func (a *app) onTrayReady() {
 		for range mItemRestart.ClickedCh {
 			a.sup.StopAll()
 			time.Sleep(500 * time.Millisecond)
-			go func() { _ = a.sup.StartAll() }()
+			go func() {
+				if err := a.ensureMigrationReady(); err != nil {
+					a.log.Error("托盘「重启全部」被迁移门禁挡住: " + err.Error())
+					return
+				}
+				_ = a.sup.StartAll()
+			}()
 		}
 	}()
 	go func() {
@@ -432,6 +608,52 @@ func (a *app) handleOverview(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleDataGuard 只读汇报 data 目录的备份情况与旁路文件残留，供面板第 6 节展示。
+// 只读：不触发备份、不改动任何文件，避免「看一眼状态」变成副作用。
+func (a *app) handleDataGuard(w http.ResponseWriter, r *http.Request) {
+	guard := a.dataGuard()
+	if guard == nil {
+		writeJSON(w, map[string]any{"enabled": false})
+		return
+	}
+	st := guard.Status()
+	snapshots, err := guard.List()
+	if err != nil {
+		writeJSON(w, map[string]any{"enabled": true, "error": err.Error()})
+		return
+	}
+	latest := ""
+	if len(snapshots) > 0 {
+		latest = snapshots[len(snapshots)-1]
+	}
+	writeJSON(w, map[string]any{
+		"enabled":      true,
+		"db_path":      a.cfg.SQLitePath(),
+		"db_exists":    st.DBExists,
+		"backup_root":  st.BackupRoot,
+		"snapshots":    len(snapshots),
+		"latest":       latest,
+		"sidecars":     len(st.Sidecars),
+		"sidecar_list": st.Sidecars,
+	})
+}
+
+// handleOpenBackupDir 在资源管理器里打开备份目录，便于用户手工取回旧存档。
+// 只打开目录，不做任何删除或还原动作。
+func (a *app) handleOpenBackupDir(w http.ResponseWriter, r *http.Request) {
+	guard := a.dataGuard()
+	if guard == nil {
+		httpError(w, "数据保护未启用")
+		return
+	}
+	if err := os.MkdirAll(guard.BackupRoot, 0o755); err != nil {
+		httpError(w, "创建备份目录失败: "+err.Error())
+		return
+	}
+	openBrowser(guard.BackupRoot)
+	writeJSON(w, map[string]any{"opened": guard.BackupRoot})
+}
+
 func (a *app) handleHosts(w http.ResponseWriter, r *http.Request) {
 	path := hostsFilePath()
 	switch r.Method {
@@ -482,8 +704,22 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 		switch action {
 		case "start":
 			if name == "" {
+				// 面板「启动服务器」：有未完成迁移时必须先跑 prepareServer，
+				// 否则用户点了启动按钮仍可能带着旧 schema 启动服务端。
+				// 自动启动已经有 prepareServerLocked，但面板按钮直接走 StartAll()，
+				// 所以这里是另一个独立入口。托盘菜单、命名组件 start 同理。
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
+				}
 				err = a.sup.StartAll()
 			} else {
+				// 命名组件也不能绕过迁移：只启动 admin.exe 但 schema 还没升级，
+				// 随后 gateway/gameserver 起来会撞上旧库同样报错。
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
+				}
 				err = a.sup.StartOne(name)
 			}
 		case "stop":
@@ -502,8 +738,29 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 				a.adoptExternalServers()
 				a.sup.StopAll()
 				time.Sleep(500 * time.Millisecond)
+				// 重启路径在 ensureMigrationReady 之前必须先确认独占——
+				// adoptExternalServers 刚结束完外部进程，Kill 返回只代表指令已下达，
+				// 端口释放有个窗口。migrationIsPending() 已被迁移失败场景置 true，
+				// 此时 ensureMigrationReady → prepareServer → databaseExclusiveReason 仍然
+				// 会挡住正在退出的进程。
+				if a.migrationIsPending() {
+					if reason := a.waitDataExclusive(3 * time.Second); reason != "" {
+						a.setMigrationPending(true)
+						err = errors.New(migrationBlockedMessage(reason))
+						break
+					}
+				}
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
+				}
 				err = a.sup.StartAll()
 			} else {
+				// 命名组件 restart 与 start 同理：schema 没升级时不能重启单个进程。
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
+				}
 				err = a.sup.RestartOne(name)
 			}
 		}
@@ -533,6 +790,11 @@ func (a *app) handleAdminRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.sup == nil {
 		httpError(w, "服务初始化中，请稍候")
+		return
+	}
+	// 管理后台重试也不能绕过迁移：schema 没升级时 admin.exe 起来也连不上库。
+	if err := a.ensureMigrationReady(); err != nil {
+		httpError(w, err.Error())
 		return
 	}
 	if err := a.sup.RestartOne("admin"); err != nil {

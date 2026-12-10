@@ -24,6 +24,15 @@ type Config struct {
 	Gateway  Gateway  `yaml:"gateway"`
 	Admin    Admin    `yaml:"admin"`
 	Game     Game     `yaml:"game"`
+	// SQLite 只读 sqlite.path：launcher 需要知道主库位置才能在做 seed 前
+	// 备份 data 目录并清掉旧版残留的 WAL 旁路文件。launcher 不打开这个库，
+	// 只按文件路径操作，仓库边界（不读 SQLite）不变。
+	SQLite SQLite `yaml:"sqlite"`
+}
+
+// SQLite 是 rf4ss 主库路径声明；其余字段由服务端自己解释。
+type SQLite struct {
+	Path string `yaml:"path"`
 }
 
 type Launcher struct {
@@ -108,6 +117,18 @@ func (c *Config) validate() error {
 		c.Launcher.GameRegion = DefaultGameRegion
 	}
 	return nil
+}
+
+// DefaultSQLitePath 与 rf4ss 的默认值一致：相对工作目录的 data/rf4server.db。
+const DefaultSQLitePath = "data/rf4server.db"
+
+// SQLitePath 返回主库路径；未配置时回落到 rf4ss 的默认值，
+// 这样老 config.yaml 不写 sqlite 段也能被正确保护。
+func (c *Config) SQLitePath() string {
+	if path := strings.TrimSpace(c.SQLite.Path); path != "" {
+		return path
+	}
+	return DefaultSQLitePath
 }
 
 func (c *Config) EffectiveAdminCredentials() (string, string) {

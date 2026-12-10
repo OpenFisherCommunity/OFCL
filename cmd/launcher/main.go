@@ -69,12 +69,13 @@ type app struct {
 	// 单测里没法真的拉起一组 gateway/gameserver，只能从这个接缝喂。
 	portStatesFn func() []portscan.State
 
-	// migrationSkipped 记录「这次冷启动因无法确认数据库独占而跳过了迁移」。
+	// migrationSkipped 记录「本次进程内仍有未完成的迁移」。
 	//
-	// 它只为一件事存在：用户按提示点「接管并重启」后，要知道**该不该补跑迁移**。
-	// 不能无条件在重启路径里调 prepareServer——那会让每次重启都产生一份快照，
-	// 而快照只保留最近 3 份，反复重启就会把升级前那份（用户唯一能回退的依据）
-	// 挤出队列。正常重启沿用原口径：不重复备份、不动 data/。
+	// 广义覆盖所有迁移没成功的原因：外部服务端独占、备份失败、seed.exe 最终失败。
+	// 它只为一件事存在：任何 start/restart 入口都必须先看它。
+	// 为 true → schema 可能还没升级，必须先跑 prepareServer()；
+	// 为 false → 说明迁移成功过，直接 StartAll() 即可，不重复备份。
+	// 这样既不会让用户在迁移失败后绕过保护直接启动，也不会在正常重启时浪费快照配额。
 	migrationMu      sync.Mutex
 	migrationSkipped bool
 }
@@ -238,21 +239,24 @@ func (a *app) prepareServer() error {
 	// 可能正占用着它，此时 seed.exe 的报错多半是「被占用」而不是「库损坏」，
 	// 接着的回滚会拿快照覆盖活库。所以在动手之前先确认独占，确认不了就一次都不跑。
 	if reason := a.databaseExclusiveReason(); reason != "" {
-		a.setMigrationSkipped(true)
+		a.setMigrationPending(true)
 		msg := migrationBlockedMessage(reason)
 		a.log.Warn(msg)
 		return errors.New(msg)
 	}
-	a.setMigrationSkipped(false)
 	guard := a.dataGuard()
 	snap, err := a.backupDataBeforeSeed(guard)
 	if err != nil {
+		// 备份失败 → 迁移完全没开始，schema 肯定没升级，标记置 true 让后续 start/restart
+		// 入口能看到，不会带着旧库启动服务端。
+		a.setMigrationPending(true)
 		return err
 	}
 	a.log.Info("正在初始化 rf4ss 数据库（幂等，请稍候）…")
 	out, err := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
 	a.logSeedOutput(out)
 	if err == nil {
+		a.setMigrationPending(false)
 		a.log.Info("rf4ss 数据库初始化完成")
 		return nil
 	}
@@ -265,6 +269,7 @@ func (a *app) prepareServer() error {
 			retryOut, retryErr := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
 			a.logSeedOutput(retryOut)
 			if retryErr == nil {
+				a.setMigrationPending(false)
 				a.log.Info("rf4ss 数据库初始化完成（清理旁路文件后恢复）")
 				return nil
 			}
@@ -272,6 +277,9 @@ func (a *app) prepareServer() error {
 		}
 	}
 
+	// seed.exe 最终失败（即便回滚也不等于 schema 升级成功）：
+	// 标记置 true，确保后续 start/restart 入口不会带着旧库直接启动。
+	a.setMigrationPending(true)
 	a.rollbackDataAfterSeedFailure(guard, snap, err)
 	return fmt.Errorf("seed.exe 初始化失败: %w", err)
 }
@@ -649,6 +657,16 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 		switch action {
 		case "start":
 			if name == "" {
+				// 面板「启动服务器」：有未完成迁移时必须先跑 prepareServer，
+				// 否则用户点了启动按钮仍可能带着旧 schema 启动服务端，
+				// 完全绕过本 PR 的数据保护。startAll() 里已经有 prepareServer，
+				// 但面板按钮直接走 StartAll()，所以这里是另一个独立入口。
+				if a.migrationIsPending() {
+					if prepErr := a.prepareServer(); prepErr != nil {
+						err = prepErr
+						break
+					}
+				}
 				err = a.sup.StartAll()
 			} else {
 				err = a.sup.StartOne(name)
@@ -669,18 +687,17 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 				a.adoptExternalServers()
 				a.sup.StopAll()
 				time.Sleep(500 * time.Millisecond)
-				// 冷启动时若因外部服务端在跑而跳过了迁移，这里必须补上：接管已结束
-				// 外部进程、数据库此时才真正独占。不补的话服务会带着旧 schema 起来，
-				// 迁移永远等不到第二次机会——而界面上的提示正是让用户点这个按钮来
-				// 解围的，说了就得做到。
+				// 有未完成迁移时补跑。
 				//
-				// 只在「确实被跳过」时补跑，不无条件重跑：每次重启都备份会把升级前
-				// 那份快照挤出保留队列（只留 3 份），反而毁掉用户的回退依据。
-				// 先等被结束的进程真正退出（Kill 返回只代表指令已下达）再判定独占；
-				// 仍不独占就如实报错，不在别人的服务器还活着时改写它的库。
-				if a.takeMigrationSkipped() {
+				// 覆盖的场景不止"外部服务端独占被挡"一种（旧 takeMigrationSkipped
+				// 只管这一种）：备份失败、seed.exe 失败后，migrationPending 都为 true，
+				// 这些情况下普通 restart 也必须先把迁移补上，不能带着旧库直接启动。
+				//
+				// 独占检查在这里还需要再跑一次：adoptExternalServers 刚结束完外部进程，
+				// Kill 返回只代表指令已下达，端口释放有个窗口。仍不独占就如实报错。
+				if a.migrationIsPending() {
 					if reason := a.waitDataExclusive(3 * time.Second); reason != "" {
-						a.setMigrationSkipped(true)
+						a.setMigrationPending(true)
 						err = errors.New(migrationBlockedMessage(reason))
 						break
 					}

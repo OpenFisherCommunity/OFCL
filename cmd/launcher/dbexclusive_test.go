@@ -193,13 +193,137 @@ func TestDatabaseExclusiveWhenIdle(t *testing.T) {
 		return []portscan.State{
 			{Port: 443},
 			{Port: 9341, Occupied: &portscan.Occupant{
-				PID: 900, Name: "nginx.exe", Path: `C:
-ginx
-ginx.exe`,
+				PID: 900, Name: "nginx.exe", Path: `C:\nginx\nginx.exe`,
 			}},
 		}
 	}
 	if reason := a.databaseExclusiveReason(); reason != "" {
 		t.Fatalf("空闲（只有无关程序占端口）时应放行，实得 %q", reason)
+	}
+}
+
+// --- 评审第三轮 P1 回归：面板 start/restart 入口不能绕过迁移 ---
+
+// countSub 统计子串在日志里出现的次数。
+func countSub(lines []string, sub string) int {
+	n := 0
+	for _, line := range lines {
+		if strings.Contains(line, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestBackupFailurePanelStartBlocksLaunch 备份失败后面板「启动服务器」
+// 不得直接启动服务端——必须先再次跑 prepareServer，即便它也会再次因为备份失败返回错误。
+//
+// 事故口径：旧代码 migrationSkipped 只覆盖"外部服务端独占被挡"一种场景，备份失败、
+// seed.exe 失败都不会留下任何标记；actionHandler("start") 不带 name 时直接调 StartAll()，
+// 用户看到备份失败后点面板按钮仍可能带着旧 schema 启动服务端，完全绕过迁移保护。
+func TestBackupFailurePanelStartBlocksLaunch(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 普通文件占住备份根目录 → 备份必然失败。
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, log := guardTestApp(t, dataDir)
+	// 第一步：prepareServer 因备份失败返回错误，migrationPending 应为 true。
+	if err := a.prepareServer(); err == nil {
+		t.Fatal("备份失败时 prepareServer 应返回错误")
+	}
+	if !a.migrationIsPending() {
+		t.Fatal("备份失败后 migrationPending 必须为 true，否则后续 start 入口无法感知")
+	}
+
+	// 第二步：用户点面板「启动服务器」（/api/start，不带 name）。
+	// 旧代码会直接调 StartAll()，现在应该先跑 prepareServer，
+	// 又因备份失败返回错误，StartAll 永远不会被调到。
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/start", nil)
+	a.actionHandler("start")(rr, req)
+
+	// 关键断言：返回的是 500 错误（来自 prepareServer 的备份失败），
+	// 而不是 StartAll 报的"找不到 exe"错误。
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("备份失败后面板 start 应返回错误码，实得 %d body=%s", rr.Code, rr.Body.String())
+	}
+	respBody := rr.Body.String()
+	if !strings.Contains(respBody, "备份") && !strings.Contains(respBody, "迁移前备份") {
+		t.Fatalf("错误应来自备份失败的 prepareServer，实得: %s", respBody)
+	}
+	// 主库仍应原样保留——prepareServer 根本没走到 seed.exe。
+	if body, _ := os.ReadFile(filepath.Join(dataDir, "rf4server.db")); string(body) != "db" {
+		t.Fatalf("主库被改动了: %q", body)
+	}
+	// 备份失败日志应出现两次：第一次 prepareServer + 面板 start 里的第二次 prepareServer。
+	if c := countSub(log.lines, "备份 data 目录失败"); c < 2 {
+		t.Fatalf("面板 start 应再次触发 prepareServer（备份失败），备份失败日志出现次数: %d，日志: %v", c, log.lines)
+	}
+}
+
+// TestSeedFailurePanelRestartRetriesMigration seed.exe 失败后（即便回滚成功），
+// 普通重启也必须先跑 prepareServer 再启动——不能带着旧 schema 直接重启。
+//
+// 事故口径：旧代码 prepareServer 在独占检查通过后就无条件清掉 migrationSkipped，
+// 导致 seed.exe 最终失败 + 回滚后没有任何"迁移未完成"标记；actionHandler("restart")
+// 不带 name 时也只在 takeMigrationSkipped() 为真才补跑，普通重启直接调 StartAll()。
+// 结果：seed.exe 失败（回滚后主库回到旧 schema）→ 用户点重启 → 旧 schema 启动。
+func TestSeedFailurePanelRestartRetriesMigration(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("old-schema"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, log := guardTestApp(t, dataDir)
+
+	// 第一步：prepareServer 完整跑完——备份成功、seed.exe 失败（因为 sup.Dir() 是空的）、
+	// rollback 把主库回滚到 "old-schema"。此时 migrationPending 必须为 true。
+	if err := a.prepareServer(); err == nil {
+		t.Fatal("缺少 seed.exe 时 prepareServer 应返回错误")
+	}
+	if !a.migrationIsPending() {
+		t.Fatal("seed.exe 失败 + 回滚后 migrationPending 必须为 true")
+	}
+
+	// 验证主库确实被回滚到旧状态（回滚后应恢复到 prepareServer 之前的快照）。
+	if body, _ := os.ReadFile(filepath.Join(dataDir, "rf4server.db")); string(body) != "old-schema" {
+		t.Fatalf("回滚后主库应为 old-schema，实得 %q", body)
+	}
+
+	// 第二步：用户点「重启」按钮（/api/restart，不带 name）。
+	// 旧代码会只跑 adopt + StopAll + 直接 StartAll，migrationPending 为 true 时
+	// 现在应该先跑 prepareServer（第二次）再 StartAll。
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/restart", nil)
+	a.actionHandler("restart")(rr, req)
+
+	// prepareServer 第二次又会因 seed.exe 不存在而失败，所以面板返回的应该是
+	// prepareServer 的错误，而不是 StartAll 的错误。
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("seed.exe 失败后面板 restart 应返回错误码，实得 %d body=%s", rr.Code, rr.Body.String())
+	}
+	respBody := rr.Body.String()
+	// 错误信息应来自 prepareServer（包含 "seed" 或 "初始化"），而不是 StartAll 找不到 exe。
+	if !strings.Contains(respBody, "seed") && !strings.Contains(respBody, "初始化") {
+		t.Fatalf("错误应来自 prepareServer 而非 StartAll，实得: %s", respBody)
+	}
+
+	// 最关键的断言："data 目录已备份" 出现了 **两次**（两次 prepareServer），
+	// 证明 restart 路径确实补跑了迁移，不是只调了 StartAll。
+	if c := countSub(log.lines, "data 目录已备份"); c < 2 {
+		t.Fatalf("restart 应补跑 prepareServer（再次备份），备份日志出现次数: %d，日志: %v", c, log.lines)
 	}
 }

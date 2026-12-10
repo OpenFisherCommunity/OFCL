@@ -83,24 +83,24 @@ func (a *app) databaseExclusiveReason() string {
 	return "检测到本发布包的服务端进程仍在运行（" + strings.Join(parts, "、") + "）"
 }
 
-// setMigrationSkipped 记录/清除「这次迁移因无法确认独占被跳过」。
-func (a *app) setMigrationSkipped(v bool) {
+// setMigrationPending 记录/清除「本次进程内仍有未完成的迁移」。
+//
+// 广义覆盖所有"迁移没成功"的原因：外部服务端独占、备份失败、seed.exe 最终失败。
+// 只在 prepareServer() 完全成功返回时清除；任何错误路径都置 true，这样后续
+// start/restart 入口能看到"schema 可能还没升级"，不会绕过迁移直接带着旧库启动。
+func (a *app) setMigrationPending(v bool) {
 	a.migrationMu.Lock()
 	a.migrationSkipped = v
 	a.migrationMu.Unlock()
 }
 
-// takeMigrationSkipped 读取并清除「迁移被跳过」标记。
-//
-// 「读取即清除」是刻意的：用户点一次「接管并重启」只该补跑一次迁移。
-// 若补跑又因独占失败，调用方会重新把它置位，等下一次点击；不置位就说明迁移
-// 已经跑过（或本来就不需要），后续普通重启不该再动 data/。
-func (a *app) takeMigrationSkipped() bool {
+// migrationIsPending 读取「迁移未完成」标记（只读，不清除）。
+// 所有 start/restart 路径在调 StartAll 之前都先看它：
+// 为 true → 先跑 prepareServer；为 false → 说明 schema 已是最新，直接启动。
+func (a *app) migrationIsPending() bool {
 	a.migrationMu.Lock()
 	defer a.migrationMu.Unlock()
-	skipped := a.migrationSkipped
-	a.migrationSkipped = false
-	return skipped
+	return a.migrationSkipped
 }
 
 // waitDataExclusive 在刚结束外部服务端之后等一小会儿再判定独占。

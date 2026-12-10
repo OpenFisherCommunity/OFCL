@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeFakeServer 在目录里生成服务端组件的占位文件（不是可执行程序，
@@ -458,4 +459,41 @@ func TestSeedFailedBlocksComponentStart(t *testing.T) {
 
 	// 变异验证：去掉 startManagedDaemon 的 seedState 检查，StartComponent 会返回
 	// "找不到 admin.exe"（因为 supervisor 目录里没有真 exe）——不是 seed 相关错误。
+}
+
+// TestHasLiveComponentsLockedKeepsStateLock 证明活库检查在刷新外部进程时
+// 仍持有 m.mu。旧实现会临时 Unlock，两个 RunSeed/EnsureStarted 可在该窗口
+// 同时通过 starting/seedState 检查并各自跑一次 seed。
+func TestHasLiveComponentsLockedKeepsStateLock(t *testing.T) {
+	m := &serverManager{extPIDs: map[string]int{}}
+
+	m.mu.Lock()
+	m.extMu.Lock() // 卡住 RefreshExternalProcesses 的 extMu.Lock。
+
+	result := make(chan bool, 1)
+	go func() {
+		result <- m.hasLiveComponentsLocked()
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	acquired := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		m.mu.Lock()
+		close(acquired)
+		<-release
+		m.mu.Unlock()
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("hasLiveComponentsLocked 在刷新外部进程时释放了 m.mu")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	m.extMu.Unlock()
+	<-result
+	m.mu.Unlock()
+	<-acquired
+	close(release)
 }

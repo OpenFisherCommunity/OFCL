@@ -586,9 +586,8 @@ func (m *serverManager) hasLiveComponentsLocked() bool {
 			}
 		}
 	}
-	// 外部进程检查：需要 extMu，先释放 m.mu 的范围。
-	m.mu.Unlock()
-	defer m.mu.Lock()
+	// RefreshExternalProcesses 只使用独立的 extMu，不需要释放 m.mu。
+	// 释放主状态锁会制造 TOCTOU：两个调用可同时通过检查并各自执行 seed。
 	m.RefreshExternalProcesses()
 	// 任一核心组件（gateway / gameserver / admin）在外部 PID 表里就算活跃。
 	for _, exe := range []string{"gateway.exe", "gameserver.exe", "admin.exe"} {
@@ -615,12 +614,6 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 		m.mu.Unlock()
 		return false, "服务器正在启动中，请稍候"
 	}
-	// 运行中保护：EnsureStarted 在 seed 失败后用户再次调用时也可能撞上活库——
-	// 旧会话/launcher 拉起的服务端进程可能还在跑，此时再跑 seed 等于在活库上迁移。
-	if m.hasLiveComponentsLocked() {
-		m.mu.Unlock()
-		return false, "检测到已有服务端进程在运行，请先停止所有服务端再重新启动"
-	}
 	if m.sup != nil && m.sup.AllRunning() {
 		m.mu.Unlock()
 		m.ensureLauncherAttached()
@@ -641,6 +634,12 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 		m.mu.Unlock()
 		return false, "服务器正在启动中，请稍候"
 	}
+	if m.sup != nil && m.sup.AllRunning() {
+		m.mu.Unlock()
+		m.ensureLauncherAttached()
+		return true, ""
+	}
+	// 只有仍需执行 seed 时，部分运行或外部占用的服务端才应被拒绝。
 	if m.hasLiveComponentsLocked() {
 		m.mu.Unlock()
 		return false, "检测到已有服务端进程在运行，请先停止所有服务端再重新启动"

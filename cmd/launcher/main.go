@@ -80,7 +80,7 @@ type app struct {
 	migrationSkipped bool
 
 	// migrateMu 保证同一时刻只有一个 prepareServer() 在跑。
-	// 冷启动 go a.startAll() 进入 prepareServer 后，HTTP handler / 托盘 goroutine
+	// 冷启动迁移进入 prepareServerLocked 后，HTTP handler / 托盘 goroutine
 	// 的 ensureMigrationReady() 可能并发进来：migrationSkipped 此时还是 false
 	// （prepareServer 还没走到失败分支），没有这把锁它们会直接 StartAll，
 	// 完全绕过正在执行的迁移。
@@ -168,6 +168,13 @@ func main() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	// 自动启动路径必须在 HTTP 请求入口开放前就持有迁移锁。
+	// 否则 a.sup 初始化后到迁移 goroutine 真正开跑之间，/api/start 仍可能
+	// 通过 ensureMigrationReady 的 TryLock 并抢先拉起服务端。
+	if !*noAutostart {
+		a.migrateMu.Lock()
+	}
+
 	ln, err := net.Listen("tcp", *panelAddr)
 	if err != nil {
 		showFatal("控制面板监听失败", err)
@@ -200,39 +207,20 @@ func main() {
 	}
 	go a.trackBuildIdentity()
 	if !*noAutostart {
-		// 消除「HTTP/托盘入口早于冷启动 goroutine 持锁」窗口：
-		// migrateMu 必须在进程启动时就被持有，否则以下真实顺序会让服务端与迁移并发：
-		//
-		//   1. main() line 177 启动 HTTP Serve（监听已就绪）
-		//   2. main() line 203 go a.startAll() 只是排了个 goroutine，还没跑到 Lock
-		//   3. 并发请求进来 → ensureMigrationReady() TryLock 成功（没人持锁）
-		//      → migrationIsPending=false → 直接放行 StartAll()
-		//   4. startAll goroutine 这时才进 prepareServer()，开始备份和 seed
-		//
-		// 修法：在启动 goroutine 之前先同步 Lock；goroutine 内直接调
-		// prepareServerLocked（假定调用方持锁），返回后 Unlock，之后 StartAll 跑在锁外。
-		// migrateMu 只保护迁移本身，不延长到 StartAll/hosts 切换。
-		a.migrateMu.Lock()
+		// migrateMu 已在 HTTP Serve 之前取得；goroutine 直接运行持有锁的核心逻辑，
+		// 返回后释放，让后续 ensureMigrationReady 进入正常路径。
+		// StartAll / hosts 切换仍在锁外，不扩大迁移锁的职责范围。
 		go func() {
-			defer a.migrateMu.Unlock()
-			if err := a.prepareServerLocked(); err != nil {
+			err := func() error {
+				defer a.migrateMu.Unlock()
+				return a.prepareServerLocked()
+			}()
+			if err != nil {
 				a.setRunError(err.Error())
 				a.log.Error(err.Error())
 				return
 			}
-			if err := a.sup.StartAll(); err != nil {
-				a.setRunError(err.Error())
-				a.log.Error("进程启动失败: " + err.Error())
-				return
-			}
-			a.setRunError("")
-			if a.cfg.Launcher.HostsSwitch {
-				if err := hostsSetLocal(hostsFilePath(), a.cfg.LoginDomains()); err != nil {
-					a.log.Warn("hosts 自动切换失败（请以管理员身份运行 launcher）: " + err.Error())
-				} else {
-					a.log.Info("hosts 已指向本地服，launcher 退出时自动还原")
-				}
-			}
+			a.startAllAfterMigration()
 		}()
 	}
 
@@ -250,12 +238,8 @@ func main() {
 	})
 }
 
-func (a *app) startAll() {
-	if err := a.prepareServer(); err != nil {
-		a.setRunError(err.Error())
-		a.log.Error(err.Error())
-		return
-	}
+// startAllAfterMigration 执行迁移完成后的自动启动流程，不持有 migrateMu。
+func (a *app) startAllAfterMigration() {
 	if err := a.sup.StartAll(); err != nil {
 		a.setRunError(err.Error())
 		a.log.Error("进程启动失败: " + err.Error())
@@ -272,7 +256,7 @@ func (a *app) startAll() {
 }
 
 // prepareServer 是对外入口：自动持有 migrateMu（整个迁移期间的 single-flight），
-// 确保只有一个 goroutine 能跑备份 → seed → 回滚。调用方是 startAll()。
+// 确保只有一个 goroutine 能跑备份 → seed → 回滚。
 // 其他入口（HTTP handler / 托盘）请用 ensureMigrationReady，它会 TryLock。
 func (a *app) prepareServer() error {
 	a.migrateMu.Lock()
@@ -722,7 +706,7 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 			if name == "" {
 				// 面板「启动服务器」：有未完成迁移时必须先跑 prepareServer，
 				// 否则用户点了启动按钮仍可能带着旧 schema 启动服务端。
-				// startAll() 里已经有 prepareServer，但面板按钮直接走 StartAll()，
+				// 自动启动已经有 prepareServerLocked，但面板按钮直接走 StartAll()，
 				// 所以这里是另一个独立入口。托盘菜单、命名组件 start 同理。
 				if prepErr := a.ensureMigrationReady(); prepErr != nil {
 					err = prepErr

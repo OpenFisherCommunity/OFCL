@@ -1040,14 +1040,30 @@ type launchRequest struct {
 	SessionBase      config
 	SessionFallback  config
 	Session          launcherSession
+	IsClosed         func() bool
 	EnsureLoginProxy func(plan connectionPlan, port int, certPath string) error
+	OnGameStarted    func(pid int)
 	OnGameExit       func(pid int, err error)
+}
+
+const launchCanceledMessage = "启动器正在关闭，已取消启动"
+
+func launchCanceled(req launchRequest) bool {
+	return req.IsClosed != nil && req.IsClosed()
+}
+
+func canceledGameLaunch(res startTaskResult) startTaskResult {
+	res.Err = launchCanceledMessage
+	return res
 }
 
 // executeGameLaunch 在后台完成配置收集、证书与 hosts 准备、登录代理、Session.dat 写入及启动游戏，
 // 期间不关闭启动器窗口，以便本地服务端与登录代理持续运行直到玩家手动关闭启动器。
 func executeGameLaunch(req launchRequest) startTaskResult {
 	res := startTaskResult{Field: targetNone}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 	cfg, field, err := collectConfigFrom(req.Base, req.ServerDirty, req.ServerLocked, req.ServerText, req.AccountText, req.GameText, true)
 	if err != nil {
 		res.Err, res.Field = err.Error(), field
@@ -1058,6 +1074,9 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
 		return res
 	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 	cfg.Cert, cfg.certPEM, cfg.certFromLocal = sessionCfg.Cert, sessionCfg.certPEM, false
 	cfg.Region = sessionCfg.Region
 	if err := saveConfig(req.ConfigPath, cfg); err != nil {
@@ -1065,6 +1084,9 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		return res
 	}
 	res.Config = cfg
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 
 	host, port := cfg.Host, cfg.Port
 	logf("服务器: %s:%d", host, port)
@@ -1083,6 +1105,12 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 	if !isGameExe(game) {
 		logf("游戏可执行文件无效: %q", game)
 		res.Err, res.Field = "没有找到 rf4_x64.exe，请确认游戏已安装。", targetGame
+		return res
+	}
+	alreadyRunning := gameRunning()
+	if alreadyRunning {
+		logf("检测到游戏已经在运行，取消重复启动")
+		res.Err = "游戏已经在运行，请先退出当前游戏后再启动"
 		return res
 	}
 
@@ -1143,6 +1171,9 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 			State: "ok",
 		})
 	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 
 	// 第三方登录器会把 GameAssembly.dll 换成需要其本地服务的补丁版，
 	// 直接启动会导致登录「游戏服务器未响应」，这里先还原原始客户端。
@@ -1190,6 +1221,9 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 	} else {
 		logf("没有模组清单，跳过模组部署")
 	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 
 	if req.EnsureLoginProxy != nil {
 		started = time.Now()
@@ -1202,11 +1236,17 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 			logf("登录代理已就绪 127.0.0.1:443 → %s:%d（用时 %dms）", plan.ProxyHost, port, time.Since(started).Milliseconds())
 		}
 	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 
 	if err := sessionMatches(req.Session, cfg, cfg.Account, time.Now()); err != nil {
 		logf("启动前登录会话校验失败: %v", err)
 		res.Err, res.Field, res.InvalidSession = err.Error()+"，请重新登录", targetPassword, true
 		return res
+	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
 	}
 	if err := writeGameSession(cfg.Region, req.Session, time.Now()); err != nil {
 		logf("写入游戏登录会话失败: %v", err)
@@ -1214,9 +1254,11 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		return res
 	}
 	logf("游戏免登录会话已写入")
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 
-	alreadyRunning := gameRunning()
-	logf("启动前游戏运行状态: already_running=%v", alreadyRunning)
+	logf("启动前游戏运行状态: already_running=false")
 	started = time.Now()
 	logf("启动游戏: %s -region %s", game, cfg.Region)
 	cmd, err := launchGame(game, cfg.Region)
@@ -1238,6 +1280,17 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 	switch {
 	case exited && handoff:
 		logf("原游戏进程 pid=%d 已由新进程接管运行（exit=%d）", pid, exitCode)
+		if req.OnGameStarted != nil {
+			req.OnGameStarted(pid)
+		}
+		go func() {
+			for gameRunning() {
+				time.Sleep(time.Second)
+			}
+			if req.OnGameExit != nil {
+				req.OnGameExit(pid, nil)
+			}
+		}()
 		res.Launched = true
 		res.GamePID = pid
 		return res
@@ -1250,6 +1303,9 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		return res
 	default:
 		logf("游戏进程运行正常（pid=%d，3 秒内未退出）", pid)
+		if req.OnGameStarted != nil {
+			req.OnGameStarted(pid)
+		}
 		go func() {
 			waitErr := <-waitCh
 			logf("游戏进程已退出 pid=%d: %v（启动器保持运行，本地服务端继续运行）", pid, waitErr)

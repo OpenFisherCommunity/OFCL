@@ -1229,7 +1229,8 @@ type joinDialog struct {
 	creditAvatarPending  []creditAvatarPayload
 	topStatusActualW     float32
 
-	closed atomic.Bool
+	closed     atomic.Bool
+	gameActive atomic.Bool
 
 	proxyMu          sync.Mutex
 	loginProxy       *localProxy
@@ -2220,7 +2221,7 @@ func sessionConfigFrom(base, fallback, cfg config) config {
 //   - 会话已失效（密码被改 / 账号被停用 / token 被吊销）：**不可点**。
 //     这时必须明确报错让用户重新认证，不能把点击变成一次静默的重试。
 func (d *joinDialog) canStart() bool {
-	if d.busy() || strings.TrimSpace(d.fields[targetGame].value()) == "" {
+	if d.busy() || d.gameActive.Load() || strings.TrimSpace(d.fields[targetGame].value()) == "" {
 		return false
 	}
 	if d.authRevoked {
@@ -2249,6 +2250,8 @@ func (d *joinDialog) startButtonLabel() string {
 	switch {
 	case d.starting:
 		return "正在校验…"
+	case d.gameActive.Load():
+		return "游戏运行中"
 	case d.loginBusy && d.autoStartAfterLogin:
 		return "正在登录并启动…"
 	case d.authRevoked:
@@ -3094,6 +3097,9 @@ func (d *joinDialog) loginAction() {
 	targetIsLocal := isLoopbackHost(cfg.Host)
 	serverMgr := d.server
 	go func() {
+		if d.isClosed() {
+			return
+		}
 		started := time.Now()
 		result := loginTaskResult{
 			Resolved:  runtimeConfig{Config: cfg, Path: path, Sources: sources},
@@ -3113,8 +3119,14 @@ func (d *joinDialog) loginAction() {
 				logf("服务器启动前置未就绪，继续尝试登录: %s", reason)
 			}
 		}
+		if d.isClosed() {
+			return
+		}
 		resolved, resolveErr := newRuntimeResolver().resolve(input, overrides, true)
 		result = completeLoginAttempt(result, cfg, account, password, resolved, resolveErr, loginToGateway, verifyJoinSession)
+		if d.isClosed() {
+			return
+		}
 		if result.Err != "" && targetIsLocal && serverMgr != nil {
 			if avail, _ := serverMgr.Available(); !avail {
 				low := strings.ToLower(result.Err)
@@ -3241,6 +3253,7 @@ func (d *joinDialog) destroyWindow() {
 // requestManualClose 只在玩家主动点击关闭按钮或触发系统关闭（WM_CLOSE）时调用。
 func (d *joinDialog) requestManualClose(source string) {
 	logfAsync("玩家手动关闭启动器（来源=%s）", source)
+	d.closed.Store(true)
 	if d.saveTimer {
 		procKillTimer.Call(d.hwnd, idtimerSave)
 		d.saveTimer = false
@@ -3324,6 +3337,10 @@ func (d *joinDialog) startAction() {
 	if d.browsing || d.starting {
 		return
 	}
+	if d.gameActive.Load() {
+		d.setError("游戏已经在运行，请先退出当前游戏后再启动", targetNone)
+		return
+	}
 	logfAsync("点击「启动游戏加入服务器」")
 	if d.authRevoked {
 		// 吊销后主按钮是灰的，鼠标点不到；但密码框回车会直接走到这里。
@@ -3374,8 +3391,13 @@ func (d *joinDialog) startAction() {
 		SessionBase:      d.result.Config,
 		SessionFallback:  d.base,
 		Session:          *d.session,
+		IsClosed:         d.isClosed,
 		EnsureLoginProxy: d.ensureLoginProxy,
+		OnGameStarted: func(int) {
+			d.gameActive.Store(true)
+		},
 		OnGameExit: func(pid int, waitErr error) {
+			d.gameActive.Store(false)
 			if serverMgr != nil {
 				serverMgr.RefreshExternalProcesses()
 			}
@@ -3416,14 +3438,19 @@ func (d *joinDialog) finishStart() {
 	res := d.startResult
 	d.startResult = nil
 	d.taskMu.Unlock()
-	d.refreshStartReady()
 	if res == nil {
+		d.refreshStartReady()
+		return
+	}
+	if d.isClosed() {
 		return
 	}
 	if res.InvalidSession {
 		d.invalidateLogin()
 	}
 	if res.Err != "" {
+		d.gameActive.Store(false)
+		d.refreshStartReady()
 		logfAsync("启动游戏失败: %s", res.Err)
 		d.setError(res.Err, res.Field)
 		if res.PopupErr != "" && d.hwnd != 0 {
@@ -3435,6 +3462,7 @@ func (d *joinDialog) finishStart() {
 	if res.Config.GamePath != "" {
 		d.base.GamePath = res.Config.GamePath
 	}
+	d.refreshStartReady()
 	if res.RepairedNotice != "" && d.hwnd != 0 {
 		messageBox(res.RepairedNotice, appTitle, mbOK|mbIconInfo)
 	}
@@ -3992,6 +4020,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 
 	case wmAppStatusTick:
 		d.statusBusy = false
+		d.refreshStartReady()
 		procInvalidateRect.Call(d.hwnd, 0, 0)
 		return 0
 

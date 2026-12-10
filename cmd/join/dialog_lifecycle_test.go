@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFinishStartKeepsDialogOpenAndServerAlive(t *testing.T) {
@@ -28,6 +29,7 @@ func TestFinishStartKeepsDialogOpenAndServerAlive(t *testing.T) {
 	d.server = newServerManager(binDir, cfgPath)
 	d.destroyFn = func(uintptr) { destroyCalled = true }
 	d.starting = true
+	d.gameActive.Store(true)
 	launchedCfg := d.base
 	launchedCfg.GamePath = `C:\Games\RF4\rf4_x64.exe`
 	d.startResult = &startTaskResult{
@@ -54,8 +56,13 @@ func TestFinishStartKeepsDialogOpenAndServerAlive(t *testing.T) {
 	if d.server == nil {
 		t.Fatal("启动游戏后不应释放 serverManager")
 	}
+	if d.canStart() {
+		t.Fatal("游戏运行期间不应允许重复启动")
+	}
+	d.gameActive.Store(false)
+	d.refreshStartReady()
 	if !d.canStart() {
-		t.Fatal("游戏退出后应允许再次点击启动游戏")
+		t.Fatal("游戏退出后应恢复启动按钮")
 	}
 }
 
@@ -99,6 +106,71 @@ func TestEscapeOnLaunchTabDoesNotCloseDialogAndManualCloseDoes(t *testing.T) {
 	d.requestManualClose("close_button")
 	if destroyCount != 1 {
 		t.Fatalf("玩家手动关闭应触发销毁窗口: destroyCount=%d", destroyCount)
+	}
+	if !d.isClosed() {
+		t.Fatal("手动关闭应在销毁窗口前进入关闭状态")
+	}
+}
+
+func TestStartActionRejectsActiveGame(t *testing.T) {
+	d := newDialogStateForTest(t)
+	d.gameActive.Store(true)
+	launchCalled := false
+	d.launchFn = func(launchRequest) startTaskResult {
+		launchCalled = true
+		return startTaskResult{}
+	}
+
+	d.startAction()
+
+	if launchCalled {
+		t.Fatal("游戏运行期间不应再次执行启动流程")
+	}
+	if !strings.Contains(d.errText, "已经在运行") {
+		t.Fatalf("重复启动应给出明确提示: %q", d.errText)
+	}
+}
+
+func TestExecuteGameLaunchStopsWhenLauncherClosing(t *testing.T) {
+	res := executeGameLaunch(launchRequest{
+		IsClosed: func() bool { return true },
+	})
+	if res.Err != launchCanceledMessage {
+		t.Fatalf("关闭中的启动请求应被取消: %q", res.Err)
+	}
+}
+
+func TestStartActionPassesLauncherClosingSignal(t *testing.T) {
+	d := newDialogStateForTest(t)
+	d.path = filepath.Join(t.TempDir(), "join.json")
+	d.destroyFn = func(uintptr) {}
+	requestCh := make(chan launchRequest, 1)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	d.launchFn = func(req launchRequest) startTaskResult {
+		requestCh <- req
+		<-release
+		close(done)
+		return startTaskResult{}
+	}
+
+	d.startAction()
+	var req launchRequest
+	select {
+	case req = <-requestCh:
+	case <-time.After(time.Second):
+		t.Fatal("启动流程未开始")
+	}
+	d.requestManualClose("test")
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("启动流程未结束")
+	}
+
+	if req.IsClosed == nil || !req.IsClosed() {
+		t.Fatal("启动请求应能观察启动器关闭状态")
 	}
 }
 

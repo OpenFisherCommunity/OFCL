@@ -2185,4 +2185,16 @@ var catalog = map[string]translation{
 		Fr: "Le jeu s’est fermé immédiatement après le lancement. Consultez la fenêtre d’erreur puis réessayez.",
 		Ru: "Игра завершилась сразу после запуска. Проверьте окно ошибки и повторите попытку.",
 	},
+	"游戏运行中": {
+		En: "Game running",
+		Ja: "ゲーム実行中",
+		Fr: "Jeu en cours",
+		Ru: "Игра запущена",
+	},
+	"游戏已经在运行，请先退出当前游戏后再启动": {
+		En: "The game is already running. Exit the current game before starting it again.",
+		Ja: "ゲームはすでに実行中です。現在のゲームを終了してから再起動してください。",
+		Fr: "Le jeu est déjà en cours. Quittez la partie actuelle avant de le relancer.",
+		Ru: "Игра уже запущена. Закройте текущую игру перед повторным запуском.",
+	},
 }

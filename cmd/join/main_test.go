@@ -475,7 +475,13 @@ func TestDialogCanStartRequiresMatchingSession(t *testing.T) {
 		want   bool
 	}{
 		{name: "有效缓存", want: true},
-		{name: "尚未登录", mutate: func(d *joinDialog) { d.session = nil }},
+		// 「从未登录」现在可点：点一下会先登录、成功后再自动启动。
+		{name: "尚未登录但账号密码齐全", mutate: func(d *joinDialog) { d.session = nil }, want: true},
+		{name: "尚未登录且密码为空", mutate: func(d *joinDialog) {
+			d.session = nil
+			d.fields[targetPassword] = newSecretInputField("", 256)
+		}},
+		{name: "会话已失效", mutate: func(d *joinDialog) { d.session = nil; d.authRevoked = true }},
 		{name: "登录中", mutate: func(d *joinDialog) { d.loginBusy = true }},
 		{name: "还原中", mutate: func(d *joinDialog) { d.restoring = true }},
 		{name: "缺少游戏目录", mutate: func(d *joinDialog) { d.fields[targetGame] = newInputField("", 260) }},
@@ -599,7 +605,9 @@ func TestDialogInitResultLoadsCachedSession(t *testing.T) {
 	}
 }
 
-func TestDialogLoginSuccessRequiresManualStart(t *testing.T) {
+// TestDialogLoginSuccessKeepsSessionReady 登录成功后会话就绪、密码清空，
+// 且不再提示「请主动点击启动」——登录已与启动合并为一次点击。
+func TestDialogLoginSuccessKeepsSessionReady(t *testing.T) {
 	d := newDialogStateForTest(t)
 	session := *d.session
 	d.session, d.cached = nil, nil
@@ -609,15 +617,64 @@ func TestDialogLoginSuccessRequiresManualStart(t *testing.T) {
 	}
 	d.finishLogin()
 	if d.ok {
-		t.Fatal("登录成功不应自动关闭窗口或启动游戏")
+		t.Fatal("登录成功本身不应关闭窗口")
 	}
 	if d.session == nil || !d.canStart() {
-		t.Fatal("登录成功后应允许玩家主动点击启动")
+		t.Fatal("登录成功后应立即允许启动")
 	}
 	if d.fields[targetPassword].value() != "" || !d.fields[targetPassword].secret {
 		t.Fatal("登录成功后应清空密码并保留遮罩属性")
 	}
-	if !strings.Contains(d.infoText, "主动点击") {
-		t.Fatalf("成功提示未说明需主动启动: %q", d.infoText)
+	if strings.Contains(d.infoText, "主动点击") {
+		t.Fatalf("登录与启动已合并，不应再提示需主动点击启动: %q", d.infoText)
+	}
+	if d.autoStartAfterLogin {
+		t.Fatal("非启动触发的登录不应残留自动启动标记")
+	}
+}
+
+// TestDialogLoginSuccessAutoStartsWhenTriggeredByStart 由主按钮发起的登录：
+// 登录成功后必须自动继续启动，而不是等用户再点一次。
+//
+// 断言口径：必须真的进入启动流程（d.starting == true），且没有报错。
+// 原来的写法是 `if !d.starting && d.errText != "" { fail }`——那是个恒真式：
+// starting=false 且 errText=="" 时直接通过，等于「既没启动、也没报错」这种
+// 真正的失败会被判成功。评审指出后改为直接断言两个状态，不再依赖否定组合。
+func TestDialogLoginSuccessAutoStartsWhenTriggeredByStart(t *testing.T) {
+	d := newDialogStateForTest(t)
+	session := *d.session
+	d.session, d.cached = nil, nil
+	d.autoStartAfterLogin = true
+	d.loginResult = &loginTaskResult{
+		Resolved: runtimeConfig{Config: d.base},
+		Session:  session,
+	}
+	d.finishLogin()
+	if d.autoStartAfterLogin {
+		t.Fatal("自动启动标记应在完成一次后清除")
+	}
+	if d.errText != "" {
+		t.Fatalf("登录成功后自动启动不应报错: %q", d.errText)
+	}
+	if !d.starting {
+		t.Fatal("登录成功后必须进入启动流程（starting=true），否则用户还是得再点一次")
+	}
+	// 收尾：startAction 起了后台 goroutine 并发 post 消息，测试环境没有窗口，
+	// 这里把状态复位，避免影响同包其它用例读到半启动状态。
+	d.starting = false
+	d.taskMu.Lock()
+	d.startResult = nil
+	d.taskMu.Unlock()
+}
+
+// TestDialogStartWithoutLoginTriggersLogin 未登录直接点主按钮：应发起登录并
+// 标记自动启动，而不是报「请先登录服务器」。
+func TestDialogStartWithoutLoginTriggersLogin(t *testing.T) {
+	d := newDialogStateForTest(t)
+	d.session, d.cached = nil, nil
+	d.startAction()
+	if !d.autoStartAfterLogin && !d.loginBusy {
+		t.Fatalf("未登录点启动应发起登录（autoStart=%v loginBusy=%v err=%q）",
+			d.autoStartAfterLogin, d.loginBusy, d.errText)
 	}
 }

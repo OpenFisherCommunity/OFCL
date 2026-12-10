@@ -422,7 +422,13 @@ func (a *app) onTrayReady() {
 	}()
 	go func() {
 		for range mItemStart.ClickedCh {
-			go func() { _ = a.sup.StartAll() }()
+			go func() {
+				if err := a.ensureMigrationReady(); err != nil {
+					a.log.Error("托盘「启动全部」被迁移门禁挡住: " + err.Error())
+					return
+				}
+				_ = a.sup.StartAll()
+			}()
 		}
 	}()
 	go func() {
@@ -434,7 +440,13 @@ func (a *app) onTrayReady() {
 		for range mItemRestart.ClickedCh {
 			a.sup.StopAll()
 			time.Sleep(500 * time.Millisecond)
-			go func() { _ = a.sup.StartAll() }()
+			go func() {
+				if err := a.ensureMigrationReady(); err != nil {
+					a.log.Error("托盘「重启全部」被迁移门禁挡住: " + err.Error())
+					return
+				}
+				_ = a.sup.StartAll()
+			}()
 		}
 	}()
 	go func() {
@@ -658,17 +670,21 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 		case "start":
 			if name == "" {
 				// 面板「启动服务器」：有未完成迁移时必须先跑 prepareServer，
-				// 否则用户点了启动按钮仍可能带着旧 schema 启动服务端，
-				// 完全绕过本 PR 的数据保护。startAll() 里已经有 prepareServer，
-				// 但面板按钮直接走 StartAll()，所以这里是另一个独立入口。
-				if a.migrationIsPending() {
-					if prepErr := a.prepareServer(); prepErr != nil {
-						err = prepErr
-						break
-					}
+				// 否则用户点了启动按钮仍可能带着旧 schema 启动服务端。
+				// startAll() 里已经有 prepareServer，但面板按钮直接走 StartAll()，
+				// 所以这里是另一个独立入口。托盘菜单、命名组件 start 同理。
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
 				}
 				err = a.sup.StartAll()
 			} else {
+				// 命名组件也不能绕过迁移：只启动 admin.exe 但 schema 还没升级，
+				// 随后 gateway/gameserver 起来会撞上旧库同样报错。
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
+				}
 				err = a.sup.StartOne(name)
 			}
 		case "stop":
@@ -687,27 +703,29 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 				a.adoptExternalServers()
 				a.sup.StopAll()
 				time.Sleep(500 * time.Millisecond)
-				// 有未完成迁移时补跑。
-				//
-				// 覆盖的场景不止"外部服务端独占被挡"一种（旧 takeMigrationSkipped
-				// 只管这一种）：备份失败、seed.exe 失败后，migrationPending 都为 true，
-				// 这些情况下普通 restart 也必须先把迁移补上，不能带着旧库直接启动。
-				//
-				// 独占检查在这里还需要再跑一次：adoptExternalServers 刚结束完外部进程，
-				// Kill 返回只代表指令已下达，端口释放有个窗口。仍不独占就如实报错。
+				// 重启路径在 ensureMigrationReady 之前必须先确认独占——
+				// adoptExternalServers 刚结束完外部进程，Kill 返回只代表指令已下达，
+				// 端口释放有个窗口。migrationIsPending() 已被迁移失败场景置 true，
+				// 此时 ensureMigrationReady → prepareServer → databaseExclusiveReason 仍然
+				// 会挡住正在退出的进程。
 				if a.migrationIsPending() {
 					if reason := a.waitDataExclusive(3 * time.Second); reason != "" {
 						a.setMigrationPending(true)
 						err = errors.New(migrationBlockedMessage(reason))
 						break
 					}
-					if prepErr := a.prepareServer(); prepErr != nil {
-						err = prepErr
-						break
-					}
+				}
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
 				}
 				err = a.sup.StartAll()
 			} else {
+				// 命名组件 restart 与 start 同理：schema 没升级时不能重启单个进程。
+				if prepErr := a.ensureMigrationReady(); prepErr != nil {
+					err = prepErr
+					break
+				}
 				err = a.sup.RestartOne(name)
 			}
 		}

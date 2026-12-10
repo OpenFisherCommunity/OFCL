@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/OpenFisherCommunity/OFCL/internal/portscan"
 )
@@ -325,5 +326,154 @@ func TestSeedFailurePanelRestartRetriesMigration(t *testing.T) {
 	// 证明 restart 路径确实补跑了迁移，不是只调了 StartAll。
 	if c := countSub(log.lines, "data 目录已备份"); c < 2 {
 		t.Fatalf("restart 应补跑 prepareServer（再次备份），备份日志出现次数: %d，日志: %v", c, log.lines)
+	}
+}
+
+// --- 评审第四轮 P1 回归：命名组件 start/restart 与托盘菜单也不能绕过迁移 pending ---
+
+// TestNamedComponentStartBlockedWhenMigrationPending 命名组件 StartOne 路径
+// 在 migrationPending=true 时必须先过迁移门禁，不能直接启动 admin.exe。
+func TestNamedComponentStartBlockedWhenMigrationPending(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, _ := guardTestApp(t, dataDir)
+	// 第一次 prepareServer 因备份失败返回错误 → migrationPending=true。
+	if err := a.prepareServer(); err == nil {
+		t.Fatal("备份失败时 prepareServer 应返回错误")
+	}
+	if !a.migrationIsPending() {
+		t.Fatal("备份失败后 migrationPending 必须为 true")
+	}
+
+	// 用户在面板组件表点 admin.exe 的「启动」按钮（?name=admin）。
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/start?name=admin", nil)
+	a.actionHandler("start")(rr, req)
+
+	// 必须返回迁移错误，StartOne 不会被调到。
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("命名组件 start 应返回错误码，实得 %d body=%s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "备份") && !strings.Contains(body, "迁移") {
+		t.Fatalf("错误应来自迁移门禁，实得: %s", body)
+	}
+}
+
+// TestNamedComponentRestartBlockedWhenMigrationPending 命名组件 RestartOne 路径同理。
+func TestNamedComponentRestartBlockedWhenMigrationPending(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, _ := guardTestApp(t, dataDir)
+	if err := a.prepareServer(); err == nil {
+		t.Fatal("备份失败时 prepareServer 应返回错误")
+	}
+
+	// 用户在面板组件表点 gateway.exe 的「重启」按钮（?name=gateway）。
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/restart?name=gateway", nil)
+	a.actionHandler("restart")(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("命名组件 restart 应返回错误码，实得 %d body=%s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "备份") && !strings.Contains(body, "迁移") {
+		t.Fatalf("错误应来自迁移门禁，实得: %s", body)
+	}
+}
+
+// TestTrayStartBlockedWhenMigrationPending 托盘「启动全部」goroutine 在
+// migrationPending=true 时，ensureMigrationReady 失败 → StartAll 不会被调 →
+// 日志里有 "托盘「启动全部」被迁移门禁挡住"，而没有 StartAll 失败的痕迹。
+func TestTrayStartBlockedWhenMigrationPending(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, log := guardTestApp(t, dataDir)
+	if err := a.prepareServer(); err == nil {
+		t.Fatal("备份失败时 prepareServer 应返回错误")
+	}
+
+	// 模拟托盘 goroutine 的异步流程。用 channel 等 goroutine 完成。
+	done := make(chan struct{})
+	go func() {
+		if err := a.ensureMigrationReady(); err != nil {
+			a.log.Error("托盘「启动全部」被迁移门禁挡住: " + err.Error())
+			close(done)
+			return
+		}
+		_ = a.sup.StartAll()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("托盘 goroutine 未在超时内完成")
+	}
+
+	// 关键：有门禁挡住的日志，而没有 StartAll 尝试启动的日志。
+	if !log.contains("托盘「启动全部」被迁移门禁挡住") {
+		t.Fatalf("应记录托盘启动被门禁挡住的原因，日志: %v", log.lines)
+	}
+	// StartAll 不会被调 → 日志里不会出现进程启动失败的痕迹。
+	if log.contains("进程启动失败") || log.contains("StartAll") {
+		t.Fatalf("门禁失败时 StartAll 不应被调到，日志: %v", log.lines)
+	}
+}
+
+// TestEnsureMigrationReadyIdempotentWhenNotPending migrationPending=false 时
+// ensureMigrationReady 必须直接返回 nil，**不能**误触发 prepareServer。
+// 正常重启路径（迁移已完成）不应凭空再生成一份快照。
+func TestEnsureMigrationReadyIdempotentWhenNotPending(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, log := guardTestApp(t, dataDir)
+	// migrationPending 初始就是 false（没跑过迁移）。
+	if a.migrationIsPending() {
+		t.Fatal("初始状态 migrationPending 应为 false")
+	}
+
+	if err := a.ensureMigrationReady(); err != nil {
+		t.Fatalf("pending=false 时 ensureMigrationReady 应直接返回 nil，实得 %v", err)
+	}
+	if log.contains("data 目录已备份") {
+		t.Fatalf("pending=false 时 ensureMigrationReady 不应触发 prepareServer（不应产生备份），日志: %v", log.lines)
 	}
 }

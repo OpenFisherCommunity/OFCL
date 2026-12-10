@@ -95,12 +95,25 @@ func (a *app) setMigrationPending(v bool) {
 }
 
 // migrationIsPending 读取「迁移未完成」标记（只读，不清除）。
-// 所有 start/restart 路径在调 StartAll 之前都先看它：
-// 为 true → 先跑 prepareServer；为 false → 说明 schema 已是最新，直接启动。
+// 所有 start/restart 路径在调 StartAll/StartOne/RestartOne 之前都先看它：
+// 为 true → 必须 ensureMigrationReady；为 false → schema 已是最新，直接启动。
 func (a *app) migrationIsPending() bool {
 	a.migrationMu.Lock()
 	defer a.migrationMu.Unlock()
 	return a.migrationSkipped
+}
+
+// ensureMigrationReady 在启动任何服务端进程前确认迁移已完成。
+//
+// 所有 StartAll / StartOne / RestartOne 入口都必须走这道门：备份失败、seed.exe 失败后
+// migrationPending 为 true，此时带旧 schema 启动服务端会彻底绕过本 PR 的数据保护。
+// prepareServer() 本身是幂等的（seed.exe 重复执行不会破坏已升级的库，正常重启时
+// migrationPending 为 false 则根本不会触发），所以在正常重启路径里调用它也只是空跑。
+func (a *app) ensureMigrationReady() error {
+	if !a.migrationIsPending() {
+		return nil
+	}
+	return a.prepareServer()
 }
 
 // waitDataExclusive 在刚结束外部服务端之后等一小会儿再判定独占。

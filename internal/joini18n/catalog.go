@@ -205,12 +205,6 @@ var catalog = map[string]translation{
 		Fr: "Connexion",
 		Ru: "Войти",
 	},
-	"登录中…": {
-		En: "Signing in…",
-		Ja: "ログイン中…",
-		Fr: "Connexion…",
-		Ru: "Вход…",
-	},
 	"启动游戏加入服务器": {
 		En: "Start game and join",
 		Ja: "ゲームを起動して参加",
@@ -415,23 +409,11 @@ var catalog = map[string]translation{
 		Fr: "Connexion au serveur et vérification du certificat. Veuillez patienter…",
 		Ru: "Вход на сервер и проверка сертификата. Подождите…",
 	},
-	"登录成功，证书已安装并保存令牌；请主动点击「启动游戏加入服务器」": {
-		En: "Signed in. The certificate was installed and the token saved. Click Start game and join when ready.",
-		Ja: "ログインしました。証明書をインストールし、トークンを保存しました。「ゲームを起動して参加」を押してください。",
-		Fr: "Connexion réussie. Le certificat a été installé et le jeton enregistré. Cliquez sur Lancer le jeu et rejoindre.",
-		Ru: "Вход выполнен. Сертификат установлен, токен сохранён. Нажмите «Запустить игру и войти».",
-	},
 	"正在登录，请稍候…": {
 		En: "Signing in. Please wait…",
 		Ja: "ログインしています。しばらくお待ちください…",
 		Fr: "Connexion en cours. Veuillez patienter…",
 		Ru: "Выполняется вход. Подождите…",
-	},
-	"请先登录服务器": {
-		En: "Sign in to the server first",
-		Ja: "先にサーバーへログインしてください",
-		Fr: "Connectez-vous d’abord au serveur",
-		Ru: "Сначала войдите на сервер",
 	},
 	"正在校验游戏目录与登录状态…": {
 		En: "Checking the game directory and sign-in state…",
@@ -2142,5 +2124,53 @@ var catalog = map[string]translation{
 		Ja: "不明なプロセス",
 		Fr: "Processus inconnu",
 		Ru: "Неизвестный процесс",
+	},
+	"登录并启动游戏": {
+		En: "Sign in and start",
+		Ja: "ログインして起動",
+		Fr: "Connexion et lancement",
+		Ru: "Войти и запустить",
+	},
+	"正在登录并启动…": {
+		En: "Signing in and starting…",
+		Ja: "ログインして起動しています…",
+		Fr: "Connexion et démarrage…",
+		Ru: "Вход и запуск…",
+	},
+	"正在登录服务器，登录成功后会自动启动游戏…": {
+		En: "Signing in; the game will start automatically after sign-in…",
+		Ja: "サーバーにログインしています。成功すると自動でゲームを起動します…",
+		Fr: "Connexion au serveur ; le jeu démarrera automatiquement après la connexion…",
+		Ru: "Выполняется вход; игра запустится автоматически после успешного входа…",
+	},
+	"登录成功，正在启动游戏…": {
+		En: "Signed in; starting the game…",
+		Ja: "ログインしました。ゲームを起動しています…",
+		Fr: "Connexion réussie ; démarrage du jeu…",
+		Ru: "Вход выполнен; запуск игры…",
+	},
+	"请填写登录账号后启动游戏": {
+		En: "Enter your account name to start",
+		Ja: "起動するにはアカウント名を入力してください",
+		Fr: "Saisissez votre compte pour démarrer",
+		Ru: "Введите имя учётной записи для запуска",
+	},
+	"请填写密码后启动游戏": {
+		En: "Enter your password to start",
+		Ja: "起動するにはパスワードを入力してください",
+		Fr: "Saisissez votre mot de passe pour démarrer",
+		Ru: "Введите пароль для запуска",
+	},
+	"请重新输入密码后登录": {
+		En: "Enter your password again to sign in",
+		Ja: "パスワードを再入力してログインしてください",
+		Fr: "Saisissez à nouveau le mot de passe pour vous connecter",
+		Ru: "Введите пароль ещё раз, чтобы войти",
+	},
+	"会话已被服务端吊销（密码被修改、账号被停用或登录失效），请重新输入密码后再启动": {
+		En: "The server has revoked this session (password changed, account disabled, or sign-in expired). Enter your password again to start.",
+		Ja: "このセッションはサーバーによって無効にされました（パスワード変更・アカウント停止・ログイン期限切れのいずれか）。パスワードを再入力してから起動してください。",
+		Fr: "Le serveur a révoqué cette session (mot de passe modifié, compte désactivé ou connexion expirée). Saisissez à nouveau le mot de passe avant de démarrer.",
+		Ru: "Сервер аннулировал эту сессию (пароль изменён, учётная запись отключена или вход истёк). Введите пароль заново, чтобы запустить.",
 	},
 }

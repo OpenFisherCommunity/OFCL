@@ -78,6 +78,13 @@ type app struct {
 	// 这样既不会让用户在迁移失败后绕过保护直接启动，也不会在正常重启时浪费快照配额。
 	migrationMu      sync.Mutex
 	migrationSkipped bool
+
+	// migrateMu 保证同一时刻只有一个 prepareServer() 在跑。
+	// 冷启动 go a.startAll() 进入 prepareServer 后，HTTP handler / 托盘 goroutine
+	// 的 ensureMigrationReady() 可能并发进来：migrationSkipped 此时还是 false
+	// （prepareServer 还没走到失败分支），没有这把锁它们会直接 StartAll，
+	// 完全绕过正在执行的迁移。
+	migrateMu sync.Mutex
 }
 
 type logger interface {
@@ -231,7 +238,18 @@ func (a *app) startAll() {
 	}
 }
 
+// prepareServer 是对外入口：自动持有 migrateMu（整个迁移期间的 single-flight），
+// 确保只有一个 goroutine 能跑备份 → seed → 回滚。调用方是 startAll()。
+// 其他入口（HTTP handler / 托盘）请用 ensureMigrationReady，它会 TryLock。
 func (a *app) prepareServer() error {
+	a.migrateMu.Lock()
+	defer a.migrateMu.Unlock()
+	return a.prepareServerLocked()
+}
+
+// prepareServerLocked 是迁移核心逻辑，假定调用方已持有 migrateMu。
+// 不要直接调它——用 prepareServer 或 ensureMigrationReady。
+func (a *app) prepareServerLocked() error {
 	if a.sup == nil {
 		return errors.New("监督器未初始化")
 	}
@@ -755,6 +773,11 @@ func (a *app) handleAdminRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.sup == nil {
 		httpError(w, "服务初始化中，请稍候")
+		return
+	}
+	// 管理后台重试也不能绕过迁移：schema 没升级时 admin.exe 起来也连不上库。
+	if err := a.ensureMigrationReady(); err != nil {
+		httpError(w, err.Error())
 		return
 	}
 	if err := a.sup.RestartOne("admin"); err != nil {

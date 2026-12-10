@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -276,5 +277,89 @@ func TestBuildLauncherArgsAttachedAndStandalone(t *testing.T) {
 	standalone := strings.Join(buildLauncherArgs(`E:\srv\config.yaml`, `E:\srv\bin`, false, false), " ")
 	if strings.Contains(standalone, "-no-autostart") || strings.Contains(standalone, "-no-browser") {
 		t.Fatalf("standalone launcher args 不应带 -no-autostart/-no-browser: %q", standalone)
+	}
+}
+
+// --- 评审第五轮 P1 回归：join.exe runSeedProtected（dataguard 接入）---
+
+// TestRunSeedProtectedBackupFailureAbortsSeed 备份失败时 run func 绝不能被调。
+// runSeedProtected 必须在 Prepare() 失败后直接返回错误，**不能**继续调 seed.exe——
+// 没有回滚依据就改写主库，等于"迁移失败可回滚"的承诺作废。
+//
+// 事故口径：旧 EnsureStarted/RunSeed 完全没接 dataguard，直接 sup.RunOnce(seedExeName)。
+// 接入 runSeedProtected 后，这条测试钉住了"备份失败 = 中止迁移"的保护承诺。
+func TestRunSeedProtectedBackupFailureAbortsSeed(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("old-schema"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 普通文件占住备份根目录 → Prepare() 必然失败。
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	called := 0
+	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+		called++
+		return []byte("seed ok"), nil
+	})
+
+	if err == nil {
+		t.Fatal("备份失败时 runSeedProtected 必须返回错误")
+	}
+	if called != 0 {
+		t.Fatalf("备份失败后 seed.exe 绝不能被调用，实得 called=%d", called)
+	}
+	if out != nil {
+		t.Fatal("备份失败时不应有 seed.exe 输出")
+	}
+	// 主库字节必须原样保留。
+	if body, _ := os.ReadFile(filepath.Join(dataDir, "rf4server.db")); string(body) != "old-schema" {
+		t.Fatalf("主库被改写了: %q", body)
+	}
+}
+
+// TestRunSeedProtectedCorruptionRetriesOnce seed.exe 报库损坏时：
+// RepairSidecars 清理 -wal/-shm → run 被调第二次 → 最终失败时 Restore 回滚。
+//
+// 这条测 runSeedProtected 的核心链路：IsCorruptionError → RepairSidecars → 重试 → 回滚。
+// 正常错误（非损坏）不走重试，直接回滚。
+func TestRunSeedProtectedCorruptionRetriesOnce(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 主库 + 污染的旁路文件（旧版 .db + 新版 -wal，典型 Windows 合并复制场景）。
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("old-schema"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db-wal"), []byte("polluted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	called := 0
+	// 第一次返回库损坏错误，第二次返回 nil（模拟 RepairSidecars 后 seed 成功）。
+	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+		called++
+		if called == 1 {
+			return []byte("初始化失败: malformed database schema (bclp_5089)"),
+				errors.New("malformed database schema")
+		}
+		return []byte("seed ok"), nil
+	})
+
+	if err != nil {
+		t.Fatalf("清理旁路文件后 seed 应成功，实得 %v", err)
+	}
+	if called != 2 {
+		t.Fatalf("损坏错误应重试一次，实得 called=%d", called)
+	}
+	if string(out) != "seed ok" {
+		t.Fatalf("seed 输出不符: %s", out)
 	}
 }

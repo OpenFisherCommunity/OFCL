@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 	"golang.org/x/sys/windows"
 	"gopkg.in/yaml.v3"
@@ -621,7 +622,10 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 		m.RefreshExternalProcesses()
 	}()
 
-	out, err := sup.RunOnce(seedExeName, seedArgs...)
+	dataDir := m.dataDirLocked()
+	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+		return sup.RunOnce(seedExeName, seedArgs...)
+	})
 	if err != nil {
 		msg := fmt.Sprintf("seed.exe 初始化失败: %v", err)
 		if tail := tailLines(string(out), 3); tail != "" {
@@ -693,7 +697,10 @@ func (m *serverManager) RunSeed() (bool, string) {
 	seedArgs := m.seedArgsLocked()
 	m.mu.Unlock()
 
-	out, err := sup.RunOnce(seedExeName, seedArgs...)
+	dataDir := m.dataDirLocked()
+	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+		return sup.RunOnce(seedExeName, seedArgs...)
+	})
 	if err != nil {
 		msg := fmt.Sprintf("seed.exe 初始化失败: %v", err)
 		if tail := tailLines(string(out), 3); tail != "" {
@@ -1274,4 +1281,72 @@ func tailLines(text string, n int) string {
 		}
 	}
 	return strings.Join(kept, " / ")
+}
+
+// runSeedProtected 用 dataguard 包装一次 seed.exe 调用：
+//  1. 迁移前快照备份（备份失败即中止迁移，没有回滚依据就不能改写主库）；
+//  2. 正常跑 seed.exe；
+//  3. seed 报错指向库损坏时，清理旁路文件（-wal/-shm）后重试一次；
+//  4. 重试仍失败时用快照回滚 data/，让用户的旧数据回到可再次尝试的状态。
+//
+// 逻辑与 cmd/launcher 的 prepareServerLocked 一致——两边必须共用同一套"备份→
+// seed→损坏重试→回滚"语义，否则用户从 launcher 进、或从 join.exe 进，
+// 得到的数据保护会不一致。
+//
+// 外部服务端独占检查（launcher 的 databaseExclusiveReason）不在此处：
+// join.exe 不做这个判断——它的 EnsureStarted 是"自己启动自己管理的服务端"，
+// 没有 launcher 那种"可能被外部进程接管"的多进程场景。独占保护只在 launcher。
+func runSeedProtected(dataDir string, run func() ([]byte, error)) ([]byte, error) {
+	guard, err := dataguard.New(dataDir, "rf4server.db", "")
+	if err != nil {
+		return nil, fmt.Errorf("初始化数据保护失败: %w", err)
+	}
+
+	snap, err := guard.Prepare()
+	if err != nil {
+		return nil, fmt.Errorf("迁移前备份 data 目录失败: %w", err)
+	}
+
+	out, err := run()
+	if err == nil {
+		return out, nil
+	}
+
+	// 只有"库损坏"错误值得清 WAL 重试；其他错误（缺表、字段不符、找不到文件）
+	// 清旁路文件也没用，反而多丢一次数据。
+	if dataguard.IsCorruptionError(string(out)) {
+		if repaired, repairErr := guard.RepairSidecars(); repairErr == nil && repaired {
+			out, err = run()
+			if err == nil {
+				return out, nil
+			}
+		}
+	}
+
+	// 最终失败：有快照就回滚，让用户的旧数据回到可再次尝试的状态。
+	if snap != nil {
+		if restoreErr := guard.Restore(snap); restoreErr != nil {
+			return out, fmt.Errorf("seed.exe 初始化失败: %v（回滚也失败: %w）", err, restoreErr)
+		}
+	}
+	return out, err
+}
+
+// dataDirLocked 从 cfgSum.SQLitePath 推导出 data/ 目录（rf4server.db 的父目录）。
+// EnsureStarted 和 RunSeed 在持 mu.Lock 时调用。
+func (m *serverManager) dataDirLocked() string {
+	dbPath := strings.TrimSpace(m.cfgSum.SQLitePath)
+	if dbPath == "" {
+		dbPath = filepath.Join("data", "rf4server.db")
+	}
+	if !filepath.IsAbs(dbPath) {
+		base := m.workDir
+		if base == "" {
+			base = m.binDir
+		}
+		if base != "" {
+			dbPath = filepath.Join(base, dbPath)
+		}
+	}
+	return filepath.Dir(dbPath)
 }

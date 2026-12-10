@@ -477,3 +477,89 @@ func TestEnsureMigrationReadyIdempotentWhenNotPending(t *testing.T) {
 		t.Fatalf("pending=false 时 ensureMigrationReady 不应触发 prepareServer（不应产生备份），日志: %v", log.lines)
 	}
 }
+
+// --- 评审第五轮 P1 回归：迁移 in-flight 互斥 + admin retry 门禁 ---
+
+// TestMigrationInflightBlocksConcurrentStart prepareServer 执行期间，
+// ensureMigrationReady 拿不到 migrateMu → 返回 "迁移正在进行中"，StartAll 不会被调。
+//
+// 事故口径：冷启动 go a.startAll() 进入 prepareServer 后（独占检查通过、开始备份），
+// HTTP handler / 托盘 goroutine 的 ensureMigrationReady 可能并发进来；
+// migrationIsPending 此时还是 false（prepareServer 还没走到失败分支），
+// 没有 migrateMu 互斥的话它们会直接 StartAll，完全绕过正在执行的迁移。
+func TestMigrationInflightBlocksConcurrentStart(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, _ := guardTestApp(t, dataDir)
+
+	// 手动持有 migrateMu 模拟"迁移正在进行中"。
+	a.migrateMu.Lock()
+
+	// 此时 ensureMigrationReady 应该 TryLock 失败 → 返回 "迁移正在进行中"。
+	err := a.ensureMigrationReady()
+	if err == nil {
+		t.Fatal("迁移进行中时 ensureMigrationReady 应返回错误")
+	}
+	if !strings.Contains(err.Error(), "正在进行中") {
+		t.Fatalf("错误应说明迁移进行中，实得: %v", err)
+	}
+
+	// 同时 migrationPending 也是 false（还没进入失败分支），
+	// 但互斥锁仍然挡住了入口——这正是 P1-2 的核心保护。
+	if a.migrationIsPending() {
+		t.Fatal("迁移刚启动时 migrationPending 应为 false（还没走到失败分支）")
+	}
+
+	a.migrateMu.Unlock()
+
+	// 释放锁后正常路径能走通（pending=false 直接放行）。
+	if err := a.ensureMigrationReady(); err != nil {
+		t.Fatalf("释放锁后 ensureMigrationReady 应正常返回 nil，实得 %v", err)
+	}
+}
+
+// TestAdminRetryBlockedWhenMigrationPending 管理后台 /api/admin/retry
+// 在 migrationPending=true 时必须被 ensureMigrationReady 挡住。
+//
+// 评审指出这是第五轮唯一剩下的 HTTP 入口漏网之鱼——handleAdminRetry
+// 直接 RestartOne("admin")，没走 ensureMigrationReady。
+func TestAdminRetryBlockedWhenMigrationPending(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, _ := guardTestApp(t, dataDir)
+	if err := a.prepareServer(); err == nil {
+		t.Fatal("备份失败时 prepareServer 应返回错误")
+	}
+	if !a.migrationIsPending() {
+		t.Fatal("备份失败后 migrationPending 必须为 true")
+	}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/retry", nil)
+	a.handleAdminRetry(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("admin retry 在 pending 时应返回错误码，实得 %d body=%s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "备份") && !strings.Contains(body, "迁移") {
+		t.Fatalf("错误应来自迁移门禁，实得: %s", body)
+	}
+}

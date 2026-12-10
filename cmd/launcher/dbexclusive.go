@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -105,15 +106,23 @@ func (a *app) migrationIsPending() bool {
 
 // ensureMigrationReady 在启动任何服务端进程前确认迁移已完成。
 //
-// 所有 StartAll / StartOne / RestartOne 入口都必须走这道门：备份失败、seed.exe 失败后
-// migrationPending 为 true，此时带旧 schema 启动服务端会彻底绕过本 PR 的数据保护。
-// prepareServer() 本身是幂等的（seed.exe 重复执行不会破坏已升级的库，正常重启时
-// migrationPending 为 false 则根本不会触发），所以在正常重启路径里调用它也只是空跑。
+// 机制：先用 TryLock 尝试拿 migrateMu——如果另一个 goroutine 正在跑
+// prepareServerLocked（备份→seed→回滚），这里拿不到锁，直接返回
+// "迁移正在进行中，请稍候"，HTTP handler 不阻塞用户。
+// 拿到锁后，migrationIsPending=false 直接放行；true 则在锁内执行
+// prepareServerLocked（不会再死锁，因为两个函数都假定调用方持锁）。
+//
+// 所有 StartAll / StartOne / RestartOne / RestartOne("admin") 入口必须走这道门。
 func (a *app) ensureMigrationReady() error {
+	if !a.migrateMu.TryLock() {
+		return errors.New("迁移正在进行中，请稍候")
+	}
+	defer a.migrateMu.Unlock()
+
 	if !a.migrationIsPending() {
 		return nil
 	}
-	return a.prepareServer()
+	return a.prepareServerLocked()
 }
 
 // waitDataExclusive 在刚结束外部服务端之后等一小会儿再判定独占。

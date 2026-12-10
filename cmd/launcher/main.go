@@ -200,7 +200,40 @@ func main() {
 	}
 	go a.trackBuildIdentity()
 	if !*noAutostart {
-		go a.startAll()
+		// 消除「HTTP/托盘入口早于冷启动 goroutine 持锁」窗口：
+		// migrateMu 必须在进程启动时就被持有，否则以下真实顺序会让服务端与迁移并发：
+		//
+		//   1. main() line 177 启动 HTTP Serve（监听已就绪）
+		//   2. main() line 203 go a.startAll() 只是排了个 goroutine，还没跑到 Lock
+		//   3. 并发请求进来 → ensureMigrationReady() TryLock 成功（没人持锁）
+		//      → migrationIsPending=false → 直接放行 StartAll()
+		//   4. startAll goroutine 这时才进 prepareServer()，开始备份和 seed
+		//
+		// 修法：在启动 goroutine 之前先同步 Lock；goroutine 内直接调
+		// prepareServerLocked（假定调用方持锁），返回后 Unlock，之后 StartAll 跑在锁外。
+		// migrateMu 只保护迁移本身，不延长到 StartAll/hosts 切换。
+		a.migrateMu.Lock()
+		go func() {
+			defer a.migrateMu.Unlock()
+			if err := a.prepareServerLocked(); err != nil {
+				a.setRunError(err.Error())
+				a.log.Error(err.Error())
+				return
+			}
+			if err := a.sup.StartAll(); err != nil {
+				a.setRunError(err.Error())
+				a.log.Error("进程启动失败: " + err.Error())
+				return
+			}
+			a.setRunError("")
+			if a.cfg.Launcher.HostsSwitch {
+				if err := hostsSetLocal(hostsFilePath(), a.cfg.LoginDomains()); err != nil {
+					a.log.Warn("hosts 自动切换失败（请以管理员身份运行 launcher）: " + err.Error())
+				} else {
+					a.log.Info("hosts 已指向本地服，launcher 退出时自动还原")
+				}
+			}
+		}()
 	}
 
 	systray.Run(a.onTrayReady, func() {

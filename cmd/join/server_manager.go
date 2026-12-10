@@ -574,6 +574,31 @@ func (m *serverManager) HasManagedRunning() bool {
 	return false
 }
 
+// hasLiveComponentsLocked 持 mu.Lock 时调用：本管理器或外部进程组是否有
+// 常驻服务端正在运行。join.exe 不做 launcher 那种端口独占扫描，但要挡住
+// 「用户在启动器运行期间又从 launcher / cmd 脚本拉了一组服务端起来」——
+// 那种情况下再跑 seed.exe 等于在活库上迁移，回滚还可能覆盖活库。
+func (m *serverManager) hasLiveComponentsLocked() bool {
+	if m.sup != nil {
+		for _, p := range m.sup.Status() {
+			if p.State == supervisor.StateRunning || p.State == supervisor.StateStarting || p.State == supervisor.StateBackoff {
+				return true
+			}
+		}
+	}
+	// 外部进程检查：需要 extMu，先释放 m.mu 的范围。
+	m.mu.Unlock()
+	defer m.mu.Lock()
+	m.RefreshExternalProcesses()
+	// 任一核心组件（gateway / gameserver / admin）在外部 PID 表里就算活跃。
+	for _, exe := range []string{"gateway.exe", "gameserver.exe", "admin.exe"} {
+		if pid := m.externalPID(exe); pid > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // EnsureStarted 是「服务器启动前置」的入口：没有可用的服务端就直接返回
 // (false, 原因)；可用时若外部已运行则直接放行，否则跑 seed 并按序拉起组件。
 func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
@@ -583,9 +608,18 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 		m.mu.Unlock()
 		return false, reason
 	}
-	if m.starting {
+	// 并发保护：starting=true 或 seedState=running 任一说明 seed/StartAll 正在跑。
+	// 评审指出原代码只查 starting，RunSeed 只设 seedState 不设 starting，
+	// 导致 RunSeed 运行中 EnsureStarted 还能进来并发跑第二次 seed。
+	if m.starting || m.seedState == "running" {
 		m.mu.Unlock()
 		return false, "服务器正在启动中，请稍候"
+	}
+	// 运行中保护：EnsureStarted 在 seed 失败后用户再次调用时也可能撞上活库——
+	// 旧会话/launcher 拉起的服务端进程可能还在跑，此时再跑 seed 等于在活库上迁移。
+	if m.hasLiveComponentsLocked() {
+		m.mu.Unlock()
+		return false, "检测到已有服务端进程在运行，请先停止所有服务端再重新启动"
 	}
 	if m.sup != nil && m.sup.AllRunning() {
 		m.mu.Unlock()
@@ -601,9 +635,15 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 	}
 
 	m.mu.Lock()
-	if m.starting {
+	// 二次检查：RefreshExternalProcesses 期间状态可能变（外部进程已被 stop），
+	// 但更关键的是 starting/seedState 可能被并发的 RunSeed 设置。
+	if m.starting || m.seedState == "running" {
 		m.mu.Unlock()
 		return false, "服务器正在启动中，请稍候"
+	}
+	if m.hasLiveComponentsLocked() {
+		m.mu.Unlock()
+		return false, "检测到已有服务端进程在运行，请先停止所有服务端再重新启动"
 	}
 	m.starting = true
 	m.autoStarted = true
@@ -690,12 +730,27 @@ func (m *serverManager) RunSeed() (bool, string) {
 		m.mu.Unlock()
 		return false, "seed.exe 正在运行中，请稍候"
 	}
+	// 运行中保护：如果有受管/外部组件正在跑，不能在活库上跑 seed。
+	if m.hasLiveComponentsLocked() {
+		m.mu.Unlock()
+		return false, "检测到已有服务端进程在运行，请先停止所有服务端再重新启动"
+	}
+	// starting 与 seedState 都置 running——和 EnsureStarted 共用同一个并发门，
+	// 评审指出原代码 RunSeed 只设 seedState 不设 starting，而 EnsureStarted 只查 starting，
+	// 导致两条链路可以并发跑两次 seed。
+	m.starting = true
 	m.seedState = "running"
 	m.seedNote = ""
 	m.ensureDataDirLocked()
 	sup := m.supervisorForLocked()
 	seedArgs := m.seedArgsLocked()
 	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		m.starting = false
+		m.mu.Unlock()
+	}()
 
 	dataDir := m.dataDirLocked()
 	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
@@ -790,6 +845,20 @@ func (m *serverManager) RestartComponent(name string) (bool, string) {
 		exists := m.binExists[name+".exe"]
 		cfgOK := m.cfgPath != "" && fileExists(m.cfgPath)
 		sup := m.supervisorForLocked()
+		// 评审指出 RestartComponent 的 managed=true 分支直接 RestartOne，
+		// 不经过 startManagedDaemon 的 seed 状态检查——seed 失败后仍可重启。
+		if m.seedState == "running" {
+			m.mu.Unlock()
+			return false, "数据库初始化正在进行中，请稍候"
+		}
+		if m.seedState == "failed" {
+			note := m.seedNote
+			if note == "" {
+				note = "seed.exe 失败"
+			}
+			m.mu.Unlock()
+			return false, "数据库初始化失败，请先修复后再启动服务端（" + note + "）"
+		}
 		m.mu.Unlock()
 		if !exists {
 			return false, fmt.Sprintf("找不到 %s.exe", name)
@@ -830,6 +899,21 @@ func (m *serverManager) startManagedDaemon(name string) (bool, string) {
 	exists := m.binExists[exe]
 	cfgOK := m.cfgPath != "" && fileExists(m.cfgPath)
 	sup := m.supervisorForLocked()
+	// 评审指出 seed 失败后用户仍可直接启动常驻组件——服务端会带着旧 schema 运行。
+	// seedState="failed" 或 "running" 时必须挡住；"idle"（未跑过 seed）允许，
+	// 因为新用户可能直接点启动组件，而 seed 是幂等的。
+	if m.seedState == "running" {
+		m.mu.Unlock()
+		return false, "数据库初始化正在进行中，请稍候"
+	}
+	if m.seedState == "failed" {
+		note := m.seedNote
+		if note == "" {
+			note = "seed.exe 失败"
+		}
+		m.mu.Unlock()
+		return false, "数据库初始化失败，请先修复后再启动服务端（" + note + "）"
+	}
 	m.mu.Unlock()
 	if !exists {
 		return false, "找不到 " + exe

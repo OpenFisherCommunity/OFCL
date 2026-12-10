@@ -41,7 +41,7 @@ go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/bin/join-config-key.exe" .
 
 cp README.md LICENSE "${STAGE}/"
 mkdir -p "${STAGE}/docs"
-cp docs/README.md docs/join-exe.md docs/release.md "${STAGE}/docs/"
+cp docs/README.md docs/join-exe.md docs/release.md docs/packaging.md "${STAGE}/docs/"
 
 cat > "${STAGE}/ofcl-package.json" <<EOF
 {
@@ -58,26 +58,17 @@ cat > "${STAGE}/ofcl-package.json" <<EOF
 }
 EOF
 
-cat > "${STAGE}/快速开始.txt" <<EOF
-OFCL ${VERSION}
-
-Commit: ${COMMIT_SHA}
-支持客户端版本：4.0.25034
-
-推荐下载：
-  rf4ss 的 Windows 发布包已经自动包含本包中的 OFCL 客户端工具，解压后即可直接启动。
-  本仓库 Release 中的 OFCL 包用于单独更新客户端工具或供服务端打包流程引用。
-
-RF4 开源版启动器：
-  运行 bin\\join.exe，填写服务器地址、账号和密码即可连接现有 rf4ss 服务端。
-
-本地服务控制中心：
-  launcher.exe 只负责监督 rf4ss 发布的 seed.exe、gameserver.exe、gateway.exe、admin.exe。
-  请先解压 rf4ss 的 Windows 服务端发布包，再把本包 bin\\launcher.exe 放到同一 bin 目录。
-  启动后打开 http://127.0.0.1:9500 。
-
-本仓库不再包含服务端、数据库、协议实现、钓玩逻辑或后台源码。
-EOF
+# 快速开始的正文只有一个来源：tools/quickstart.txt。
+# 本脚本与 tools/package-launcher.ps1 渲染同一个模板，三处各自手写一份文案
+# 必然漂移（例如本地脚本改了红线、官方 Release/Preview 仍是旧说法）。
+# 这里只做占位符替换，不要在脚本里内联正文。
+QUICKSTART_TEMPLATE="${ROOT}/tools/quickstart.txt"
+if [[ ! -f "${QUICKSTART_TEMPLATE}" ]]; then
+  echo "missing quickstart template: ${QUICKSTART_TEMPLATE}" >&2
+  exit 1
+fi
+sed -e "s|{{VERSION}}|${VERSION}|g" -e "s|{{COMMIT}}|${COMMIT_SHA}|g" \
+  "${QUICKSTART_TEMPLATE}" > "${STAGE}/快速开始.txt"
 
 cat > "${RELEASE_NOTES}" <<EOF
 # OFCL ${VERSION}

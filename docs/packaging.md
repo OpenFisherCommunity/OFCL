@@ -25,6 +25,28 @@ OFCL-<version>-windows-amd64.zip
 # 产物：dist\OFCL-Launcher-Latest.zip
 ```
 
+包的「快速开始.txt」正文只有一份来源：`tools/quickstart.txt`。
+本地脚本 `tools/package-launcher.ps1` 与官方
+`.github/scripts/build-release.sh`、`build-preview.sh` 都渲染它，
+只替换 `{{VERSION}}` / `{{COMMIT}}` 两个占位符。
+
+> **不要在任何一个打包脚本里内联快速开始正文。** 三处各写一份必然漂移：
+> 出现过本地脚本改了红线、官方 Release/Preview 仍是旧说法的情况。
+> 改文案只改 `tools/quickstart.txt`。
+
+快速开始里的几条硬约束由测试守着（`internal/packaging/quickstart_test.go`，
+CI 的 `go test ./internal/...` 会跑）：
+
+- 不能教用户手工删 `-wal`/`-shm`——只能说明「启动器备份后自动修复/回滚」；
+- 正文引用的每个 `docs\<name>.md` 必须真实存在，且真被三套流程复制进产物；
+- 三套打包流程都必须引用 `tools/quickstart.txt`，不许再内联正文；
+- `.gitignore` 必须放行 `tools/*.txt`，否则模板根本进不了仓库。
+
+另外 `tools/package-launcher.ps1` **必须保持纯 ASCII**（当前无 BOM）：Windows
+PowerShell 5.1 会把无 BOM 的 UTF-8 当 ANSI 解码，脚本里一旦有中文字面量，
+换台机器就是乱码甚至语法错误。中文正文放 `tools/quickstart.txt`，脚本按显式
+UTF-8 读；产物文件名用码位拼装。
+
 ---
 
 ## 二、join.exe 的运行时文件落点（关键）
@@ -134,7 +156,7 @@ launcher 只通过 `seed.exe`/`gameserver.exe`/`gateway.exe`/`admin.exe` 的
 | 服务端五个程序 | ❌ | ✅ 构建 |
 | `bin/join.json` 生成 | ❌ | ✅ |
 | 数据迁移执行（seed） | 只做备份/回滚 | ✅ 实现迁移 |
-| 快速开始.txt | 不生成 | ✅ 生成 |
+| 快速开始.txt | **生成**（正文在 `tools/quickstart.txt`） | 嵌入后再拼自己的说明 |
 | 完整 Windows 包 | ❌ | ✅ |
 
 **需要服务端能力时**：先改 rf4ss，再让 OFCL 消费其发布产物。

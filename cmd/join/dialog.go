@@ -23,6 +23,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/joini18n"
 	"golang.org/x/sys/windows"
 )
@@ -218,8 +219,13 @@ const (
 	targetCreditsRefresh = 64
 	targetCreditsRepo    = 65
 
+	// 数据迁移页：备份列表、立即备份、打开备份目录、打开顺序说明。
+	targetTabMigrate     = 66
+	targetMigrateBackup  = 67
+	targetMigrateOpenDir = 68
+
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 66
+	targetCount = 69
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -227,8 +233,9 @@ const (
 	tabRestore  = 3
 	tabTheme    = 4
 	tabAccount  = 5
-	tabCredits  = 6
-	tabTotal    = 7
+	tabMigrate  = 6
+	tabCredits  = 7
+	tabTotal    = 8
 
 	connModeLocal = 0
 	connModeLAN   = 1
@@ -1016,6 +1023,12 @@ type dialogLayout struct {
 	accountAdmin    rectF
 	accountGoLaunch rectF
 
+	// 数据迁移 Tab
+	migrateCards    [3]rectF
+	migrateBackup   rectF
+	migrateOpenDir  rectF
+	migrateGoLaunch rectF
+
 	// 贡献者名单 Tab
 	creditsHeader   rectF
 	creditsRefresh  rectF
@@ -1174,6 +1187,8 @@ type joinDialog struct {
 	restoreMu          sync.Mutex
 	restoreInfo        []string
 	restoreErr         string
+	migrateInfo        string
+	migrateErr         string
 	lastRestoreSummary []string
 	lastRestoreErr     string
 
@@ -1278,8 +1293,16 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	if tabAvail > 0 && tabAvail < tabNeed {
 		tabGap = d.dip(4)
 		tabH = (tabAvail - float32(len(l.tabs)-1)*tabGap) / float32(len(l.tabs))
+		// 空间实在不够时继续压缩间距，而不是死守固定下限：
+		// Tab 数量增加后（例如新增「数据迁移」），高 DPI 小窗口下固定下限
+		// 会让最后一个 Tab 压到左下角的运行状态上。
 		if tabH < d.dip(36) {
-			tabH = d.dip(36)
+			tabGap = d.dip(2)
+			tabH = (tabAvail - float32(len(l.tabs)-1)*tabGap) / float32(len(l.tabs))
+		}
+		if tabH < d.dip(24) {
+			tabH = d.dip(24)
+			tabGap = 0
 		}
 	}
 	for i := 0; i < len(l.tabs); i++ {
@@ -1491,6 +1514,15 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.accountGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
 	l.accountAdmin = rectF{l.accountGoLaunch.X - d.dip(12) - d.dip(146), footerBtn, d.dip(146), btnH}
 
+	// ---- Tab 6: 数据迁移 ----
+	my := bodyTop
+	l.migrateCards[0] = rectF{contentX, my, contentW, d.dip(150)}
+	l.migrateCards[1] = rectF{contentX, my + d.dip(160), contentW, d.dip(178)}
+	l.migrateCards[2] = rectF{contentX, my + d.dip(348), contentW, d.dip(120)}
+	l.migrateBackup = rectF{contentX, footerBtn, d.dip(144), btnH}
+	l.migrateOpenDir = rectF{contentX + d.dip(156), footerBtn, d.dip(144), btnH}
+	l.migrateGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
+
 	// ---- Tab 6: 贡献者名单 ----
 	// 名单按头像卡片网格展示，超出可视高度时支持滚轮滑动，点击卡片可跳转其 GitHub 主页。
 	l.creditsHeader = rectF{contentX, bodyTop, contentW, d.dip(92)}
@@ -1643,6 +1675,8 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 		return targetTabTheme
 	case l.tabs[tabAccount].contains(x, y):
 		return targetTabAccount
+	case l.tabs[tabMigrate].contains(x, y):
+		return targetTabMigrate
 	case l.tabs[tabCredits].contains(x, y):
 		return targetTabCredits
 	}
@@ -1725,6 +1759,15 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 		case l.accountAdmin.contains(x, y):
 			return targetAccountAdmin
 		case l.accountGoLaunch.contains(x, y):
+			return targetAccountGoLaunch
+		}
+	case tabMigrate:
+		switch {
+		case l.migrateBackup.contains(x, y):
+			return targetMigrateBackup
+		case l.migrateOpenDir.contains(x, y):
+			return targetMigrateOpenDir
+		case l.migrateGoLaunch.contains(x, y):
 			return targetAccountGoLaunch
 		}
 	case tabCredits:
@@ -2258,8 +2301,11 @@ func (d *joinDialog) targetEnabled(target int) bool {
 	}
 	switch target {
 	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
-		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount, targetTabCredits,
+		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
+		targetTabMigrate, targetTabCredits,
 		targetTopStatus, targetGoServer, targetAccountGoLaunch, targetCreditsRepo:
+		return true
+	case targetMigrateBackup, targetMigrateOpenDir:
 		return true
 	case targetCreditsRefresh:
 		d.creditsMu.Lock()
@@ -3767,6 +3813,12 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					d.switchTab(tabTheme)
 				case targetTabAccount:
 					d.switchTab(tabAccount)
+				case targetTabMigrate:
+					d.switchTab(tabMigrate)
+				case targetMigrateBackup:
+					d.runDataBackup()
+				case targetMigrateOpenDir:
+					d.openDataBackupDir()
 				case targetTabCredits:
 					d.switchTab(tabCredits)
 				case targetThemePreset0, targetThemePreset1, targetThemePreset2, targetThemePreset3, targetThemePreset4, targetThemePreset5:
@@ -4286,6 +4338,8 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 		d.drawThemeTab(g, fs, l, w, h)
 	case tabAccount:
 		d.drawAccountTab(g, fs, l, w, h)
+	case tabMigrate:
+		d.drawMigrateTab(g, fs, l, w, h)
 	case tabCredits:
 		d.drawCreditsTab(g, fs, l, w, h)
 	default:
@@ -4358,6 +4412,11 @@ func (d *joinDialog) drawTabIcon(g *gfx, idx int, cx, cy float32, color uint32) 
 		r := d.dip(3)
 		g.strokeRound(rectF{cx - r, cy - d.dip(5.5), r * 2, r * 2}, r, color, w)
 		g.strokeRound(rectF{cx - d.dip(5.5), cy + d.dip(1), d.dip(11), d.dip(5)}, d.dip(2.5), color, w)
+	case tabMigrate: // 数据迁移：一进一出的两条搬运箭头
+		g.line(cx-d.dip(5.5), cy-d.dip(3.5), cx+d.dip(5.5), cy-d.dip(3.5), color, w)
+		g.line(cx+d.dip(5.5), cy-d.dip(3.5), cx+d.dip(2.8), cy-d.dip(6), color, w)
+		g.line(cx-d.dip(5.5), cy+d.dip(3.5), cx+d.dip(5.5), cy+d.dip(3.5), color, w)
+		g.line(cx+d.dip(5.5), cy+d.dip(3.5), cx+d.dip(2.8), cy+d.dip(6), color, w)
 	case tabCredits: // 贡献者：三颗星的奖章轮廓
 		starY := cy - d.dip(1.5)
 		for i := -1; i <= 1; i++ {
@@ -4391,6 +4450,7 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 		{targetTabRestore, "还原官方配置", "一键还原官方配置"},
 		{targetTabTheme, "主题设置", "配色方案与自定义"},
 		{targetTabAccount, "账号与说明", "账号来源与日志"},
+		{targetTabMigrate, "数据迁移", "换版本前的存档备份"},
 		{targetTabCredits, "贡献者名单", "致谢开源贡献者"},
 	}
 
@@ -7093,6 +7153,135 @@ func clipboardText(hwnd uintptr) string {
 	}
 	defer procGlobalUnlock.Call(h)
 	return windows.UTF16PtrToString((*uint16)(ptrFromUintptr(p)))
+}
+
+// drawMigrateTab 画「数据迁移」页：讲清换版本的顺序，并给出备份入口。
+//
+// 这一页存在的理由：0.1.12→0.1.13 升级时，用户把旧 data 复制进新版却先启动过
+// 新版，data 里残留的 rf4server.db-wal 与新主库混合，SQLite 报
+// "database disk image is malformed"。正确的顺序是「先复制 data，再启动」。
+func (d *joinDialog) drawMigrateTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
+	drawCard := func(r rectF, accent uint32, title string, paragraphs []string) {
+		d.drawCard(g, r)
+		g.fillRound(rectF{r.X, r.Y + d.dip(10), d.dip(3), r.H - d.dip(20)}, d.dip(1.5), accent)
+		padX := r.X + d.dip(18)
+		innerW := r.W - d.dip(32)
+		g.textRect(d.fitText(g, fs.section, joinText(title), innerW), fs.section, colText,
+			rectF{padX, r.Y + d.dip(12), innerW, d.dip(20)}, false)
+		py := r.Y + d.dip(40)
+		lineH := d.dip(19)
+		for _, p := range paragraphs {
+			if py >= r.Y+r.H-d.dip(10) {
+				break
+			}
+			for _, line := range wrapByWidth(g, fs.small, joinText(p), innerW, 3) {
+				if py >= r.Y+r.H-d.dip(10) {
+					break
+				}
+				g.textRect(line, fs.small, colTextMuted, rectF{padX, py, innerW, lineH}, false)
+				py += lineH
+			}
+			py += d.dip(3)
+		}
+	}
+
+	drawCard(l.migrateCards[0], colWarn, "一、换版本只搬 data 文件夹", []string{
+		"1. data 里是玩家存档与账号；server_data 是静态资料，随新版发布，不要搬旧的。",
+		"2. 只搬 data 就能保住角色进度，这是最省事的做法。",
+	})
+
+	drawCard(l.migrateCards[1], colAccent, "二、顺序：先复制 data，再启动新版", []string{
+		"1. 完全退出旧版，确认没有服务在运行。",
+		"2. 解压新版到新目录，先不要启动。",
+		"3. 把旧版 data 整个复制进新版目录，覆盖同名文件。",
+		"4. 不要手工删 data 里的 -wal / -shm：启动器会先备份，只在迁移报库损坏时才清理并重试。",
+		"5. 启动新版，等它自动完成迁移。",
+	})
+
+	drawCard(l.migrateCards[2], colInfo, "三、为什么会报 database disk image is malformed", []string{
+		"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。启动器会备份后自动修复，正常重启不受影响。",
+	})
+
+	// 备份结果反馈：失败红字、成功绿字，画在按钮上方。
+	if msg := d.migrateErr; msg != "" {
+		g.textRect(d.fitText(g, fs.small, msg, l.migrateCards[2].W-d.dip(36)),
+			fs.small, colWarn, rectF{l.migrateCards[2].X + d.dip(18),
+				l.migrateCards[2].Y + l.migrateCards[2].H - d.dip(26),
+				l.migrateCards[2].W - d.dip(36), d.dip(18)}, false)
+	} else if d.migrateInfo != "" {
+		g.textRect(d.fitText(g, fs.small, d.migrateInfo, l.migrateCards[2].W-d.dip(36)),
+			fs.small, colAccent, rectF{l.migrateCards[2].X + d.dip(18),
+				l.migrateCards[2].Y + l.migrateCards[2].H - d.dip(26),
+				l.migrateCards[2].W - d.dip(36), d.dip(18)}, false)
+	}
+
+	d.drawButton(g, fs, l.migrateBackup, joinText("立即备份 data"), btnSecondary, false,
+		d.hover[targetMigrateBackup], d.pressBtn == targetMigrateBackup)
+	d.drawButton(g, fs, l.migrateOpenDir, joinText("打开备份目录"), btnSecondary, false,
+		d.hover[targetMigrateOpenDir], d.pressBtn == targetMigrateOpenDir)
+	d.drawButton(g, fs, l.migrateGoLaunch, joinText("返回启动台"), btnPrimary, false,
+		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
+}
+
+// joinDataGuard 按服务端当前工作目录推出 data 目录，构造统一的数据保护句柄。
+// 与 launcher 用同一套 internal/dataguard，避免两边对「该备份什么」理解不一致。
+func (d *joinDialog) joinDataGuard() *dataguard.Guard {
+	dbPath := "data/rf4server.db"
+	base := ""
+	if d.server != nil {
+		if sum := d.server.ConfigSummary(); sum.SQLitePath != "" {
+			dbPath = sum.SQLitePath
+		}
+		if bin := d.server.BinDir(); bin != "" {
+			base = filepath.Dir(bin)
+			if filepath.Base(bin) == "bin" {
+				base = filepath.Dir(bin)
+			}
+		}
+	}
+	if !filepath.IsAbs(dbPath) && base != "" {
+		dbPath = filepath.Join(base, dbPath)
+	}
+	dir := filepath.Dir(dbPath)
+	guard, err := dataguard.New(dir, filepath.Base(dbPath), filepath.Join(dir, "backups"))
+	if err != nil {
+		d.migrateErr = "数据目录不可用：" + err.Error()
+		return nil
+	}
+	return guard
+}
+
+// runDataBackup 立即把 data 目录备份一份，供换版本前留底。
+func (d *joinDialog) runDataBackup() {
+	guard := d.joinDataGuard()
+	if guard == nil {
+		return
+	}
+	if !guard.Status().DBExists {
+		d.migrateErr = ""
+		d.migrateInfo = "还没有 data 目录，首次启动服务端后才会生成存档。"
+		return
+	}
+	snap, err := guard.Backup()
+	if err != nil {
+		d.migrateErr = "备份失败：" + err.Error()
+		return
+	}
+	d.migrateErr = ""
+	d.migrateInfo = fmt.Sprintf("已备份到 %s（%d 个文件，%d 字节）", snap.Dir, snap.Files, snap.Bytes)
+}
+
+// openDataBackupDir 打开备份目录，便于用户手工取回旧存档。
+func (d *joinDialog) openDataBackupDir() {
+	guard := d.joinDataGuard()
+	if guard == nil {
+		return
+	}
+	if err := os.MkdirAll(guard.BackupRoot, 0o755); err != nil {
+		d.migrateErr = "创建备份目录失败：" + err.Error()
+		return
+	}
+	openFileWithShell(guard.BackupRoot)
 }
 
 // ---------------------------------------------------------------------------

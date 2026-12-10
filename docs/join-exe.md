@@ -50,3 +50,21 @@ join 窗口支持简体中文、English、日本語、Français、Русский
 | 打包 | `tools/package-join.ps1` |
 
 服务端接口 `/api/join-login`、`/api/join-session` 与签名配置发布由 rf4ss 维护。
+
+## 运行时状态与分发安全
+
+`join.exe` 的缓存分两类，落点**必须分开**：
+
+| 类别 | 内容 | 落点 |
+| --- | --- | --- |
+| 凭据 | `login.bin`（登录令牌）、`login-cert-*.crt`、`join-active-*.crt` | 只在本机用户缓存目录（`%LOCALAPPDATA%\rf4-join`） |
+| 通用状态 | 主题、语言偏好 | 可在 exe 目录的 `.rf4-join` |
+
+**凭据永远不写 exe 目录**（`resolveSecretCacheDir` 的候选里不含 exe）。原因：exe 目录会被整体打包分发，凭据落在那里就会把打包者的登录态送给收包人，表现为「登录乱登、登到别人号上」。
+
+另外做两道防护：
+
+1. `join.exe` 启动时调用 `purgeExeLocalSecrets`，清理旧版本残留在 exe 目录的 `login.bin` 与证书缓存。
+2. `tools/package-launcher.ps1` 打包前后各清一次 `.rf4-join` 目录，避免开发者本机运行残留混进包。
+
+> `join.json` **不在**清理清单里：它由 rf4ss 发布包生成（服务器地址 + 配置签名公钥），属于必须分发的合法文件。

@@ -111,6 +111,29 @@ func runtimeCacheCandidates(exe, userCache, tempDir string) []string {
 	if ed := strings.TrimSpace(exe); ed != "" {
 		raw = append(raw, filepath.Join(ed, ".rf4-join"))
 	}
+	return dedupePaths(raw)
+}
+
+// secretCacheCandidates 是**登录凭据**（token、证书、join.json）的落点候选。
+//
+// 刻意不包含 exe/.rf4-join：可执行文件所在目录会被整体打包分发，一旦把
+// login.bin 写在那里，收到分包的人运行后就会免密登进打包者的账号——这正是
+// 「本地跑完打个联机包，别人登录乱登」的成因。凭据只能待在本机用户目录。
+func secretCacheCandidates(userCache, tempDir string) []string {
+	var raw []string
+	if uc := strings.TrimSpace(userCache); uc != "" {
+		raw = append(raw,
+			filepath.Join(uc, "rf4-join"),
+			filepath.Join(uc, "rf4-join-user"),
+		)
+	}
+	if td := strings.TrimSpace(tempDir); td != "" {
+		raw = append(raw, filepath.Join(td, "rf4-join"))
+	}
+	return dedupePaths(raw)
+}
+
+func dedupePaths(raw []string) []string {
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
 	for _, p := range raw {
@@ -124,6 +147,42 @@ func runtimeCacheCandidates(exe, userCache, tempDir string) []string {
 	}
 	return out
 }
+
+// resolveSecretCacheDir 选出登录凭据（token/证书/join.json）的落点。
+//
+// 与 runtimeCacheDir 的区别只有一条，但很关键：**永不含 exe 目录**。
+// 打包分发时 exe 目录会整体被复制，凭据落在那里就会把打包者的登录态送给别人。
+// 全部候选都不可写时返回空串，调用方应按「没有可用凭据目录」处理（不落盘），
+// 也不能退回到 exe 目录。
+func resolveSecretCacheDir() string {
+	userCache, _ := os.UserCacheDir()
+	tempDir := os.TempDir()
+
+	secretCacheMu.Lock()
+	defer secretCacheMu.Unlock()
+	key := userCache + "\x00" + tempDir
+	if secretCacheState.key == key {
+		return secretCacheState.selected
+	}
+	selected := ""
+	for _, cand := range secretCacheCandidates(userCache, tempDir) {
+		if err := checkDirWritable(cand); err == nil {
+			selected = cand
+			break
+		}
+	}
+	secretCacheState.key = key
+	secretCacheState.selected = selected
+	return selected
+}
+
+var (
+	secretCacheMu    sync.Mutex
+	secretCacheState struct {
+		key      string
+		selected string
+	}
+)
 
 func selectWritableCacheDir(exe, userCache, tempDir string) (selected, primary string, primaryErr error, writable bool) {
 	candidates := runtimeCacheCandidates(exe, userCache, tempDir)

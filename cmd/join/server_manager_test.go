@@ -3,10 +3,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeFakeServer 在目录里生成服务端组件的占位文件（不是可执行程序，
@@ -277,4 +279,221 @@ func TestBuildLauncherArgsAttachedAndStandalone(t *testing.T) {
 	if strings.Contains(standalone, "-no-autostart") || strings.Contains(standalone, "-no-browser") {
 		t.Fatalf("standalone launcher args 不应带 -no-autostart/-no-browser: %q", standalone)
 	}
+}
+
+// --- 评审第五轮 P1 回归：join.exe runSeedProtected（dataguard 接入）---
+
+// TestRunSeedProtectedBackupFailureAbortsSeed 备份失败时 run func 绝不能被调。
+// runSeedProtected 必须在 Prepare() 失败后直接返回错误，**不能**继续调 seed.exe——
+// 没有回滚依据就改写主库，等于"迁移失败可回滚"的承诺作废。
+//
+// 事故口径：旧 EnsureStarted/RunSeed 完全没接 dataguard，直接 sup.RunOnce(seedExeName)。
+// 接入 runSeedProtected 后，这条测试钉住了"备份失败 = 中止迁移"的保护承诺。
+func TestRunSeedProtectedBackupFailureAbortsSeed(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("old-schema"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 普通文件占住备份根目录 → Prepare() 必然失败。
+	if err := os.WriteFile(filepath.Join(dataDir, "backups"), []byte("not-a-dir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	called := 0
+	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+		called++
+		return []byte("seed ok"), nil
+	})
+
+	if err == nil {
+		t.Fatal("备份失败时 runSeedProtected 必须返回错误")
+	}
+	if called != 0 {
+		t.Fatalf("备份失败后 seed.exe 绝不能被调用，实得 called=%d", called)
+	}
+	if out != nil {
+		t.Fatal("备份失败时不应有 seed.exe 输出")
+	}
+	// 主库字节必须原样保留。
+	if body, _ := os.ReadFile(filepath.Join(dataDir, "rf4server.db")); string(body) != "old-schema" {
+		t.Fatalf("主库被改写了: %q", body)
+	}
+}
+
+// TestRunSeedProtectedCorruptionRetriesOnce seed.exe 报库损坏时：
+// RepairSidecars 清理 -wal/-shm → run 被调第二次 → 最终失败时 Restore 回滚。
+//
+// 这条测 runSeedProtected 的核心链路：IsCorruptionError → RepairSidecars → 重试 → 回滚。
+// 正常错误（非损坏）不走重试，直接回滚。
+func TestRunSeedProtectedCorruptionRetriesOnce(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 主库 + 污染的旁路文件（旧版 .db + 新版 -wal，典型 Windows 合并复制场景）。
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("old-schema"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db-wal"), []byte("polluted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	called := 0
+	// 第一次返回库损坏错误，第二次返回 nil（模拟 RepairSidecars 后 seed 成功）。
+	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+		called++
+		if called == 1 {
+			return []byte("初始化失败: malformed database schema (bclp_5089)"),
+				errors.New("malformed database schema")
+		}
+		return []byte("seed ok"), nil
+	})
+
+	if err != nil {
+		t.Fatalf("清理旁路文件后 seed 应成功，实得 %v", err)
+	}
+	if called != 2 {
+		t.Fatalf("损坏错误应重试一次，实得 called=%d", called)
+	}
+	if string(out) != "seed ok" {
+		t.Fatalf("seed 输出不符: %s", out)
+	}
+}
+
+// --- 评审第六轮 P1-2 回归：join.exe seed/组件启动迁移门禁 ---
+
+// TestEnsureStartedBlockedWhenSeedRunning seedState=running 时 EnsureStarted 必须被挡。
+// 评审指出原代码只查 m.starting 不查 seedState，而 RunSeed 只设 seedState 不设 starting，
+// 导致 RunSeed 运行中 EnsureStarted 还能并发进来。
+func TestEnsureStartedBlockedWhenSeedRunning(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeServer(t, dir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe"})
+	writeFakeStaticDB(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("sqlite:\n  path: data/rf4server.db\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newServerManager(dir, cfgPath)
+
+	// 直接把 seedState 设成 running（模拟 RunSeed 正在跑的窗口）。
+	m.mu.Lock()
+	m.seedState = "running"
+	m.starting = false // 关键：starting=false 但 seedState=running
+	m.mu.Unlock()
+
+	// EnsureStarted 只查 starting 的旧逻辑会放进来，现在加了 seedState 检查必须挡住。
+	started, msg := m.EnsureStarted(0)
+	if started {
+		t.Fatal("seedState=running 时 EnsureStarted 不应成功启动")
+	}
+	if !strings.Contains(msg, "启动中") {
+		t.Fatalf("错误应说明启动中，实得 %q", msg)
+	}
+
+	// 反过来：starting=true + seedState!=running（EnsureStarted 正在跑 seed），
+	// RunSeed 也必须被挡。
+	m.mu.Lock()
+	m.starting = true
+	m.seedState = "idle"
+	m.mu.Unlock()
+	ok, msg := m.RunSeed()
+	if ok {
+		t.Fatal("starting=true 时 RunSeed 不应成功")
+	}
+	if !strings.Contains(msg, "正在运行") {
+		t.Fatalf("错误应说明 seed 正在运行，实得 %q", msg)
+	}
+}
+
+// TestSeedFailedBlocksComponentStart seedState=failed 时 startManagedDaemon 和
+// RestartComponent 必须拒绝启动常驻组件——服务端不能带着旧 schema 运行。
+func TestSeedFailedBlocksComponentStart(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeServer(t, dir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe"})
+	writeFakeStaticDB(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("sqlite:\n  path: data/rf4server.db\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newServerManager(dir, cfgPath)
+
+	m.mu.Lock()
+	m.seedState = "failed"
+	m.seedNote = "备份目录不可写"
+	m.mu.Unlock()
+
+	// StartComponent 走 startManagedDaemon，必须被挡。
+	ok, msg := m.StartComponent("gameserver")
+	if ok {
+		t.Fatal("seed 失败后 StartComponent 不应成功")
+	}
+	if !strings.Contains(msg, "初始化失败") {
+		t.Fatalf("错误应说明 seed 失败，实得 %q", msg)
+	}
+
+	// RestartComponent 两条路径（managed 与否）都必须被挡。
+	ok, msg = m.RestartComponent("gateway")
+	if ok {
+		t.Fatal("seed 失败后 RestartComponent 不应成功")
+	}
+	if !strings.Contains(msg, "初始化失败") {
+		t.Fatalf("错误应说明 seed 失败，实得 %q", msg)
+	}
+
+	// seedState=running 同理必须被挡。
+	m.mu.Lock()
+	m.seedState = "running"
+	m.mu.Unlock()
+	ok, msg = m.StartComponent("admin")
+	if ok {
+		t.Fatal("seed 运行中 StartComponent 不应成功")
+	}
+	if !strings.Contains(msg, "正在进行中") {
+		t.Fatalf("错误应说明正在进行中，实得 %q", msg)
+	}
+
+	// 变异验证：去掉 startManagedDaemon 的 seedState 检查，StartComponent 会返回
+	// "找不到 admin.exe"（因为 supervisor 目录里没有真 exe）——不是 seed 相关错误。
+}
+
+// TestHasLiveComponentsLockedKeepsStateLock 证明活库检查在刷新外部进程时
+// 仍持有 m.mu。旧实现会临时 Unlock，两个 RunSeed/EnsureStarted 可在该窗口
+// 同时通过 starting/seedState 检查并各自跑一次 seed。
+func TestHasLiveComponentsLockedKeepsStateLock(t *testing.T) {
+	m := &serverManager{extPIDs: map[string]int{}}
+
+	m.mu.Lock()
+	m.extMu.Lock() // 卡住 RefreshExternalProcesses 的 extMu.Lock。
+
+	result := make(chan bool, 1)
+	go func() {
+		result <- m.hasLiveComponentsLocked()
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	acquired := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		m.mu.Lock()
+		close(acquired)
+		<-release
+		m.mu.Unlock()
+	}()
+
+	select {
+	case <-acquired:
+		t.Fatal("hasLiveComponentsLocked 在刷新外部进程时释放了 m.mu")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	m.extMu.Unlock()
+	<-result
+	m.mu.Unlock()
+	<-acquired
+	close(release)
 }

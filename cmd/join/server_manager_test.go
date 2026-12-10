@@ -363,3 +363,99 @@ func TestRunSeedProtectedCorruptionRetriesOnce(t *testing.T) {
 		t.Fatalf("seed 输出不符: %s", out)
 	}
 }
+
+// --- 评审第六轮 P1-2 回归：join.exe seed/组件启动迁移门禁 ---
+
+// TestEnsureStartedBlockedWhenSeedRunning seedState=running 时 EnsureStarted 必须被挡。
+// 评审指出原代码只查 m.starting 不查 seedState，而 RunSeed 只设 seedState 不设 starting，
+// 导致 RunSeed 运行中 EnsureStarted 还能并发进来。
+func TestEnsureStartedBlockedWhenSeedRunning(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeServer(t, dir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe"})
+	writeFakeStaticDB(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("sqlite:\n  path: data/rf4server.db\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newServerManager(dir, cfgPath)
+
+	// 直接把 seedState 设成 running（模拟 RunSeed 正在跑的窗口）。
+	m.mu.Lock()
+	m.seedState = "running"
+	m.starting = false // 关键：starting=false 但 seedState=running
+	m.mu.Unlock()
+
+	// EnsureStarted 只查 starting 的旧逻辑会放进来，现在加了 seedState 检查必须挡住。
+	started, msg := m.EnsureStarted(0)
+	if started {
+		t.Fatal("seedState=running 时 EnsureStarted 不应成功启动")
+	}
+	if !strings.Contains(msg, "启动中") {
+		t.Fatalf("错误应说明启动中，实得 %q", msg)
+	}
+
+	// 反过来：starting=true + seedState!=running（EnsureStarted 正在跑 seed），
+	// RunSeed 也必须被挡。
+	m.mu.Lock()
+	m.starting = true
+	m.seedState = "idle"
+	m.mu.Unlock()
+	ok, msg := m.RunSeed()
+	if ok {
+		t.Fatal("starting=true 时 RunSeed 不应成功")
+	}
+	if !strings.Contains(msg, "正在运行") {
+		t.Fatalf("错误应说明 seed 正在运行，实得 %q", msg)
+	}
+}
+
+// TestSeedFailedBlocksComponentStart seedState=failed 时 startManagedDaemon 和
+// RestartComponent 必须拒绝启动常驻组件——服务端不能带着旧 schema 运行。
+func TestSeedFailedBlocksComponentStart(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeServer(t, dir, []string{"gameserver.exe", "gateway.exe", "admin.exe", "seed.exe"})
+	writeFakeStaticDB(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("sqlite:\n  path: data/rf4server.db\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := newServerManager(dir, cfgPath)
+
+	m.mu.Lock()
+	m.seedState = "failed"
+	m.seedNote = "备份目录不可写"
+	m.mu.Unlock()
+
+	// StartComponent 走 startManagedDaemon，必须被挡。
+	ok, msg := m.StartComponent("gameserver")
+	if ok {
+		t.Fatal("seed 失败后 StartComponent 不应成功")
+	}
+	if !strings.Contains(msg, "初始化失败") {
+		t.Fatalf("错误应说明 seed 失败，实得 %q", msg)
+	}
+
+	// RestartComponent 两条路径（managed 与否）都必须被挡。
+	ok, msg = m.RestartComponent("gateway")
+	if ok {
+		t.Fatal("seed 失败后 RestartComponent 不应成功")
+	}
+	if !strings.Contains(msg, "初始化失败") {
+		t.Fatalf("错误应说明 seed 失败，实得 %q", msg)
+	}
+
+	// seedState=running 同理必须被挡。
+	m.mu.Lock()
+	m.seedState = "running"
+	m.mu.Unlock()
+	ok, msg = m.StartComponent("admin")
+	if ok {
+		t.Fatal("seed 运行中 StartComponent 不应成功")
+	}
+	if !strings.Contains(msg, "正在进行中") {
+		t.Fatalf("错误应说明正在进行中，实得 %q", msg)
+	}
+
+	// 变异验证：去掉 startManagedDaemon 的 seedState 检查，StartComponent 会返回
+	// "找不到 admin.exe"（因为 supervisor 目录里没有真 exe）——不是 seed 相关错误。
+}

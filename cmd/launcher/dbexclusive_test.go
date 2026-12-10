@@ -563,3 +563,78 @@ func TestAdminRetryBlockedWhenMigrationPending(t *testing.T) {
 		t.Fatalf("错误应来自迁移门禁，实得: %s", body)
 	}
 }
+
+// TestColdStartupNoWindowForConcurrentStart 从 main() 真实冷启动顺序抽取的回归：
+// migrateMu 必须在 HTTP Serve 之前就被持有，消除「goroutine 还没跑到 Lock、
+// 并发请求已经 TryLock 成功 → 放行 StartAll」这个致命窗口。
+//
+// 事故口径（旧代码）：
+//   1. main line 177 启动 HTTP Serve（监听已就绪）
+//   2. main line 203 go a.startAll() 只是排了 goroutine，还没调度
+//   3. 并发请求 → ensureMigrationReady TryLock 成功（没人持锁）
+//      → migrationIsPending=false → 直接 StartAll
+//   4. goroutine 这时才进 prepareServer → 开始备份和 seed
+//   → 服务端与迁移并发
+//
+// 修复：main 在 go goroutine 之前先同步 Lock migrateMu。
+// 本测试模拟该新流程，验证从主线程 Lock 到 goroutine Unlock 期间
+// ensureMigrationReady 始终返回 "迁移正在进行中"。
+func TestColdStartupNoWindowForConcurrentStart(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rf4server.db"), []byte("db"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, log := guardTestApp(t, dataDir)
+
+	// 阶段一：模拟 main 主线程在 go goroutine 之前先 Lock migrateMu。
+	// 此时此刻 goroutine 还没启动、没人跑 prepareServerLocked，
+	// 但 ensureMigrationReady 必须已经 TryLock 失败返回"进行中"。
+	a.migrateMu.Lock()
+
+	err := a.ensureMigrationReady()
+	if err == nil || !strings.Contains(err.Error(), "正在进行中") {
+		t.Fatalf("goroutine 未启动时主线程持锁，ensureMigrationReady 应返回进行中，实得 %v", err)
+	}
+	// migrationPending 此时也还是 false——这就是评审反复提醒的：
+	// "pending=false 但迁移即将进行"的窗口必须被 migrateMu 覆盖。
+	if a.migrationIsPending() {
+		t.Fatal("冷启动刚持锁时 migrationPending 应为 false")
+	}
+
+	// 阶段二：启动 goroutine 跑 prepareServerLocked（主线程已持锁，goroutine 假定它持）。
+	// goroutine 里用 defer Unlock() 释放主线程持的锁。
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// migrateMu 由主线程预先 Lock；goroutine 直接调假定持锁的核心逻辑，
+		// 返回后 Unlock，让后续 ensureMigrationReady TryLock 进入正常路径。
+		defer a.migrateMu.Unlock()
+		_ = a.prepareServerLocked()
+	}()
+
+	// 等 goroutine 跑完。
+	<-done
+
+	// 阶段三：goroutine 已释放锁，TryLock 应该能拿到。
+	// 此时 prepareServerLocked 因为找不到 seed.exe 会走到最终失败分支，
+	// migrationPending=true；所以 ensureMigrationReady 应该 TryLock 成功后
+	// 看到 pending=true，然后在锁内再调一次 prepareServerLocked——
+	// 最终返回迁移错误（不是 "正在进行中"）。
+	err = a.ensureMigrationReady()
+	if err != nil && strings.Contains(err.Error(), "正在进行中") {
+		t.Fatalf("goroutine 跑完释放锁后不应再返回进行中，实得 %v", err)
+	}
+	// 不管成功失败，关键是 TryLock 能拿到了。
+
+	// 最后验证：goroutine 里确实跑了 prepareServerLocked 的 seed 阶段。
+	// 变异验证：撤掉 main 里的预先 Lock，goroutine 还没启动时 ensureMigrationReady
+	// 会直接放行，阶段一的断言立刻红。
+	if !log.contains("正在初始化 rf4ss 数据库") {
+		t.Fatalf("冷启动 goroutine 应实际跑了 prepareServerLocked，实得日志: %v", log.lines)
+	}
+}

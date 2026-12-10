@@ -1129,7 +1129,13 @@ type joinDialog struct {
 	autoStartAfterLogin bool
 
 	// authRevoked 表示服务端已明确吊销会话（密码被改 / 账号被停用 / token 失效）。
-	// 此时主按钮必须禁用，让用户重新认证，而不是把点击当成一次静默重试。
+	// 此时主按钮必须禁用，而不是把点击当成一次静默重试。
+	//
+	// 但它**不能是死路**：独立「登录」按钮已并入主按钮，吊销状态下主按钮又是灰的，
+	// 如果这个标志只能靠重启程序清除，普通鼠标用户就永远登不回来（实测评审指出：
+	// 只有密码框回车能绕过禁用状态，而那是隐藏操作）。
+	// 出口是「用户重新输入密码」：clearRevokedOnPasswordReentry 在密码非空时
+	// 清掉吊销标记，让主按钮变回可点，见 markFieldChanged。
 	authRevoked bool
 
 	startReady  bool
@@ -2181,6 +2187,25 @@ func (d *joinDialog) canStart() bool {
 	return d.sessionReady(*d.session, cfg)
 }
 
+// startButtonLabel 是主按钮的文案，反映「这一下会做什么」。
+//
+// 抽成方法而不是画的时候现拼，是为了让测试能直接断言文案：
+// 按钮在吊销态是灰的，如果文案还写着「启动游戏加入服务器」，用户会以为按钮坏了。
+// 吊销态必须明说「请重新输入密码」——那是解除禁用唯一的鼠标出口。
+func (d *joinDialog) startButtonLabel() string {
+	switch {
+	case d.starting:
+		return "正在校验…"
+	case d.loginBusy && d.autoStartAfterLogin:
+		return "正在登录并启动…"
+	case d.authRevoked:
+		return "请重新输入密码后登录"
+	case d.session == nil:
+		return "登录并启动游戏"
+	}
+	return "启动游戏加入服务器"
+}
+
 // canStartWithLogin 是「已登录」的严格判断，供需要区分两态的绘制逻辑使用。
 func (d *joinDialog) canStartWithLogin() bool {
 	return d.session != nil && d.canStart()
@@ -2303,6 +2328,30 @@ func (d *joinDialog) invalidateLogin() {
 	d.refreshStartReady()
 }
 
+// clearRevokedOnPasswordReentry 在用户**重新输入了密码**时解除吊销禁用。
+//
+// 为什么只在「密码非空」时解除，而不是在任意输入上：
+// 密码非空是 canStart() 的必要条件，所以这个判据不会让吊销状态在没有新密码的
+// 情况下被放开——没有新密码时按钮依旧灰着，用户不会把点击变成一次静默重试。
+//
+// 为什么不会在同一次回调里自己拆掉闸门：
+// 吊销标记来自后台结果（applyInitResult / finishStart），那些路径是**程序**改
+// 密码框（newSecretInputField 直接替换、不经过 markFieldChanged），因此不会触发
+// 这里的解除。只有用户真正键入/粘贴/删除密码才会走进 markFieldChanged。
+//
+// 解除后主按钮恢复可点，点一下就会带着新密码走「登录 + 启动」一步流程；
+// 这是吊销后普通鼠标用户唯一的出口（独立登录按钮已随本 PR 删除）。
+func (d *joinDialog) clearRevokedOnPasswordReentry() {
+	if !d.authRevoked {
+		return
+	}
+	if strings.TrimSpace(d.fields[targetPassword].value()) == "" {
+		return
+	}
+	d.authRevoked = false
+	logfAsync("用户重新输入密码，已解除会话吊销锁定，可重新登录启动")
+}
+
 func detectConnMode(serverText string) int {
 	raw := strings.TrimSpace(serverText)
 	if raw == "" {
@@ -2398,7 +2447,11 @@ func (d *joinDialog) markFieldChanged(idx int) {
 		d.invalidateLogin()
 		d.infoText = ""
 	}
-	if idx != targetPassword {
+	if idx == targetPassword {
+		// 吊销后主按钮是灰的、独立登录键也已删除，重新输入密码是用户唯一的鼠标
+		// 出口；没有这一步，普通用户只能重启程序（见 authRevoked 的注释）。
+		d.clearRevokedOnPasswordReentry()
+	} else {
 		d.scheduleUserSave()
 	}
 	d.refreshStartReady()
@@ -3125,6 +3178,12 @@ func (d *joinDialog) startAction() {
 		return
 	}
 	logfAsync("点击「启动游戏加入服务器」")
+	if d.authRevoked {
+		// 吊销后主按钮是灰的，鼠标点不到；但密码框回车会直接走到这里。
+		// 与其静默重试一次注定失败的登录，不如把必须做的那一步讲清楚。
+		d.setError("会话已被服务端吊销（密码被修改、账号被停用或登录失效），请重新输入密码后再启动", targetPassword)
+		return
+	}
 	if d.session == nil {
 		// 一步到位：还没登录就先把登录发起来，成功后自动继续启动。
 		// 原来这里直接报「请先登录服务器」，用户要点两次（先登录、再启动）。
@@ -4639,18 +4698,7 @@ func (d *joinDialog) drawLaunchTab(g *gfx, fs *fontSet, l dialogLayout, w, h flo
 
 	d.drawSteps(g, fs, l)
 
-	// 按钮文案反映「这一下会做什么」：未登录时是登录+启动一步完成，
-	// 已登录时才是纯启动，避免用户以为还要先点底部登录。
-	startLabel := "启动游戏加入服务器"
-	switch {
-	case d.starting:
-		startLabel = "正在校验…"
-	case d.loginBusy && d.autoStartAfterLogin:
-		startLabel = "正在登录并启动…"
-	case d.session == nil:
-		startLabel = "登录并启动游戏"
-	}
-	d.drawButton(g, fs, l.start, joinText(startLabel), btnPrimary, !d.startReady,
+	d.drawButton(g, fs, l.start, joinText(d.startButtonLabel()), btnPrimary, !d.startReady,
 		d.hover[targetStart], d.pressBtn == targetStart)
 
 	// 左侧连接表单卡

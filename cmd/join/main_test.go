@@ -635,6 +635,11 @@ func TestDialogLoginSuccessKeepsSessionReady(t *testing.T) {
 
 // TestDialogLoginSuccessAutoStartsWhenTriggeredByStart 由主按钮发起的登录：
 // 登录成功后必须自动继续启动，而不是等用户再点一次。
+//
+// 断言口径：必须真的进入启动流程（d.starting == true），且没有报错。
+// 原来的写法是 `if !d.starting && d.errText != "" { fail }`——那是个恒真式：
+// starting=false 且 errText=="" 时直接通过，等于「既没启动、也没报错」这种
+// 真正的失败会被判成功。评审指出后改为直接断言两个状态，不再依赖否定组合。
 func TestDialogLoginSuccessAutoStartsWhenTriggeredByStart(t *testing.T) {
 	d := newDialogStateForTest(t)
 	session := *d.session
@@ -648,10 +653,18 @@ func TestDialogLoginSuccessAutoStartsWhenTriggeredByStart(t *testing.T) {
 	if d.autoStartAfterLogin {
 		t.Fatal("自动启动标记应在完成一次后清除")
 	}
-	// startAction 会把 starting 置位（后台任务表在测试环境不会真的拉起游戏）。
-	if !d.starting && d.errText != "" {
-		t.Fatalf("自动启动既未开始也不应报错: %q", d.errText)
+	if d.errText != "" {
+		t.Fatalf("登录成功后自动启动不应报错: %q", d.errText)
 	}
+	if !d.starting {
+		t.Fatal("登录成功后必须进入启动流程（starting=true），否则用户还是得再点一次")
+	}
+	// 收尾：startAction 起了后台 goroutine 并发 post 消息，测试环境没有窗口，
+	// 这里把状态复位，避免影响同包其它用例读到半启动状态。
+	d.starting = false
+	d.taskMu.Lock()
+	d.startResult = nil
+	d.taskMu.Unlock()
 }
 
 // TestDialogStartWithoutLoginTriggersLogin 未登录直接点主按钮：应发起登录并

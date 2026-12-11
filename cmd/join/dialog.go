@@ -2564,9 +2564,17 @@ func (d *joinDialog) selectLanguage(code string) {
 	}
 	d.lang = code
 	setJoinLanguage(d.lang)
+	if !d.regionOverrideLocked() {
+		region := gameRegionFromLocaleTag(d.lang)
+		d.base.Region = region
+		d.local.Region = region
+		d.result.Config.Region = region
+	}
 
+	sysLang := systemPrimaryLanguage()
 	cfg := d.base
 	cfg.Language = d.lang
+	cfg.SystemLanguage = sysLang
 	if err := saveConfig(d.path, cfg); err != nil {
 		logfAsync("保存界面语言失败: %v", err)
 		d.setError("保存配置失败: "+err.Error(), targetNone)
@@ -2574,6 +2582,9 @@ func (d *joinDialog) selectLanguage(code string) {
 		d.base.Language = d.lang
 		d.local.Language = d.lang
 		d.result.Config.Language = d.lang
+		d.base.SystemLanguage = sysLang
+		d.local.SystemLanguage = sysLang
+		d.result.Config.SystemLanguage = sysLang
 		d.saveHint = "已保存"
 		d.clearError()
 	}
@@ -2583,6 +2594,11 @@ func (d *joinDialog) selectLanguage(code string) {
 		procSetWindowTextW.Call(d.hwnd, uintptr(unsafe.Pointer(title)))
 		procInvalidateRect.Call(d.hwnd, 0, 1)
 	}
+}
+
+func (d *joinDialog) regionOverrideLocked() bool {
+	region, _ := firstOverride(d.overrides.Region, runtimeOverridesFromEnv().Region)
+	return region != ""
 }
 
 func (d *joinDialog) cycleLanguage() {
@@ -2749,14 +2765,21 @@ func (d *joinDialog) applyInitResult() {
 	resolved := res.Resolved
 	d.base = resolved.Config
 	d.base.Language = d.lang
+	d.base.SystemLanguage = d.local.SystemLanguage
 	d.base.Theme = d.themeID
 	d.base.AccentColor = d.accentColor
-	d.local.Language = d.lang
 	d.local.Theme = d.themeID
 	d.local.AccentColor = d.accentColor
 	resolved.Config.Language = d.lang
+	resolved.Config.SystemLanguage = d.local.SystemLanguage
 	resolved.Config.Theme = d.themeID
 	resolved.Config.AccentColor = d.accentColor
+	if chosen := joini18n.Normalize(d.lang); chosen != "" && !d.regionOverrideLocked() {
+		region := gameRegionFromLocaleTag(chosen)
+		d.base.Region = region
+		d.local.Region = region
+		resolved.Config.Region = region
+	}
 	d.initial = resolved
 	if canonical := canonicalServer(resolved.Config.Host, resolved.Config.Port); canonical != "" &&
 		!d.serverDirty && d.fields[targetServer].value() == d.initialServer {

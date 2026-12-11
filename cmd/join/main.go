@@ -41,9 +41,10 @@ type config struct {
 	ConfigKey   string `json:"config_key,omitempty"`
 	Cert        string `json:"cert"`
 	GamePath    string `json:"game_path"`
-	Region      string `json:"region"`
-	Language    string `json:"language,omitempty"`
-	Theme       string `json:"theme,omitempty"`
+	Region         string `json:"region,omitempty"`
+	Language       string `json:"language,omitempty"`
+	SystemLanguage string `json:"system_language,omitempty"`
+	Theme          string `json:"theme,omitempty"`
 	AccentColor string `json:"accent_color,omitempty"`
 
 	// 以下字段仅用于区分本地持久化值与本次远程/命令行结果，不参与 JSON 序列化。
@@ -122,7 +123,7 @@ func loadConfigAtWithMeta(path, exe string) (config, string, bool, time.Time) {
 	cfg := packaged
 	cfg.Cert = filepath.Join(exe, "server.crt")
 	cfg.localCert = "server.crt"
-	cfg.localRegion = cfg.Region
+	cfg.localRegion = ""
 	hasExplicitTheme := false
 	var cfgMod time.Time
 	if info, err := os.Stat(path); err == nil {
@@ -151,6 +152,7 @@ func loadConfigAtWithMeta(path, exe string) (config, string, bool, time.Time) {
 				cfg.Cert, cfg.localCert, cfg.certFromLocal = raw.Cert, raw.Cert, true
 			}
 			cfg.Language = joini18n.Normalize(raw.Language)
+			cfg.SystemLanguage = primaryLanguageSubtag(raw.SystemLanguage)
 			if strings.TrimSpace(raw.Theme) != "" {
 				hasExplicitTheme = true
 			}
@@ -181,12 +183,10 @@ func saveConfigAt(path string, cfg config, exe string) error {
 	if rel, err := filepath.Rel(exe, stored.Cert); err == nil && !strings.HasPrefix(rel, "..") {
 		stored.Cert = rel
 	}
-	// 窗口不编辑区域；远程或临时覆盖值不应污染本地用户设置。
+	// 窗口不编辑区域；仅保留 join.json 中原本显式配置的本地区域，
+	// 未显式配置时留空，确保后续启动继续随电脑 Windows 语言自动匹配。
 	if !cfg.regionFromLocal {
 		stored.Region = cfg.localRegion
-		if strings.TrimSpace(stored.Region) == "" {
-			stored.Region = packagedDefaults().Region
-		}
 	}
 	b, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
@@ -800,6 +800,7 @@ func main() {
 	// 诊断模式：RF4诊断.exe（或 --diagnose）只做只读检查，不写日志、不改系统。
 	if diagnoseRequested() {
 		saved, _ := loadConfig()
+		reconcileStartupLanguage(&saved, systemPrimaryLanguage())
 		setJoinLanguage(resolveJoinLanguage(scanLanguageArg(os.Args[1:]), joinLanguageFromEnv(), saved.Language))
 		os.Exit(runDiagnose())
 	}
@@ -918,10 +919,22 @@ func main() {
 		logStep(*step)
 		steps = append(steps, *step)
 	}
-	localCfg, _ := loadConfig()
+	localCfg, localCfgPath := loadConfig()
+	prevSys := primaryLanguageSubtag(localCfg.SystemLanguage)
+	if prevSys == "" {
+		prevSys = localCfg.Language
+	}
+	curSys := systemPrimaryLanguage()
+	if reconcileStartupLanguage(&localCfg, curSys) {
+		logf("检测到 Windows 系统语言变化（%s → %s），启动语言自动切换为当前 Windows 语言", prevSys, curSys)
+		if _, err := os.Stat(localCfgPath); err == nil {
+			if err := saveConfig(localCfgPath, localCfg); err != nil {
+				logf("保存自动切换后的语言配置失败: %v", err)
+			}
+		}
+	}
 	lang := resolveJoinLanguage(overrides.Language, joinLanguageFromEnv(), localCfg.Language)
 	setJoinLanguage(lang)
-	localCfg.Language = lang
 	resolver := newRuntimeResolver()
 	var resolved runtimeConfig
 	if dryRun {
@@ -944,6 +957,7 @@ func main() {
 		resolved = preview
 	}
 	cfg := resolved.Config
+	logf("语言与区域: 系统语言=%s 界面语言=%s 游戏区域=%s", systemJoinLanguage(), lang, cfg.Region)
 	if dryRun {
 		logRuntimeConfig(resolved)
 		logf("配置: 游戏=%q 区域=%s 证书=%s", cfg.GamePath, cfg.Region, cfg.Cert)

@@ -1,4 +1,4 @@
-//go:build windows
+﻿//go:build windows
 
 package main
 
@@ -194,38 +194,37 @@ const (
 	targetLangOpt1        = 41
 	targetLangOpt2        = 42
 	targetLangOpt3        = 43
-	targetLangOpt4        = 44
-	targetTabTheme        = 45
-	targetThemePreset0    = 46
-	targetThemePreset1    = 47
-	targetThemePreset2    = 48
-	targetThemePreset3    = 49
-	targetThemePreset4    = 50
-	targetThemePreset5    = 51
-	targetAccentSwatch0   = 52
-	targetAccentSwatch1   = 53
-	targetAccentSwatch2   = 54
-	targetAccentSwatch3   = 55
-	targetAccentSwatch4   = 56
-	targetAccentSwatch5   = 57
-	targetAccentSwatch6   = 58
-	targetAccentSwatch7   = 59
-	targetAccentCustom    = 60
-	targetThemeReset      = 61
+	targetTabTheme        = 44
+	targetThemePreset0    = 45
+	targetThemePreset1    = 46
+	targetThemePreset2    = 47
+	targetThemePreset3    = 48
+	targetThemePreset4    = 49
+	targetThemePreset5    = 50
+	targetAccentSwatch0   = 51
+	targetAccentSwatch1   = 52
+	targetAccentSwatch2   = 53
+	targetAccentSwatch3   = 54
+	targetAccentSwatch4   = 55
+	targetAccentSwatch5   = 56
+	targetAccentSwatch6   = 57
+	targetAccentSwatch7   = 58
+	targetAccentCustom    = 59
+	targetThemeReset      = 60
 
 	// 标题栏最小化键与贡献者页。
-	targetMinimize       = 62
-	targetTabCredits     = 63
-	targetCreditsRefresh = 64
-	targetCreditsRepo    = 65
+	targetMinimize       = 61
+	targetTabCredits     = 62
+	targetCreditsRefresh = 63
+	targetCreditsRepo    = 64
 
 	// 数据迁移页：备份列表、立即备份、打开备份目录、打开顺序说明。
-	targetTabMigrate     = 66
-	targetMigrateBackup  = 67
-	targetMigrateOpenDir = 68
+	targetTabMigrate     = 65
+	targetMigrateBackup  = 66
+	targetMigrateOpenDir = 67
 
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 69
+	targetCount = 68
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -955,7 +954,7 @@ type dialogLayout struct {
 	topStatusArea rectF
 	language      rectF
 	langMenu      rectF
-	langOptions   [5]rectF
+	langOptions   [4]rectF
 	close         rectF
 	minimize      rectF
 
@@ -2303,7 +2302,7 @@ func (d *joinDialog) targetEnabled(target int) bool {
 		return true
 	}
 	switch target {
-	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4,
+	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3,
 		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
 		targetTabMigrate, targetTabCredits,
 		targetTopStatus, targetGoServer, targetAccountGoLaunch, targetCreditsRepo:
@@ -3756,7 +3755,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		y := float32(int16((lparam >> 16) & 0xFFFF))
 		d.mouseX, d.mouseY = x, y
 		tr := d.hitTarget(x, y)
-		if d.langMenuOpen && tr != targetLanguage && (tr < targetLangOpt0 || tr > targetLangOpt4) {
+		if d.langMenuOpen && tr != targetLanguage && (tr < targetLangOpt0 || tr > targetLangOpt3) {
 			d.langMenuOpen = false
 			d.pressBtn = -1
 			procInvalidateRect.Call(d.hwnd, 0, 0)
@@ -3822,7 +3821,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					openFileWithShell(creditsRepoURL)
 				case targetLanguage:
 					d.langMenuOpen = !d.langMenuOpen
-				case targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3, targetLangOpt4:
+				case targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3:
 					langs := joini18n.Supported()
 					idx := btn - targetLangOpt0
 					if idx >= 0 && idx < len(langs) {

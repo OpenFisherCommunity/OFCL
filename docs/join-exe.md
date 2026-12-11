@@ -22,9 +22,9 @@
 - 本机 443 反代只在目标不是本机 443 时启动。
 - 诊断模式只读，不修改 hosts、证书、Session 或客户端文件。
 
-## 界面语言
+## 界面语言与游戏区域
 
-join 窗口支持简体中文、English、日本語、Français、Русский。右上角语言按钮会循环切换并立即写入 `join.json` 的 `language` 字段。
+join 窗口支持简体中文、English、日本語、Français、Русский。启动时默认按 Windows 系统显示语言自动选择（未匹配到支持的语言时默认简体中文），仅在界面中手动切换语言时写入 `join.json` 的 `language` 字段。
 
 启动时的语言优先级：
 
@@ -34,7 +34,12 @@ join 窗口支持简体中文、English、日本語、Français、Русский
 4. Windows 显示语言
 5. 简体中文
 
-语言只影响界面、提示框和诊断报告，不改变服务器签名配置、证书或登录协议。
+启动 `rf4_x64.exe` 时携带的 `-region` 参数优先级如下：
+
+1. `--region` / `RF4_JOIN_REGION`
+2. 玩家选择的界面语言（`--lang`、`RF4_JOIN_LANG`/`RF4_LANG`、`join.json` 的 `language` 或界面语言菜单切换）：`zh→CN`、`en→EN`、`ja→JP`、`fr→FR`、`ru→RU`
+3. 远程签名配置、`join.json` 的 `region` 或打包默认值
+4. 电脑 Windows 语言自动匹配（`CN`/`EN`/`RU`/`FR`/`JP`/`DE`/`PL`/`KR`/`ES`/`PT`/`IT`，未匹配时默认 `CN`），且不会把自动识别结果固化进 `join.json`
 
 ## 相关源码
 

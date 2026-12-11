@@ -63,7 +63,7 @@ func TestCookieMaxAge(t *testing.T) {
 
 // 语言表是加语言的唯一真源：每门语言的页面壳字段必须齐全且自洽。
 func TestLangTableComplete(t *testing.T) {
-	want := []string{"zh", "en", "ru", "ja", "fr"}
+	want := []string{"zh", "en", "ru", "fr"}
 	if len(langs) != len(want) {
 		t.Fatalf("语言表有 %d 门，期望 %d：%+v", len(langs), len(want), langs)
 	}
@@ -75,9 +75,8 @@ func TestLangTableComplete(t *testing.T) {
 		if s.code != code || s.htmlLang == "" || s.title == "" || s.native == "" || s.aria == "" || len(s.accept) == 0 {
 			t.Fatalf("语言 %q 的页面壳字段不全：%+v", code, *s)
 		}
-		// ja 写汉字，判据是「零简体字形」而不是「零 CJK」，见 panelui_test.go 的 simplifiedRE。
-		if i > 0 && (code != "ja" && cjkRE.MatchString(s.title+s.aria+s.native) ||
-			code == "ja" && simplifiedRE.MatchString(s.title+s.aria+s.native)) {
+		// 除 zh 外的语言，页面壳里应零 CJK。
+		if i > 0 && cjkRE.MatchString(s.title+s.aria+s.native) {
 			t.Fatalf("语言 %q 的页面壳文字仍含未译文：title=%q aria=%q native=%q",
 				code, s.title, s.aria, s.native)
 		}
@@ -86,16 +85,11 @@ func TestLangTableComplete(t *testing.T) {
 
 var cjkRE = regexp.MustCompile(`[\x{3000}-\x{303f}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]`)
 
-// simplifiedRE 是「简体字形」的抽样集：日文也写汉字，用 cjkRE 判 ja 页会把合法日文判红；
-// 但简体字（与日本新字体字形不同）出现在日文页就是漏翻或抄了 zh 原文。
-// 这不是完整的简繁映射，只覆盖本仓库 UI 里真实会出现的字，宁漏不误伤。
-var simplifiedRE = regexp.MustCompile(`[\x{9875}\x{8bbe}\x{5f00}\x{8fd9}\x{65f6}\x{540e}\x{53d1}\x{7ecf}\x{8bf4}\x{5bf9}\x{95ee}\x{9898}\x{8fd8}\x{95e8}\x{8f66}\x{957f}\x{89c1}\x{8fb9}\x{53d8}\x{5355}\x{663e}\x{7ebf}\x{7f51}\x{5173}\x{9009}\x{7f16}\x{8bfb}\x{5e93}\x{8ba4}\x{8bc1}\x{6743}\x{5f55}\x{5ba1}\x{7b7e}\x{56fe}\x{9c7c}\x{635e}\x{6302}\x{7f57}\x{8f6f}\x{952e}\x{76d8}\x{52a1}\x{5458}\x{5e94}\x{6001}\x{8bd5}\x{9a8c}\x{68c0}\x{4f20}\x{7f13}\x{51b2}\x{8282}\x{7eaa}\x{5f55}\x{8f93}]+`)
-
 // 切换控件现在是「国旗 + 本语言名」的收起按钮 + 展开菜单，判据随之分成两半：
 //
-//	按钮块 = 用户此刻看到的这门语言，en / ru 页零 CJK、ja 页零简体字形；
+//	按钮块 = 用户此刻看到的这门语言，en / ru / fr 页零 CJK；
 //	菜单块 = 语言清单，按「各语言用自己的话写」的规矩出现 简体中文 / English /
-//	         Русский / 日本語 / Français，所以菜单里有中文是设计，不是漏翻。
+//	         Русский / Français，所以菜单里有中文是设计，不是漏翻。
 //
 // 两件事分开断言，才不会为了过测试把菜单也压成一种语言。
 func buttonBlock(t *testing.T, nav string) string {
@@ -118,7 +112,6 @@ func assertMenuHasAllLangs(t *testing.T, nav, cur string) {
 		{"zh", "简体中文"},
 		{"en", "English"},
 		{"ru", "Русский"},
-		{"ja", "日本語"},
 		{"fr", "Français"},
 	} {
 		code := spec.code
@@ -171,17 +164,8 @@ func TestLangSwitchHTML(t *testing.T) {
 	}
 	assertMenuHasAllLangs(t, ru, "ru")
 
-	// ja 按钮写「日本語」：汉字合法，简体字形不合法。
-	jaBtn := buttonBlock(t, LangSwitchHTML("ja"))
-	if simplifiedRE.MatchString(jaBtn) {
-		t.Fatalf("ja 切换按钮含简体字形：%s", jaBtn)
-	}
-	if !strings.Contains(jaBtn, "日本語") {
-		t.Fatalf("ja 切换按钮应显示「日本語」：%s", jaBtn)
-	}
-
 	// 国旗是内联 SVG：Windows 的 Emoji 字体没有国旗字形，用 emoji 等于不显示。
-	for _, lang := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, lang := range []string{"zh", "en", "ru", "fr"} {
 		html := LangSwitchHTML(lang)
 		if !strings.Contains(html, `class="ls-flag"`) || !strings.Contains(html, "<svg") {
 			t.Fatalf("%s 切换控件缺少内联国旗：%s", lang, html)
@@ -216,12 +200,12 @@ func TestLangSwitchScript(t *testing.T) {
 }
 
 func TestIsLang(t *testing.T) {
-	for _, v := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, v := range []string{"zh", "en", "ru", "fr"} {
 		if !IsLang(v) {
 			t.Fatalf("IsLang(%q) 应为 true", v)
 		}
 	}
-	for _, v := range []string{"", "ZH", "en-US", "ru-RU", "de", "es"} {
+	for _, v := range []string{"", "ZH", "en-US", "ru-RU", "ja", "de", "es"} {
 		if IsLang(v) {
 			t.Fatalf("IsLang(%q) 应为 false", v)
 		}
@@ -313,28 +297,6 @@ func TestRenderPanelRussian(t *testing.T) {
 	for _, v := range extractAttrs(t, got) {
 		if cjkRE.MatchString(v) {
 			t.Fatalf("ru 页面壳用户可见文字仍含 CJK：%q（整页 %s）", v, got)
-		}
-	}
-}
-
-// ja 页面壳：日文用汉字，判据是「零简体字形」而不是「零 CJK」；
-// <html lang> / title / RF4_LANG / 切换控件四处都要切到日文。
-func TestRenderPanelJapanese(t *testing.T) {
-	got := string(RenderPanel([]byte(panelFixture), "ja"))
-	for _, want := range []string{
-		`<html lang="ja">`,
-		`<title>RF4 ローカルサーバー</title>`,
-		`window.RF4_LANG="ja";`,
-		`aria-label="言語"`,
-		`aria-checked="true" data-lang="ja"`, `>日本語</span>`,
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("ja 页面壳缺少 %q：%s", want, got)
-		}
-	}
-	for _, v := range extractAttrs(t, got) {
-		if simplifiedRE.MatchString(v) {
-			t.Fatalf("ja 页面壳用户可见文字仍含简体字形：%q（整页 %s）", v, got)
 		}
 	}
 }

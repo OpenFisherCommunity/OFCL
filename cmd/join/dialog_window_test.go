@@ -108,7 +108,7 @@ func TestDialogLayoutIncludesOpenSourceBanner(t *testing.T) {
 
 		// 语言弹出菜单（在工作区内不越界、选项不重叠）
 		assertInside(t, scale, "langMenu", l.langMenu, rectF{0, 0, w, h})
-		for i := 0; i < 5; i++ {
+		for i := 0; i < len(l.langOptions); i++ {
 			assertInside(t, scale, fmt.Sprintf("langOption[%d]", i), l.langOptions[i], l.langMenu)
 			if i > 0 && l.langOptions[i].Y <= l.langOptions[i-1].Y+l.langOptions[i-1].H {
 				t.Fatalf("scale=%.2f langOption[%d] overlaps previous", scale, i)
@@ -421,7 +421,7 @@ func TestDiagFixPlanCountAndLocalFixes(t *testing.T) {
 		t.Fatalf("unexpected fix result: fixed=%v updatedGame=%q override=%q", fixed, updatedGame, opts.GamePathOverride)
 	}
 	got, _ := loadConfigAt(cfgPath, dir)
-	if got.GamePath != gameExe || got.Region != "CN" {
+	if got.GamePath != gameExe || got.Region != packagedDefaults().Region {
 		t.Fatalf("repaired config mismatch: %+v", got)
 	}
 }

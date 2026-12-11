@@ -37,26 +37,22 @@ DEFAULT_REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from panel_en import EN_BY_ZH, RULES, RAW_CAPTURE_PATTERNS  # noqa: E402
 from panel_fr import FR_BY_ZH, FR_RULES  # noqa: E402
-from panel_ja import JA_BY_ZH, JA_RULES  # noqa: E402
 from panel_ru import RU_BY_ZH, RU_RULES  # noqa: E402
 
 # 语言注册：code → (字典, 规则)。新增语言 = 加一个模块 + 在这里加一行。
 LANG_TABLES = {
     "en": (EN_BY_ZH, RULES),
     "ru": (RU_BY_ZH, RU_RULES),
-    "ja": (JA_BY_ZH, JA_RULES),
     "fr": (FR_BY_ZH, FR_RULES),
 }
 
 # 回退链：每门语言一条，前面缺值往后借，最后一档是 zh 原文。
 #
-# 为什么不是一条线性 CHAIN：早期的 ["ja","ru","en","zh"] 让 ja 缺译时借到俄文，
-# 但日文用户读不懂西里尔字母——那是把「没翻译」换成「看不懂的另一种外语」。
-# 回退是「用户能看懂」的排序，不是切换控件里的展示顺序，所以按语言分别列。
+# 为什么不是一条线性 CHAIN：早期的 ["ru","en","zh"] 让 ru 缺译时借到 en，
+# 但各语言用户母语不同，回退是「用户能看懂」的排序，不是切换控件里的展示顺序。
 LANG_CHAIN = {
     "en": ["en", "zh"],
     "ru": ["ru", "en", "zh"],
-    "ja": ["ja", "en", "zh"],
     "fr": ["fr", "en", "zh"],
 }
 
@@ -75,10 +71,10 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 // 生成物：不要手改。源文件 tools/panel_en.py + tools/panel_ru.py，生成命令 tools/gen_panel_i18n.py。
 // 口径：只翻「用户看得到的字」（文本节点 + title/placeholder/aria-label/alt）；
 // 日志正文、玩家数据不在字典里，因而保留中文。zh 页不做任何替换。
-// 回退链：每门语言一条（en→zh、ru→en→zh、ja→en→zh、fr→en→zh）。缺译不会露 key，也不会空白。
+// 回退链：每门语言一条（en→zh、ru→en→zh、fr→en→zh）。缺译不会露 key，也不会空白。
 (function () {
   // CHAIN 是 lang → [自己, 兜底…, "zh"] 的表，不是线性顺序：
-  // ja 缺译借 en 而不是 ru——日文用户读不懂西里尔字母。
+  // ru 缺译借 en 再借 zh，fr 同理。
   var CHAIN = __CHAIN__;
   var MAPS = __MAPS__;
   var RULES = __RULES__;

@@ -248,14 +248,10 @@ func TestRevokedRecoveryStringsAreTranslated(t *testing.T) {
 			continue
 		}
 		for lang, value := range map[string]string{
-			"en": item.En, "ja": item.Ja, "fr": item.Fr, "ru": item.Ru,
+			"en": item.En, "fr": item.Fr, "ru": item.Ru,
 		} {
 			if value == "" || value == source {
 				t.Errorf("lang=%s 未翻译吊销恢复文案: %q", lang, source)
-				continue
-			}
-			// 日文正文允许汉字（本来就用汉字）；拉丁/西里尔语言不该残留中文。
-			if lang == "ja" {
 				continue
 			}
 			if hasHan(value) {

@@ -190,8 +190,11 @@ func TestEnsureConfigFileRestoresCorruptJSON(t *testing.T) {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		t.Fatalf("还原后的配置无法解析: %v", err)
 	}
-	if cfg.Cert == "" || cfg.Region != "CN" {
+	if cfg.Cert == "" {
 		t.Fatalf("还原内容不完整: %+v", cfg)
+	}
+	if loaded, _ := loadConfigAt(path, dir); loaded.Region != packagedDefaults().Region {
+		t.Fatalf("还原后区域不匹配默认系统区域: got=%q want=%q", loaded.Region, packagedDefaults().Region)
 	}
 }
 

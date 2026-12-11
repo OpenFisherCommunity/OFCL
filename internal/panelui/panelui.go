@@ -37,8 +37,8 @@ type langSpec struct {
 	accept   []string // Accept-Language 主语言标签
 }
 
-// menu 的口径是**语言自称**，取 CLDR / UI 惯例写法：English、Русский、日本語、Français，
-// 中文写「简体中文」而不是「中文」，因为对照的是 ja「日本語」这种自称写法。
+// menu 的口径是**语言自称**，取 CLDR / UI 惯例写法：English、Русский、Français，
+// 中文写「简体中文」而不是「中文」，方便对照。
 // 四个非中文名都不含 CJK，所以这些字样同时充当「非中文页零中文」的证据：
 // 看上去只是 UX，实际也是那组断言的载体，改之前先想清楚。
 //
@@ -49,18 +49,14 @@ const (
 	flagCN = "<rect width='24' height='18' fill='#de2910'/><path fill='#ffde00' d='M4.5 2 5.6 5.3 9.1 5.3 6.3 7.4 7.4 10.7 4.5 8.7 1.7 10.7 2.8 7.4 0 5.3 3.5 5.3Z'/><circle cx='9.4' cy='2.6' r='.9' fill='#ffde00'/><circle cx='11.2' cy='4.7' r='.9' fill='#ffde00'/><circle cx='11.2' cy='7.4' r='.9' fill='#ffde00'/><circle cx='9.4' cy='9.5' r='.9' fill='#ffde00'/>"
 	flagGB = "<rect width='24' height='18' fill='#012169'/><path d='M0 0 24 18M24 0 0 18' stroke='#fff' stroke-width='3.6'/><path d='M0 0 24 18M24 0 0 18' stroke='#c8102e' stroke-width='1.8'/><path d='M12 0v18M0 9h24' stroke='#fff' stroke-width='6'/><path d='M12 0v18M0 9h24' stroke='#c8102e' stroke-width='3.4'/>"
 	flagRU = "<rect width='24' height='6' fill='#fff'/><rect y='6' width='24' height='6' fill='#0039a6'/><rect y='12' width='24' height='6' fill='#d52b1e'/>"
-	flagJP = "<rect width='24' height='18' fill='#fff'/><circle cx='12' cy='9' r='5.4' fill='#bc002d'/>"
 	flagFR = "<rect width='8' height='18' fill='#0055a4'/><rect x='8' width='8' height='18' fill='#fff'/><rect x='16' width='8' height='18' fill='#ef4135'/>"
 )
 
 var langs = []langSpec{
 	{code: "zh", htmlLang: "zh-CN", title: "RF4 本地服务器", native: "中文", menu: "简体中文", flag: flagCN, aria: "语言 / Language", accept: []string{"zh"}},
 	{code: "en", htmlLang: "en", title: "RF4 Local Server", native: "EN", menu: "English", flag: flagGB, aria: "Language", accept: []string{"en"}},
-	// 俄文页的 <title> 不能含中文，否则 en/ru 页「零 CJK」的口径在这里破功；
-	// ja 页同理，但判据是「零简体字形」（日文本身写汉字）。
+	// 俄文页的 <title> 不能含中文，否则 en/ru 页「零 CJK」的口径在这里破功。
 	{code: "ru", htmlLang: "ru", title: "RF4 · Локальный сервер", native: "RU", menu: "Русский", flag: flagRU, aria: "Язык", accept: []string{"ru"}},
-	// 日文页：汉字合法，但简体字不合法（口径见 panelui_test.go 的 jaPageOnly）。
-	{code: "ja", htmlLang: "ja", title: "RF4 ローカルサーバー", native: "日本語", menu: "日本語", flag: flagJP, aria: "言語", accept: []string{"ja"}},
 	// 法文页：拉丁字母加变音符号，判据与 en/ru 一样是「零 CJK」（变音符号不在 CJK 区间）。
 	{code: "fr", htmlLang: "fr", title: "RF4 Serveur local", native: "FR", menu: "Français", flag: flagFR, aria: "Langue", accept: []string{"fr"}},
 }
@@ -115,7 +111,7 @@ func LangFromRequest(r *http.Request) (string, bool) {
 // 拿到的都是一棵完整的链接列表，不是一堆空壳。
 //
 // 零 CJK 口径的载体：按钮与菜单里出现的字全部来自各语言自己的 menu，
-// 除当前语言外不出现别的语言的字样——en 页不会漏出「中文」，ja 页不会漏出简体字。
+// 除当前语言外不出现别的语言的字样——en 页不会漏出「中文」。
 func LangSwitchHTML(lang string) string {
 	cur := langByCode(lang)
 	if cur == nil {

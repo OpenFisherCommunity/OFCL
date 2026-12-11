@@ -23,16 +23,13 @@ func TestNewlyAddedStringsTranslatedAllLanguages(t *testing.T) {
 		"开源项目凝聚了众多开发者的贡献；点击卡片可跳转其 GitHub 主页。",
 		"感谢以上所有在 GitHub 提交记录中做出贡献的朋友，以及社区内协助测试、翻译、反馈问题的每一位成员。",
 	}
-	langs := []string{"en", "ja", "fr", "ru"}
+	langs := []string{"en", "fr", "ru"}
 
 	for _, lang := range langs {
 		for _, src := range samples {
 			got := Text(lang, src)
 			if got == "" || got == src {
 				t.Fatalf("lang=%s did not translate %q (got %q)", lang, src, got)
-			}
-			if lang == "ja" {
-				continue
 			}
 			for _, r := range got {
 				if unicode.Is(unicode.Han, r) || r == '，' {

@@ -22,7 +22,7 @@ import (
 var (
 	packagedHost          = "127.0.0.1"
 	packagedPort          = "443"
-	packagedRegion        = "CN"
+	packagedRegion        = ""
 	packagedCertB64       = ""
 	packagedConfigURL     = ""
 	packagedJoinPublicKey = ""
@@ -200,7 +200,7 @@ func packagedDefaults() config {
 	}
 	region := strings.ToUpper(strings.TrimSpace(packagedRegion))
 	if len(region) != 2 {
-		region = "CN"
+		region = systemGameRegion()
 	}
 	host := strings.TrimSpace(packagedHost)
 	if host == "" {
@@ -224,7 +224,7 @@ func packagedDefaults() config {
 }
 
 func validateConfigContent(cfg config) string {
-	if len(strings.TrimSpace(cfg.Region)) != 2 {
+	if r := strings.TrimSpace(cfg.Region); r != "" && len(r) != 2 {
 		return "区域代码无效: " + cfg.Region
 	}
 	if strings.TrimSpace(cfg.Cert) == "" {

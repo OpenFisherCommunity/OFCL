@@ -10,10 +10,11 @@ func TestResolvePrecedenceAndLocaleTags(t *testing.T) {
 	cases := []struct {
 		cli, env, saved, system, want string
 	}{
-		{"ja", "en", "fr", "ru", "ja"},
+		{"fr", "en", "ru", "zh", "fr"},
 		{"", "en-US", "fr", "ru", "en"},
 		{"", "", "fr-FR", "ru", "fr"},
 		{"", "", "", "ru-RU", "ru"},
+		{"", "", "", "ja-JP", "zh"},
 		{"", "", "", "de-DE", "zh"},
 	}
 	for _, tc := range cases {
@@ -24,8 +25,63 @@ func TestResolvePrecedenceAndLocaleTags(t *testing.T) {
 	}
 }
 
+func TestReconcileStartupLanguage(t *testing.T) {
+	cases := []struct {
+		name                       string
+		savedLanguage, savedSystem string
+		currentSystem              string
+		wantLanguage, wantSystem   string
+		wantChanged                bool
+	}{
+		{
+			name:          "旧配置初始化系统基准但保留手动语言",
+			savedLanguage: "fr",
+			currentSystem: "zh-CN",
+			wantLanguage:  "fr",
+			wantSystem:    "zh",
+			wantChanged:   true,
+		},
+		{
+			name:          "系统语言变化时清除手动语言",
+			savedLanguage: "fr",
+			savedSystem:   "zh",
+			currentSystem: "en-US",
+			wantLanguage:  "",
+			wantSystem:    "en",
+			wantChanged:   true,
+		},
+		{
+			name:          "系统语言未变化时保持配置",
+			savedLanguage: "en",
+			savedSystem:   "zh-CN",
+			currentSystem: "zh-TW",
+			wantLanguage:  "en",
+			wantSystem:    "zh-CN",
+			wantChanged:   false,
+		},
+		{
+			name:          "无法检测系统语言时不修改配置",
+			savedLanguage: "ru",
+			savedSystem:   "zh",
+			currentSystem: "",
+			wantLanguage:  "ru",
+			wantSystem:    "zh",
+			wantChanged:   false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			language, system, changed := ReconcileStartupLanguage(tc.savedLanguage, tc.savedSystem, tc.currentSystem)
+			if language != tc.wantLanguage || system != tc.wantSystem || changed != tc.wantChanged {
+				t.Fatalf("ReconcileStartupLanguage()=(%q,%q,%v)，期望 (%q,%q,%v)",
+					language, system, changed, tc.wantLanguage, tc.wantSystem, tc.wantChanged)
+			}
+		})
+	}
+}
+
 func TestLanguageCycle(t *testing.T) {
-	want := []string{"en", "ja", "fr", "ru", "zh"}
+	want := []string{"en", "fr", "ru", "zh"}
 	got := "zh"
 	for _, wantCode := range want {
 		got = Next(got)
@@ -64,7 +120,7 @@ func TestCoreTranslationsHaveNoChineseForLatinAndCyrillicLanguages(t *testing.T)
 
 func TestCatalogEntriesAreComplete(t *testing.T) {
 	for source, item := range catalog {
-		if item.En == "" || item.Ja == "" || item.Fr == "" || item.Ru == "" {
+		if item.En == "" || item.Fr == "" || item.Ru == "" {
 			t.Errorf("catalog entry %q is incomplete: %+v", source, item)
 			continue
 		}
@@ -78,7 +134,7 @@ func TestCatalogEntriesAreComplete(t *testing.T) {
 
 func TestRuleTranslationsAreComplete(t *testing.T) {
 	for i, rule := range textRules {
-		if rule.text.En == "" || rule.text.Ja == "" || rule.text.Fr == "" || rule.text.Ru == "" {
+		if rule.text.En == "" || rule.text.Fr == "" || rule.text.Ru == "" {
 			t.Errorf("rule %d is incomplete: %+v", i, rule.text)
 			continue
 		}
@@ -107,7 +163,7 @@ func TestOpenSourceNoticeUsesDiscordForNonChinese(t *testing.T) {
 	if !strings.Contains(zh, "QQ") || !strings.Contains(zh, "1128152596") || strings.Contains(zh, "discord.com") {
 		t.Fatalf("zh notice unexpected: %q", zh)
 	}
-	for _, lang := range []string{"en", "ja", "fr", "ru"} {
+	for _, lang := range []string{"en", "fr", "ru"} {
 		got := Text(lang, src)
 		if !strings.Contains(got, discordURL) || strings.Contains(got, "QQ") || strings.Contains(got, "1128152596") {
 			t.Fatalf("lang=%s notice should show Discord without QQ groups: %q", lang, got)

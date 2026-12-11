@@ -27,7 +27,7 @@ function loadPanelTr(lang) {
   return win.__rf4Tr;
 }
 
-// 引擎块里抽出的字典与回退链，用来核对「ru 缺值借 en / ja 缺值借 en」真的存在。
+// 引擎块里抽出的字典与回退链，用来核对「ru 缺值借 en / fr 缺值借 en」真的存在。
 function loadEngineState(lang) {
   const engine = engineSource();
   const chainAt = engine.indexOf('var CHAIN = ');
@@ -46,7 +46,7 @@ function loadEngineState(lang) {
   return { tr: win.__rf4Tr, chain: JSON.parse(chainSrc)[lang], maps: new Function('return ' + mapsSrc)() };
 }
 
-// 用注入的缺译键跑真实引擎：ja 缺值时必须借 en，不能先借到俄文。
+// 用注入的缺译键跑真实引擎：fr 缺值时必须借 en。
 function loadPanelTrWithMaps(lang, overrides) {
   const engine = engineSource();
   const mapAt = engine.indexOf('var MAPS = ');
@@ -77,7 +77,7 @@ test('9500 语言菜单 Esc 后焦点回到按钮', async () => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   try {
     const page = await browser.newPage();
-    const items = ['zh', 'en', 'ru', 'ja', 'fr'].map((c) =>
+    const items = ['zh', 'en', 'ru', 'fr'].map((c) =>
       `<a class="ls-item" role="menuitemradio" aria-checked="${c === 'en'}" href="?lang=${c}">${c}</a>`).join('');
     await page.setContent(`${productionLangSwitchScript()}` +
       `<nav id="lang-switch"><details class="ls"><summary class="ls-btn">English</summary>` +
@@ -178,29 +178,16 @@ test('回退链 ru → en → zh：ru 缺的键借 en，不认识的文本原样
   assert.equal(tr(unknown), unknown, '不认识的文本应原样返回');
 });
 
-test('回退链 ja → en → zh：ja 缺的键借 en，不借 ru', () => {
-  const { chain, maps } = loadEngineState('ja');
-  assert.deepEqual(chain, ['ja', 'en', 'zh'], '回退链不是 ja→en→zh：' + JSON.stringify(chain));
-  assert.ok(maps.ja && maps.en && maps.ru, 'MAPS 缺 ja / en / ru');
-  const probe = 'zz.probe.ja.fallback';
-  assert.equal(probe in maps.ja, false, '探针键不该已经在 ja 字典里');
-  const tr = loadPanelTrWithMaps('ja', {
-    en: { [probe]: 'EN_FALLBACK' },
-    ru: { [probe]: 'RU_FALLBACK' },
-  });
-  assert.equal(tr(probe), 'EN_FALLBACK', 'ja 缺译必须先借 en，不能借 ru');
-});
-
-test('ru / ja / fr 与 en 的键集一致（缺译由回退链兜住，多出的键是笔误）', () => {
+test('ru / fr 与 en 的键集一致（缺译由回退链兜住，多出的键是笔误）', () => {
   const { maps } = loadEngineState('ru');
-  for (const code of ['ru', 'ja', 'fr']) {
+  for (const code of ['ru', 'fr']) {
     assert.ok(maps[code], 'MAPS 缺 ' + code);
     const extra = Object.keys(maps[code]).filter((k) => !(k in maps.en));
     assert.deepEqual(extra, [], code + ' 多出 en 里没有的键：' + extra.slice(0, 5).join(' | '));
   }
   const ruCjk = Object.keys(maps.ru).filter((k) => CJK.test(maps.ru[k]));
   assert.deepEqual(ruCjk, [], 'ru 字典值仍含 CJK：' + ruCjk.slice(0, 5).join(' | '));
-  // fr 与 ru 同判据：法文用拉丁字母，出现任何 CJK 都是残留。ja 写汉字，判据是简体字形（不在此处）。
+  // fr 与 ru 同判据：法文用拉丁字母，出现任何 CJK 都是残留。
   const frCjk = Object.keys(maps.fr).filter((k) => CJK.test(maps.fr[k]));
   assert.deepEqual(frCjk, [], 'fr 字典值仍含 CJK：' + frCjk.slice(0, 5).join(' | '));
 });

@@ -231,10 +231,10 @@ func TestCatalogHasNoStaleWALDeletionText(t *testing.T) {
 	}
 }
 
-// TestRevokedRecoveryStringsAreTranslated 吊销恢复路径的文案必须五语齐全。
+// TestRevokedRecoveryStringsAreTranslated 吊销恢复路径的文案必须四语齐全。
 //
 // 本 PR 新增了两条用户可见文案（按钮禁用态标签与吊销提示）。它们出现在
-// 「用户被服务端踢下线、正卡在死路里」的时刻，英文/日文/法文/俄文用户看到中文
+// 「用户被服务端踢下线、正卡在死路里」的时刻，英文/法文/俄文用户看到中文
 // 等于没提示。catalog 缺键时 Text() 会原样返回中文，不会报错，所以只能静态守。
 func TestRevokedRecoveryStringsAreTranslated(t *testing.T) {
 	sources := []string{
@@ -248,14 +248,10 @@ func TestRevokedRecoveryStringsAreTranslated(t *testing.T) {
 			continue
 		}
 		for lang, value := range map[string]string{
-			"en": item.En, "ja": item.Ja, "fr": item.Fr, "ru": item.Ru,
+			"en": item.En, "fr": item.Fr, "ru": item.Ru,
 		} {
 			if value == "" || value == source {
 				t.Errorf("lang=%s 未翻译吊销恢复文案: %q", lang, source)
-				continue
-			}
-			// 日文正文允许汉字（本来就用汉字）；拉丁/西里尔语言不该残留中文。
-			if lang == "ja" {
 				continue
 			}
 			if hasHan(value) {

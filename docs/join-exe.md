@@ -24,11 +24,11 @@
 
 ## 界面语言与游戏区域
 
-join 窗口支持简体中文、English、日本語、Français、Русский。启动时默认按 Windows 系统显示语言自动选择（未匹配到支持的语言时默认简体中文），仅在界面中手动切换语言时写入 `join.json` 的 `language` 字段。
+join 窗口支持简体中文、English、Français、Русский。启动时默认按 Windows 系统显示语言自动选择（未匹配到支持的语言时默认简体中文），仅在界面中手动切换语言时写入 `join.json` 的 `language` 字段。
 
 启动时的语言优先级：
 
-1. `--lang <zh|en|ja|fr|ru>`
+1. `--lang <zh|en|fr|ru>`
 2. `RF4_JOIN_LANG`（兼容 `RF4_LANG`）
 3. `join.json` 中已保存的 `language`
 4. Windows 显示语言
@@ -37,9 +37,9 @@ join 窗口支持简体中文、English、日本語、Français、Русский
 启动 `rf4_x64.exe` 时携带的 `-region` 参数优先级如下：
 
 1. `--region` / `RF4_JOIN_REGION`
-2. 玩家选择的界面语言（`--lang`、`RF4_JOIN_LANG`/`RF4_LANG`、`join.json` 的 `language` 或界面语言菜单切换）：`zh→CN`、`en→EN`、`ja→JP`、`fr→FR`、`ru→RU`
+2. 玩家选择的界面语言（`--lang`、`RF4_JOIN_LANG`/`RF4_LANG`、`join.json` 的 `language` 或界面语言菜单切换）：`zh→CN`、`en→EN`、`fr→FR`、`ru→RU`
 3. 远程签名配置、`join.json` 的 `region` 或打包默认值
-4. 电脑 Windows 语言自动匹配（`CN`/`EN`/`RU`/`FR`/`JP`/`DE`/`PL`/`KR`/`ES`/`PT`/`IT`，未匹配时默认 `CN`），且不会把自动识别结果固化进 `join.json`
+4. 电脑 Windows 语言自动匹配（`CN`/`EN`/`RU`/`FR`/`DE`/`PL`/`KR`/`ES`/`PT`/`IT`，未匹配时默认 `CN`），且不会把自动识别结果固化进 `join.json`
 
 ## 相关源码
 

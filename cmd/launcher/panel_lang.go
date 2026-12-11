@@ -44,11 +44,8 @@ func panelLangFromRequest(r *http.Request, w http.ResponseWriter) (string, bool)
 	if cookieLang != nil && panelui.IsLang(cookieLang.Value) {
 		sysLang := panelSystemPrimaryLanguage()
 
-		// 有 last_sys_lang 记录时，以它为基准判断系统语言是否真的变了。
-		// 只有 last_sys_lang 存在、且 sysLang 非空、且二者不一致 → 才清 cookie。
-		// last_sys_lang 不存在（旧用户、首次升级到新逻辑）或 sysLang 为空（无法检测）→ 保留现有偏好。
 		if cookieSys != nil && sysLang != "" && cookieSys.Value != sysLang {
-			// 系统语言真的变了：丢弃旧的 lang 偏好，同时把 last_sys_lang 更新为当前值。
+			// 明确记录过的系统语言真的变了：丢弃旧的 lang 偏好，同时更新 last_sys_lang。
 			http.SetCookie(w, &http.Cookie{
 				Name: panelLangCookieName, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode,
 			})
@@ -57,6 +54,13 @@ func panelLangFromRequest(r *http.Request, w http.ResponseWriter) (string, bool)
 			})
 		} else {
 			// 系统没变或无法判断 → 采纳现有 lang cookie。
+			// 升级迁移补全：旧版用户可能已有 lang 但没有 last_sys_lang。
+			// 此时保留 lang，同时在响应里补写 last_sys_lang，让系统语言基准得以建立。
+			if cookieSys == nil && sysLang != "" {
+				http.SetCookie(w, &http.Cookie{
+					Name: panelSysLangCookieName, Value: sysLang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
+				})
+			}
 			return cookieLang.Value, false
 		}
 	}

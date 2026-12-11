@@ -964,7 +964,7 @@ func TestDialogDrawAllTabsSmoke(t *testing.T) {
 		d.activeTab = tab
 		d.draw(g, fs, dialogWidth, dialogHeight)
 	}
-	// 同时渲染浅色主题和展开的五语言国旗弹出菜单，覆盖多主题绘制分支
+	// 同时渲染浅色主题和展开的四语言国旗弹出菜单，覆盖多主题绘制分支
 	applyTheme("light", "#38BDF8")
 	d.themeID = "light"
 	d.accentColor = "#38BDF8"

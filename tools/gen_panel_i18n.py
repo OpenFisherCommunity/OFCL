@@ -209,9 +209,8 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 def masked(src):
     """去掉 <style>、HTML 注释区与「本脚本自己生成的字典块」（里面的中文不是页面文案）。
 
-    最后一条不可省：注入块里的日文译文用汉字，而汉字本身就是 CJK 码位，
-    不剥掉就会被当成「页面里还没被翻译的中文」，--check 在第二次运行时报一堆假 MISSING。
-    俄文是西里尔字母，所以这个问题到加日文才暴露。
+    最后一条不可省：注入块里可能包含 CJK 译文，而 CJK 码位会被当成
+    「页面里还没被翻译的中文」，--check 时报一堆假 MISSING。
     """
     src = re.sub(re.escape(START) + r".*?" + re.escape(END), " ", src, flags=re.S)
     src = re.sub(r"<style>.*?</style>", " ", src, flags=re.S)

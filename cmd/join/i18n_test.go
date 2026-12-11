@@ -41,6 +41,44 @@ func TestConfigPersistsLanguage(t *testing.T) {
 	}
 }
 
+func TestStartupLanguageMigrationPersistsAcrossSystemChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "join.json")
+	cfg := config{Cert: "server.crt", Region: "CN", Language: "fr"}
+	if err := saveConfigAt(path, cfg, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, _ := loadConfigAt(path, dir)
+	if !reconcileStartupLanguage(&loaded, "zh-CN") {
+		t.Fatal("旧配置初始化 system_language 时应标记为已修改")
+	}
+	if loaded.Language != "fr" || loaded.SystemLanguage != "zh" {
+		t.Fatalf("初始化系统基准后配置错误: language=%q system=%q", loaded.Language, loaded.SystemLanguage)
+	}
+	if err := saveConfigAt(path, loaded, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, _ := loadConfigAt(path, dir)
+	if reloaded.Language != "fr" || reloaded.SystemLanguage != "zh" {
+		t.Fatalf("初始化结果未落盘: language=%q system=%q", reloaded.Language, reloaded.SystemLanguage)
+	}
+	if !reconcileStartupLanguage(&reloaded, "en-US") {
+		t.Fatal("系统语言变化时应标记为已修改")
+	}
+	if reloaded.Language != "" || reloaded.SystemLanguage != "en" {
+		t.Fatalf("系统语言变化后配置错误: language=%q system=%q", reloaded.Language, reloaded.SystemLanguage)
+	}
+	if err := saveConfigAt(path, reloaded, dir); err != nil {
+		t.Fatal(err)
+	}
+	final, _ := loadConfigAt(path, dir)
+	if final.Language != "" || final.SystemLanguage != "en" {
+		t.Fatalf("系统语言变化结果未落盘: language=%q system=%q", final.Language, final.SystemLanguage)
+	}
+}
+
 func TestDialogLanguageCyclePersistsAndTranslates(t *testing.T) {
 	old := currentJoinLanguage()
 	t.Cleanup(func() { setJoinLanguage(old) })

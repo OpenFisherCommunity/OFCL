@@ -54,6 +54,77 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 	}
 }
 
+func TestResolveLangRequestCookieUpgradeAndSystemChange(t *testing.T) {
+	cases := []struct {
+		name          string
+		query         string
+		cookieLang    string
+		cookieSystem  string
+		systemLang    string
+		accept        string
+		wantLang      string
+		wantFromQuery bool
+		wantClear     bool
+		wantSetSystem string
+	}{
+		{
+			name:          "旧版只有语言 Cookie 时补写系统基准",
+			cookieLang:    "en",
+			systemLang:    "zh",
+			accept:        "zh-CN,zh;q=0.9",
+			wantLang:      "en",
+			wantSetSystem: "zh",
+		},
+		{
+			name:          "无法检测系统语言时不伪造基准",
+			cookieLang:    "fr",
+			accept:        "zh-CN",
+			wantLang:      "fr",
+			wantSetSystem: "",
+		},
+		{
+			name:          "手动选择与系统不同但基准未变时保持偏好",
+			cookieLang:    "en",
+			cookieSystem:  "zh",
+			systemLang:    "zh",
+			accept:        "zh-CN",
+			wantLang:      "en",
+			wantSetSystem: "",
+		},
+		{
+			name:          "系统语言变化后清除偏好并回退 Accept-Language",
+			cookieLang:    "fr",
+			cookieSystem:  "zh",
+			systemLang:    "en",
+			accept:        "ru-RU,ru;q=0.9",
+			wantLang:      "ru",
+			wantClear:     true,
+			wantSetSystem: "en",
+		},
+		{
+			name:          "查询参数优先且不清理 Cookie",
+			query:         "en",
+			cookieLang:    "fr",
+			cookieSystem:  "zh",
+			systemLang:    "en",
+			accept:        "ru-RU",
+			wantLang:      "en",
+			wantFromQuery: true,
+			wantSetSystem: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveLangRequest(tc.query, tc.cookieLang, tc.cookieSystem, tc.systemLang, tc.accept)
+			if got.Lang != tc.wantLang || got.FromQuery != tc.wantFromQuery ||
+				got.ClearLang != tc.wantClear || got.SetSystemLang != tc.wantSetSystem {
+				t.Fatalf("ResolveLangRequest()=%+v，期望 lang=%q fromQuery=%v clear=%v setSystem=%q",
+					got, tc.wantLang, tc.wantFromQuery, tc.wantClear, tc.wantSetSystem)
+			}
+		})
+	}
+}
+
 // 一年 31536000 秒：cookie 参数与 8080 侧同值。
 func TestCookieMaxAge(t *testing.T) {
 	if CookieMaxAge != 31536000 {
@@ -140,8 +211,8 @@ func TestLangSwitchHTML(t *testing.T) {
 	}
 	assertMenuHasAllLangs(t, en, "en")
 
-	// 中文页的按钮写「简体中文」：与 ja「日本語」同一种自称写法；
-	// aria-label 挂在 <nav> 上（整颗控件的名字），按钮自己只有语言名。
+	// 中文页的按钮写「简体中文」；aria-label 挂在 <nav> 上，
+	// 按钮自己只有当前语言名。
 	zh := LangSwitchHTML("zh")
 	zhBtn := buttonBlock(t, zh)
 	if !strings.Contains(zh, `aria-label="语言 / Language"`) {

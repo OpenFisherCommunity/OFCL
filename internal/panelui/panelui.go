@@ -39,7 +39,7 @@ type langSpec struct {
 
 // menu 的口径是**语言自称**，取 CLDR / UI 惯例写法：English、Русский、Français，
 // 中文写「简体中文」而不是「中文」，方便对照。
-// 四个非中文名都不含 CJK，所以这些字样同时充当「非中文页零中文」的证据：
+// 三个非中文名都不含 CJK，所以这些字样同时充当「非中文页零中文」的证据：
 // 看上去只是 UX，实际也是那组断言的载体，改之前先想清楚。
 //
 // 国旗是内联 SVG 而不是 emoji：Windows 的 Segoe UI Emoji 没有国旗字形，
@@ -73,15 +73,16 @@ func langByCode(code string) *langSpec {
 // IsLang 判断取值是否为受支持的语言。
 func IsLang(v string) bool { return langByCode(v) != nil }
 
-// LangFromRequest 返回本次请求生效的语言，以及是否来自 ?lang=（来自参数时要回写 cookie）。
-func LangFromRequest(r *http.Request) (string, bool) {
-	if v := r.URL.Query().Get("lang"); IsLang(v) {
-		return v, true
-	}
-	if c, err := r.Cookie("lang"); err == nil && IsLang(c.Value) {
-		return c.Value, false
-	}
-	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
+// LangRequestResolution 描述一次面板语言请求需要作出的选择与 Cookie 更新。
+type LangRequestResolution struct {
+	Lang          string
+	FromQuery     bool
+	ClearLang     bool
+	SetSystemLang string
+}
+
+func langFromAcceptLanguage(accept string) string {
+	for _, part := range strings.Split(accept, ",") {
 		tag := strings.ToLower(strings.TrimSpace(strings.SplitN(part, ";", 2)[0]))
 		if tag == "" {
 			continue
@@ -90,17 +91,57 @@ func LangFromRequest(r *http.Request) (string, bool) {
 		for _, s := range langs {
 			for _, a := range s.accept {
 				if primary == a {
-					return s.code, false
+					return s.code
 				}
 			}
 		}
 	}
-	return DefaultLang, false
+	return DefaultLang
+}
+
+// ResolveLangRequest 将查询参数、界面语言 Cookie、系统语言基准和 Accept-Language
+// 合成为一次语言决策。只有历史系统语言存在且与当前系统语言不同时，才清除界面偏好；
+// 旧版只有界面语言 Cookie 时保留偏好，并补写当前系统语言作为后续比较基准。
+func ResolveLangRequest(query, cookieLang, cookieSystem, systemLang, acceptLanguage string) LangRequestResolution {
+	if IsLang(query) {
+		return LangRequestResolution{Lang: query, FromQuery: true}
+	}
+	if IsLang(cookieLang) {
+		if systemLang != "" && cookieSystem != "" && cookieSystem != systemLang {
+			return LangRequestResolution{
+				Lang:          langFromAcceptLanguage(acceptLanguage),
+				ClearLang:     true,
+				SetSystemLang: systemLang,
+			}
+		}
+		resolved := LangRequestResolution{Lang: cookieLang}
+		if systemLang != "" && cookieSystem == "" {
+			resolved.SetSystemLang = systemLang
+		}
+		return resolved
+	}
+	return LangRequestResolution{Lang: langFromAcceptLanguage(acceptLanguage)}
+}
+
+// LangFromRequest 返回本次请求生效的语言，以及是否来自 ?lang=（来自参数时要回写 cookie）。
+func LangFromRequest(r *http.Request) (string, bool) {
+	cookieLang := ""
+	if c, err := r.Cookie("lang"); err == nil {
+		cookieLang = c.Value
+	}
+	resolved := ResolveLangRequest(
+		r.URL.Query().Get("lang"),
+		cookieLang,
+		"",
+		"",
+		r.Header.Get("Accept-Language"),
+	)
+	return resolved.Lang, resolved.FromQuery
 }
 
 // LangSwitchHTML 生成语言切换控件：一颗「国旗 + 本语言名 + 箭头」的按钮，展开是整张语言表。
 //
-// 收成一颗按钮而不是平铺：顶栏右侧只剩 ~200px，五语平铺会挤压同行按钮，
+// 收成一颗按钮而不是平铺：顶栏右侧只剩 ~200px，四语平铺会挤压同行按钮，
 // 而且要反过来靠加大顶栏内边距腾地方。做成按钮后宽度由字数决定，
 // 加语言只加菜单行、不改顶栏宽度。
 //

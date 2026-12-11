@@ -196,25 +196,10 @@ func systemPrimaryLanguage() string {
 // 返回值 true 表示 cfg 已被修改（无论是首次初始化 SystemLanguage，
 // 还是系统语言真的变了），调用方应将配置落盘。
 func reconcileStartupLanguage(cfg *config, currentSysLang string) bool {
-	currentSys := primaryLanguageSubtag(currentSysLang)
-	if currentSys == "" {
-		return false
-	}
-	savedSys := primaryLanguageSubtag(cfg.SystemLanguage)
-
-	switch {
-	case savedSys == "":
-		// 首次记录系统语言（升级迁移 / 首次启动）：只写 SystemLanguage，不动 Language。
-		cfg.SystemLanguage = currentSys
-		return true // 需要落盘，否则内存中的初始化会在退出后丢失。
-	case savedSys != currentSys:
-		// 明确记录过的系统语言真的变了：丢弃手动语言偏好，走系统语言分支。
-		cfg.Language = ""
-		cfg.SystemLanguage = currentSys
-		return true
-	}
-	// savedSys == currentSys：系统没变，不动任何东西。
-	return false
+	language, system, changed := joini18n.ReconcileStartupLanguage(cfg.Language, cfg.SystemLanguage, currentSysLang)
+	cfg.Language = language
+	cfg.SystemLanguage = system
+	return changed
 }
 
 func joinLanguageFromLocaleTag(tag string) string {

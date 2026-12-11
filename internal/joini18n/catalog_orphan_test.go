@@ -231,10 +231,10 @@ func TestCatalogHasNoStaleWALDeletionText(t *testing.T) {
 	}
 }
 
-// TestRevokedRecoveryStringsAreTranslated 吊销恢复路径的文案必须五语齐全。
+// TestRevokedRecoveryStringsAreTranslated 吊销恢复路径的文案必须四语齐全。
 //
 // 本 PR 新增了两条用户可见文案（按钮禁用态标签与吊销提示）。它们出现在
-// 「用户被服务端踢下线、正卡在死路里」的时刻，英文/日文/法文/俄文用户看到中文
+// 「用户被服务端踢下线、正卡在死路里」的时刻，英文/法文/俄文用户看到中文
 // 等于没提示。catalog 缺键时 Text() 会原样返回中文，不会报错，所以只能静态守。
 func TestRevokedRecoveryStringsAreTranslated(t *testing.T) {
 	sources := []string{

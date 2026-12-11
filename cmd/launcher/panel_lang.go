@@ -2,7 +2,6 @@ package main
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/OpenFisherCommunity/OFCL/internal/panelui"
 )
@@ -32,77 +31,32 @@ func panelIsLang(v string) bool { return panelui.IsLang(v) }
 //
 // 返回值：(选择的语言, 是否由用户 ?lang= 参数主动选择)
 func panelLangFromRequest(r *http.Request, w http.ResponseWriter) (string, bool) {
-	// 1) ?lang= 查询参数：用户主动选择，直接尊重。
-	if v := r.URL.Query().Get("lang"); panelui.IsLang(v) {
-		return v, true
+	cookieLang := ""
+	if c, err := r.Cookie(panelLangCookieName); err == nil {
+		cookieLang = c.Value
 	}
-
-	// 2) 双轨 cookie：读取 lang 和 last_sys_lang 两个 cookie，配合前置识别决定是否采纳。
-	cookieLang, _ := r.Cookie(panelLangCookieName)
-	cookieSys, _ := r.Cookie(panelSysLangCookieName)
-
-	if cookieLang != nil && panelui.IsLang(cookieLang.Value) {
-		sysLang := panelSystemPrimaryLanguage()
-
-		if cookieSys != nil && sysLang != "" && cookieSys.Value != sysLang {
-			// 明确记录过的系统语言真的变了：丢弃旧的 lang 偏好，同时更新 last_sys_lang。
-			http.SetCookie(w, &http.Cookie{
-				Name: panelLangCookieName, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode,
-			})
-			http.SetCookie(w, &http.Cookie{
-				Name: panelSysLangCookieName, Value: sysLang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
-			})
-		} else {
-			// 系统没变或无法判断 → 采纳现有 lang cookie。
-			// 升级迁移补全：旧版用户可能已有 lang 但没有 last_sys_lang。
-			// 此时保留 lang，同时在响应里补写 last_sys_lang，让系统语言基准得以建立。
-			if cookieSys == nil && sysLang != "" {
-				http.SetCookie(w, &http.Cookie{
-					Name: panelSysLangCookieName, Value: sysLang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
-				})
-			}
-			return cookieLang.Value, false
-		}
+	cookieSystem := ""
+	if c, err := r.Cookie(panelSysLangCookieName); err == nil {
+		cookieSystem = c.Value
 	}
-
-	// 3) Accept-Language：浏览器发送的语言偏好，按 panelui.LangFromRequest 的同一口径匹配。
-	accept := r.Header.Get("Accept-Language")
-	for _, part := range strings.Split(accept, ",") {
-		tag := strings.ToLower(strings.TrimSpace(strings.SplitN(part, ";", 2)[0]))
-		if tag == "" {
-			continue
-		}
-		primary := strings.SplitN(tag, "-", 2)[0]
-		if primary == "" {
-			continue
-		}
-		for _, s := range panelLangsForAcceptLanguage() {
-			for _, a := range s.accept {
-				if primary == a {
-					return s.code, false
-				}
-			}
-		}
+	resolved := panelui.ResolveLangRequest(
+		r.URL.Query().Get("lang"),
+		cookieLang,
+		cookieSystem,
+		panelSystemPrimaryLanguage(),
+		r.Header.Get("Accept-Language"),
+	)
+	if resolved.ClearLang {
+		http.SetCookie(w, &http.Cookie{
+			Name: panelLangCookieName, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode,
+		})
 	}
-
-	return panelui.DefaultLang, false
-}
-
-// langAcceptSpec 是 panelui.langSpec 的最小镜像——只暴露 Accept-Language 匹配所需字段。
-// panelui.langSpec 首字母小写（包私有），panel_lang.go 没法直接迭代，所以在这里
-// 用一张独立的小表把 accept 列出来。新增支持语言时别忘了同步这里。
-type langAcceptSpec struct {
-	code   string
-	accept []string
-}
-
-func panelLangsForAcceptLanguage() []langAcceptSpec {
-	return []langAcceptSpec{
-		{code: "zh", accept: []string{"zh"}},
-		{code: "en", accept: []string{"en"}},
-		{code: "ru", accept: []string{"ru"}},
-		{code: "fr", accept: []string{"fr"}},
+	if resolved.SetSystemLang != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name: panelSysLangCookieName, Value: resolved.SetSystemLang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
+		})
 	}
+	return resolved.Lang, resolved.FromQuery
 }
 
 // setPanelLangCookies 把用户选择的语言和当前系统语言同时写入 cookie。

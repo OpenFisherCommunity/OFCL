@@ -89,6 +89,33 @@ func Resolve(cli, env, saved, system string) string {
 	return Default
 }
 
+func primaryLanguageSubtag(tag string) string {
+	tag = strings.ToLower(strings.TrimSpace(tag))
+	if i := strings.IndexAny(tag, "_,;-."); i >= 0 {
+		tag = tag[:i]
+	}
+	return tag
+}
+
+// ReconcileStartupLanguage 处理系统语言变化。旧配置没有系统语言基准时，
+// 保留玩家手动选择的语言，只初始化系统基准；系统基准确实变化时清空手动语言。
+// changed 为 true 表示返回值与输入不同，调用方需要持久化配置。
+func ReconcileStartupLanguage(savedLanguage, savedSystem, currentSystem string) (language, system string, changed bool) {
+	current := primaryLanguageSubtag(currentSystem)
+	if current == "" {
+		return savedLanguage, savedSystem, false
+	}
+	previous := primaryLanguageSubtag(savedSystem)
+	switch {
+	case previous == "":
+		return savedLanguage, current, true
+	case previous != current:
+		return "", current, true
+	default:
+		return savedLanguage, savedSystem, false
+	}
+}
+
 type translation struct {
 	En string
 	Fr string

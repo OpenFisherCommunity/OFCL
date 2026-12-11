@@ -45,7 +45,7 @@ join 窗口支持简体中文、English、Français、Русский。启动时
 
 | 职责 | 文件 |
 | --- | --- |
-| 五语言目录与回退 | `internal/joini18n` |
+| 四语言目录与回退 | `internal/joini18n` |
 | 系统语言检测与持久化入口 | `cmd/join/i18n.go` |
 | 配置签名与证书校验 | `internal/joinconfig` |
 | 远程配置拉取与回退 | `cmd/join/runtime_config.go` |

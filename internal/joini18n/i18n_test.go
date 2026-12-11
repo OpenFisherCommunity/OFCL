@@ -25,6 +25,61 @@ func TestResolvePrecedenceAndLocaleTags(t *testing.T) {
 	}
 }
 
+func TestReconcileStartupLanguage(t *testing.T) {
+	cases := []struct {
+		name                       string
+		savedLanguage, savedSystem string
+		currentSystem              string
+		wantLanguage, wantSystem   string
+		wantChanged                bool
+	}{
+		{
+			name:          "旧配置初始化系统基准但保留手动语言",
+			savedLanguage: "fr",
+			currentSystem: "zh-CN",
+			wantLanguage:  "fr",
+			wantSystem:    "zh",
+			wantChanged:   true,
+		},
+		{
+			name:          "系统语言变化时清除手动语言",
+			savedLanguage: "fr",
+			savedSystem:   "zh",
+			currentSystem: "en-US",
+			wantLanguage:  "",
+			wantSystem:    "en",
+			wantChanged:   true,
+		},
+		{
+			name:          "系统语言未变化时保持配置",
+			savedLanguage: "en",
+			savedSystem:   "zh-CN",
+			currentSystem: "zh-TW",
+			wantLanguage:  "en",
+			wantSystem:    "zh-CN",
+			wantChanged:   false,
+		},
+		{
+			name:          "无法检测系统语言时不修改配置",
+			savedLanguage: "ru",
+			savedSystem:   "zh",
+			currentSystem: "",
+			wantLanguage:  "ru",
+			wantSystem:    "zh",
+			wantChanged:   false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			language, system, changed := ReconcileStartupLanguage(tc.savedLanguage, tc.savedSystem, tc.currentSystem)
+			if language != tc.wantLanguage || system != tc.wantSystem || changed != tc.wantChanged {
+				t.Fatalf("ReconcileStartupLanguage()=(%q,%q,%v)，期望 (%q,%q,%v)",
+					language, system, changed, tc.wantLanguage, tc.wantSystem, tc.wantChanged)
+			}
+		})
+	}
+}
+
 func TestLanguageCycle(t *testing.T) {
 	want := []string{"en", "fr", "ru", "zh"}
 	got := "zh"

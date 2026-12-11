@@ -2346,7 +2346,7 @@ function renderLastError(st){
 // detail 只在 launch/unknown 时附上（那是唯一对用户有信息量的原文）。
 //
 // 整句一次拼成、不拆段：tr() 只匹配整节点文本，把「登录与连接」这类
-// 服务名留在句子里拼，en/ru/ja/fr 页面就会漏出中文。
+// 服务名留在句子里拼，en/ru/fr 页面就会漏出中文。
 // 对应规则见 tools/panel_en.py 里 ^(.+?)没能在预期时间内就绪… 那几条。
 function failureText(fail){
   const who = SERVICE_LABELS[fail.process] || fail.process || "服务器";
@@ -2387,7 +2387,7 @@ function renderPorts(st){
     const pid = p.occupied.pid;
     const pathHtml = p.occupied.path ? '<div class="mono" title="' + esc(p.occupied.path) + '">' + esc(shortSource(p.occupied.path)) + '</div>' : "";
     // 整句一次拼好再交给语言层：拆成「被」「（PID」「）占用」几段拼接时，
-    // tr() 只认整节点文本，任何一段留在中文都会让 en/ru/ja/fr 页面漏出汉字。
+    // tr() 只认整节点文本，任何一段留在中文都会让 en/ru/fr 页面漏出汉字。
     // 这里用规则模式（见 tools/panel_en.py 的 ^(.+?) 被 (.+?)（PID (.+?)）占用$）取译文。
     const line = (p.label || p.role) + " 被 " + name + "（PID " + pid + "）占用";
     return '<div class="port-row">' +

@@ -33,19 +33,19 @@ import (
 
 type config struct {
 	// Host/Port 只来自本次运行时解析，不写入 join.json；旧文件中的同名字段继续忽略。
-	Host        string `json:"-"`
-	Port        int    `json:"-"`
-	Server      string `json:"server,omitempty"`
-	Account     string `json:"account,omitempty"`
-	ConfigURL   string `json:"config_url,omitempty"`
-	ConfigKey   string `json:"config_key,omitempty"`
-	Cert        string `json:"cert"`
-	GamePath    string `json:"game_path"`
+	Host           string `json:"-"`
+	Port           int    `json:"-"`
+	Server         string `json:"server,omitempty"`
+	Account        string `json:"account,omitempty"`
+	ConfigURL      string `json:"config_url,omitempty"`
+	ConfigKey      string `json:"config_key,omitempty"`
+	Cert           string `json:"cert"`
+	GamePath       string `json:"game_path"`
 	Region         string `json:"region,omitempty"`
 	Language       string `json:"language,omitempty"`
 	SystemLanguage string `json:"system_language,omitempty"`
 	Theme          string `json:"theme,omitempty"`
-	AccentColor string `json:"accent_color,omitempty"`
+	AccentColor    string `json:"accent_color,omitempty"`
 
 	// 以下字段仅用于区分本地持久化值与本次远程/命令行结果，不参与 JSON 序列化。
 	certPEM            []byte

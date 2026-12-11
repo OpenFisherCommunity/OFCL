@@ -12,9 +12,9 @@ import (
 // 这里只保留同名转发，main.go 的调用点不动。
 
 const (
-	panelLangCookieMaxAge   = panelui.CookieMaxAge
-	panelLangCookieName     = "lang"
-	panelSysLangCookieName  = "last_sys_lang"
+	panelLangCookieMaxAge  = panelui.CookieMaxAge
+	panelLangCookieName    = "lang"
+	panelSysLangCookieName = "last_sys_lang"
 )
 
 func panelIsLang(v string) bool { return panelui.IsLang(v) }

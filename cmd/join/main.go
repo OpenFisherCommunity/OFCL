@@ -921,9 +921,6 @@ func main() {
 	}
 	localCfg, localCfgPath := loadConfig()
 	prevSys := primaryLanguageSubtag(localCfg.SystemLanguage)
-	if prevSys == "" {
-		prevSys = localCfg.Language
-	}
 	curSys := systemPrimaryLanguage()
 	if reconcileStartupLanguage(&localCfg, curSys) {
 		logf("检测到 Windows 系统语言变化（%s → %s），启动语言自动切换为当前 Windows 语言", prevSys, curSys)

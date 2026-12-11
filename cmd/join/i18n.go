@@ -186,31 +186,31 @@ func systemPrimaryLanguage() string {
 }
 
 // reconcileStartupLanguage 在读取上次保存的语言配置前做前置识别：
-// 对比当前 Windows 语言与上次记录的 Windows 语言（旧配置无 system_language 时回退对比 language）。
-// 若当前 Windows 语言与上次不一致，自动丢弃上次手动语言设置，切换为当前 Windows 语言。
+// 对比当前 Windows 语言与上次记录的 Windows 语言（cfg.SystemLanguage）。
+// 若上次记录存在且与当前不一致，自动丢弃上次手动语言设置，切换为当前 Windows 语言。
+//
+// 升级迁移安全：旧版本 join.json 没有 system_language 字段时，
+// 只初始化 cfg.SystemLanguage = currentSys，绝不触碰 cfg.Language——
+// 否则用户升级前手动设置的非系统语言（如中文系统上手动设 fr）会被误清。
 func reconcileStartupLanguage(cfg *config, currentSysLang string) bool {
 	currentSys := primaryLanguageSubtag(currentSysLang)
 	if currentSys == "" {
 		return false
 	}
 	savedSys := primaryLanguageSubtag(cfg.SystemLanguage)
-	savedLang := joini18n.Normalize(cfg.Language)
-	if savedSys == "" && savedLang == "" {
+
+	switch {
+	case savedSys == "":
+		// 首次记录系统语言（升级迁移 / 首次启动）：只写 SystemLanguage，不动 Language。
 		cfg.SystemLanguage = currentSys
 		return false
-	}
-	prev := savedSys
-	if prev == "" {
-		prev = savedLang
-	}
-	if prev != currentSys {
+	case savedSys != currentSys:
+		// 明确记录过的系统语言真的变了：丢弃手动语言偏好，走系统语言分支。
 		cfg.Language = ""
 		cfg.SystemLanguage = currentSys
 		return true
 	}
-	if cfg.SystemLanguage == "" {
-		cfg.SystemLanguage = currentSys
-	}
+	// savedSys == currentSys：系统没变，不动任何东西。
 	return false
 }
 

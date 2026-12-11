@@ -11,32 +11,53 @@ import (
 // golang.org/x/sys/windows，Linux 上编译不了，函数留在本包里就没有可跑的测试。
 // 这里只保留同名转发，main.go 的调用点不动。
 
-const panelLangCookieMaxAge = panelui.CookieMaxAge
+const (
+	panelLangCookieMaxAge   = panelui.CookieMaxAge
+	panelLangCookieName     = "lang"
+	panelSysLangCookieName  = "last_sys_lang"
+)
 
 func panelIsLang(v string) bool { return panelui.IsLang(v) }
 
 // panelLangFromRequest 读取本次请求应使用的面板语言。
-// 优先级：?lang= 参数 > （cookie 但先对比 Windows 系统语言）> Accept-Language > 默认 zh。
+// 优先级：?lang= 参数 > lang cookie（配合 last_sys_lang 前置识别）> Accept-Language > 默认 zh。
 //
-// 前置识别：读取 cookie 之前先检测 Windows 当前主语言。若 cookie 中保存的语言
-// 与 Windows 当前主语言 subtag 不一致（说明用户改了系统语言），则清除 cookie、
-// 丢弃旧偏好，继续往下走 Accept-Language / 默认 zh。
+// 双轨 cookie：
+//   - lang          = 用户界面语言偏好（手动选择或自动检测结果）
+//   - last_sys_lang = 上次启动时检测到的 Windows 系统语言 subtag
+//
+// 前置识别规则：只有当 last_sys_lang 存在且与当前系统语言不一致时，
+// 才清除 lang cookie。这样用户手动选择的与系统不同的语言不会被误清——
+// 因为系统没变，last_sys_lang 仍等于当前系统语言。
+//
+// 返回值：(选择的语言, 是否由用户 ?lang= 参数主动选择)
 func panelLangFromRequest(r *http.Request, w http.ResponseWriter) (string, bool) {
 	// 1) ?lang= 查询参数：用户主动选择，直接尊重。
 	if v := r.URL.Query().Get("lang"); panelui.IsLang(v) {
 		return v, true
 	}
 
-	// 2) Cookie：先对比 Windows 当前主语言再决定是否采纳。
-	if c, err := r.Cookie("lang"); err == nil && panelui.IsLang(c.Value) {
+	// 2) 双轨 cookie：读取 lang 和 last_sys_lang 两个 cookie，配合前置识别决定是否采纳。
+	cookieLang, _ := r.Cookie(panelLangCookieName)
+	cookieSys, _ := r.Cookie(panelSysLangCookieName)
+
+	if cookieLang != nil && panelui.IsLang(cookieLang.Value) {
 		sysLang := panelSystemPrimaryLanguage()
-		if sysLang != "" && sysLang != c.Value {
-			// Windows 语言已变更，丢弃过期的 cookie 偏好。
+
+		// 有 last_sys_lang 记录时，以它为基准判断系统语言是否真的变了。
+		// 只有 last_sys_lang 存在、且 sysLang 非空、且二者不一致 → 才清 cookie。
+		// last_sys_lang 不存在（旧用户、首次升级到新逻辑）或 sysLang 为空（无法检测）→ 保留现有偏好。
+		if cookieSys != nil && sysLang != "" && cookieSys.Value != sysLang {
+			// 系统语言真的变了：丢弃旧的 lang 偏好，同时把 last_sys_lang 更新为当前值。
 			http.SetCookie(w, &http.Cookie{
-				Name: "lang", Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode,
+				Name: panelLangCookieName, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode,
+			})
+			http.SetCookie(w, &http.Cookie{
+				Name: panelSysLangCookieName, Value: sysLang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
 			})
 		} else {
-			return c.Value, false
+			// 系统没变或无法判断 → 采纳现有 lang cookie。
+			return cookieLang.Value, false
 		}
 	}
 
@@ -77,6 +98,19 @@ func panelLangsForAcceptLanguage() []langAcceptSpec {
 		{code: "en", accept: []string{"en"}},
 		{code: "ru", accept: []string{"ru"}},
 		{code: "fr", accept: []string{"fr"}},
+	}
+}
+
+// setPanelLangCookies 把用户选择的语言和当前系统语言同时写入 cookie。
+// 每次用户通过 ?lang= 切换时都调用，确保 next request 有最新的双轨记录。
+func setPanelLangCookies(w http.ResponseWriter, lang string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: panelLangCookieName, Value: lang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
+	})
+	if sysLang := panelSystemPrimaryLanguage(); sysLang != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name: panelSysLangCookieName, Value: sysLang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
+		})
 	}
 }
 

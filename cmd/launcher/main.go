@@ -140,9 +140,7 @@ func main() {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		lang, fromQuery := panelLangFromRequest(r, w)
 		if fromQuery {
-			http.SetCookie(w, &http.Cookie{
-				Name: "lang", Value: lang, Path: "/", MaxAge: panelLangCookieMaxAge, SameSite: http.SameSiteLaxMode,
-			})
+			setPanelLangCookies(w, lang)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

@@ -109,7 +109,12 @@ func loadConfigAt(path, exe string) (config, string) {
 
 func loadConfigWithPrefs(path, exe, cacheDir string) (config, string) {
 	cfg, outPath, hasExplicitTheme, cfgMod := loadConfigAtWithMeta(path, exe)
-	if prefs, prefsMod, ok := loadThemePrefs(cacheDir); ok {
+	// 无旁注配置时 join.json 也在共享缓存中，不能从其他安装继承配色。
+	if !strings.EqualFold(filepath.Clean(path), filepath.Join(exe, "join.json")) || !hasExplicitTheme {
+		cfg.Theme, cfg.AccentColor = defaultThemeID, ""
+		hasExplicitTheme = false
+	}
+	if prefs, prefsMod, ok := loadThemePrefs(themeCacheDir(cacheDir, exe)); ok {
 		if !hasExplicitTheme || cfgMod.IsZero() || prefsMod.After(cfgMod) {
 			cfg.Theme = prefs.Theme
 			cfg.AccentColor = prefs.AccentColor

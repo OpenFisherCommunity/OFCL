@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -341,6 +342,15 @@ func pickAccentColor(owner uintptr, initialARGB uint32) (uint32, bool) {
 type uiThemePrefs struct {
 	Theme       string `json:"theme,omitempty"`
 	AccentColor string `json:"accent_color,omitempty"`
+}
+
+// 多份解压包共用用户缓存，但主题和强调色只属于当前安装目录。
+func themeCacheDir(cacheDir, exe string) string {
+	if cacheDir == "" {
+		return ""
+	}
+	id := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(exe))))
+	return filepath.Join(cacheDir, "themes", fmt.Sprintf("%x", id[:12]))
 }
 
 func themePrefsPath(cacheDir string) string {

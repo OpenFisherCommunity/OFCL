@@ -156,7 +156,10 @@ func TestResizeRepaintInvariants(t *testing.T) {
 	}
 
 	// 窗口样式必须同时具备「可缩放」与「可最小化」，否则标题栏按键无对应语义。
-	wstyle := wsPopup | wsMinimizeBox | wsThickFrame
+	wstyle := dialogStyle
+	if wstyle&wsCaption != wsCaption || wstyle&wsSysMenu == 0 {
+		t.Fatal("自绘窗口必须保留系统标题栏和系统菜单样式")
+	}
 	if wstyle&wsThickFrame == 0 {
 		t.Fatal("缺少 WS_THICKFRAME，无法拖动边框调整大小")
 	}
@@ -173,5 +176,26 @@ func TestTabConstantsConsistent(t *testing.T) {
 	}
 	if len(d.hoverTarget) != targetCount {
 		t.Fatalf("hoverTarget 数组长度 %d 与 targetCount %d 不一致", len(d.hoverTarget), targetCount)
+	}
+}
+
+func TestWindowActivationAndTabFade(t *testing.T) {
+	d := joinDialog{inactive: true, tabFade: 1, focus: targetNone}
+	if !d.stepAnim() || d.dim <= 0 || d.dim >= 1 || d.tabFade <= 0 || d.tabFade >= 1 {
+		t.Fatal("失焦和页面切换应产生过渡帧")
+	}
+	for i := 0; i < 32 && d.stepAnim(); i++ {
+	}
+	if d.dim != 1 || d.tabFade != 0 || d.stepAnim() {
+		t.Fatal("后台窗口过渡没有结束")
+	}
+	d.inactive = false
+	if !d.stepAnim() || d.dim >= 1 || d.dim <= 0 {
+		t.Fatal("切回前台应逐渐恢复亮度")
+	}
+	for i := 0; i < 32 && d.stepAnim(); i++ {
+	}
+	if d.dim != 0 || d.stepAnim() {
+		t.Fatal("切回前台后应完全恢复亮度并停止动画")
 	}
 }

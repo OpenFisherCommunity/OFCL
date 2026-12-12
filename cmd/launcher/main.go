@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,6 +79,7 @@ type app struct {
 	// 这样既不会让用户在迁移失败后绕过保护直接启动，也不会在正常重启时浪费快照配额。
 	migrationMu      sync.Mutex
 	migrationSkipped bool
+	migrationState   string
 
 	// migrateMu 保证同一时刻只有一个 prepareServer() 在跑。
 	// 冷启动迁移进入 prepareServerLocked 后，HTTP handler / 托盘 goroutine
@@ -159,6 +161,7 @@ func main() {
 	mux.HandleFunc("/api/game/launch", a.handleGameLaunch)
 	mux.HandleFunc("/api/hosts", a.handleHosts)
 	mux.HandleFunc("/api/dataguard", a.handleDataGuard)
+	mux.HandleFunc("/api/save-migrations", a.handleSaveMigrations)
 	mux.HandleFunc("POST /api/dataguard/open", a.handleOpenBackupDir)
 	mux.HandleFunc("POST /api/port/kill", a.handlePortKill)
 	mux.HandleFunc("POST /api/update/dismiss", a.handleUpdateDismiss)
@@ -173,6 +176,9 @@ func main() {
 	// 通过 ensureMigrationReady 的 TryLock 并抢先拉起服务端。
 	if !*noAutostart {
 		a.migrateMu.Lock()
+	} else {
+		// 外部托管时不在启动时迁移，首次由面板接管启动时再检查。
+		a.setMigrationPending(true)
 	}
 
 	ln, err := net.Listen("tcp", *panelAddr)
@@ -298,18 +304,19 @@ func (a *app) prepareServerLocked() error {
 
 	// 库镜像被旁路文件污染时（旧版 .db 配新版 -wal，Windows 合并复制造成），
 	// 清理旁路文件后重试一次即可；其他错误直接回滚，不做多余动作。
-	if dataguard.IsCorruptionError(string(out)) && guard != nil {
-		if repaired, repairErr := guard.RepairSidecars(); repairErr == nil && repaired {
-			a.log.Warn("检测到数据库旁路文件污染，已清理并重试迁移")
-			retryOut, retryErr := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
-			a.logSeedOutput(retryOut)
-			if retryErr == nil {
-				a.setMigrationPending(false)
-				a.log.Info("rf4ss 数据库初始化完成（清理旁路文件后恢复）")
-				return nil
-			}
-			err = retryErr
+	if repaired, repairErr := supervisor.PrepareSeedRetry(guard, snap, out, a.databaseExclusiveReason); repairErr != nil {
+		a.log.Error(repairErr.Error())
+		err = errors.Join(err, repairErr)
+	} else if repaired {
+		a.log.Warn("检测到数据库旁路文件污染，已清理并重试迁移")
+		retryOut, retryErr := a.sup.RunOnce("seed.exe", "-config", a.cfgPath)
+		a.logSeedOutput(retryOut)
+		if retryErr == nil {
+			a.setMigrationPending(false)
+			a.log.Info("rf4ss 数据库初始化完成（清理旁路文件后恢复）")
+			return nil
 		}
+		err = retryErr
 	}
 
 	// seed.exe 最终失败（即便回滚也不等于 schema 升级成功）：
@@ -469,6 +476,7 @@ func (a *app) onTrayReady() {
 	go func() {
 		for range mItemStop.ClickedCh {
 			a.sup.StopAll()
+			a.recordMigrationStateIfExclusive()
 		}
 	}()
 	go func() {
@@ -476,6 +484,7 @@ func (a *app) onTrayReady() {
 			a.sup.StopAll()
 			time.Sleep(500 * time.Millisecond)
 			go func() {
+				a.recordMigrationStateIfExclusive()
 				if err := a.ensureMigrationReady(); err != nil {
 					a.log.Error("托盘「重启全部」被迁移门禁挡住: " + err.Error())
 					return
@@ -638,6 +647,151 @@ func (a *app) handleDataGuard(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type saveMigrationCandidate struct {
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	DBSize  int64  `json:"db_size"`
+}
+
+func (a *app) findSaveMigrationCandidates() []saveMigrationCandidate {
+	current, _ := os.Getwd()
+	current = filepath.Clean(current)
+	seen := map[string]bool{current: true}
+	var dirs []string
+	for p := filepath.Dir(current); p != current; p = filepath.Dir(p) {
+		entries, err := os.ReadDir(p)
+		if err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					dirs = append(dirs, filepath.Join(p, e.Name()))
+				}
+			}
+		}
+		if p == filepath.Dir(p) {
+			break
+		}
+		if p != filepath.Dir(current) {
+			break
+		}
+	}
+	var out []saveMigrationCandidate
+	for _, dir := range dirs {
+		dir = filepath.Clean(dir)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if _, err := os.Stat(filepath.Join(dir, "config.yaml")); err != nil {
+			continue
+		}
+		if _, flatErr := os.Stat(filepath.Join(dir, "seed.exe")); flatErr != nil {
+			if _, binErr := os.Stat(filepath.Join(dir, "bin", "seed.exe")); binErr != nil {
+				continue
+			}
+		}
+		db := filepath.Join(dir, "data", filepath.Base(a.cfg.SQLitePath()))
+		st, err := os.Stat(db)
+		if err != nil || st.IsDir() {
+			continue
+		}
+		version := "旧版本"
+		for _, meta := range []string{"version.json", "build-manifest.json"} {
+			if b, err := os.ReadFile(filepath.Join(dir, meta)); err == nil {
+				var v struct {
+					Version string `json:"version"`
+				}
+				if json.Unmarshal(b, &v) == nil && v.Version != "" {
+					version = v.Version
+					break
+				}
+			}
+		}
+		out = append(out, saveMigrationCandidate{Path: dir, Name: filepath.Base(dir), Version: version, DBSize: st.Size()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+func (a *app) handleSaveMigrations(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, map[string]any{"current": func() string { p, _ := os.Getwd(); return p }(), "candidates": a.findSaveMigrationCandidates()})
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		httpError(w, "请选择旧版本目录")
+		return
+	}
+	if !a.migrateMu.TryLock() {
+		httpError(w, "迁移正在进行中，请稍候")
+		return
+	}
+	defer a.migrateMu.Unlock()
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		httpError(w, migrationBlockedMessage(reason))
+		return
+	}
+	requested := filepath.Clean(req.Path)
+	allowed := false
+	for _, candidate := range a.findSaveMigrationCandidates() {
+		if filepath.Clean(candidate.Path) == requested {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		httpError(w, "旧版本目录未通过扫描，请先重新扫描")
+		return
+	}
+	guard := a.dataGuard()
+	if guard == nil {
+		httpError(w, "无法确定当前 data 目录")
+		return
+	}
+	snap, err := guard.Backup()
+	if err != nil {
+		httpError(w, "迁移前备份失败: "+err.Error())
+		return
+	}
+	if err := guard.ImportFrom(filepath.Join(requested, "data")); err != nil {
+		if snap != nil {
+			if reason := a.databaseExclusiveReason(); reason == "" {
+				_ = guard.RestoreExact(snap)
+			} else {
+				httpError(w, "导入失败，检测到"+reason+"，已跳过自动恢复；原存档备份位于 "+snap.Dir)
+				return
+			}
+		}
+		httpError(w, "导入旧版本存档失败: "+err.Error())
+		return
+	}
+	a.setMigrationPending(true)
+	if err := a.prepareServerLocked(); err != nil {
+		// prepareServerLocked 在导入后会为 seed 再建一份快照；手动迁移失败时，
+		// 用户真正需要恢复的是点击「迁移」前的当前存档，而不是导入后的旧存档。
+		if reason := a.databaseExclusiveReason(); reason != "" {
+			a.log.Error("手动存档迁移失败，检测到" + reason + "，已跳过恢复以免覆盖活动存档；备份位于 " + snap.Dir)
+			httpError(w, err.Error()+"；检测到"+reason+"，已跳过自动恢复；原存档备份位于 "+snap.Dir)
+			return
+		}
+		if restoreErr := guard.RestoreExact(snap); restoreErr != nil {
+			a.log.Error(fmt.Sprintf("手动存档迁移失败，恢复迁移前存档也失败: %v", restoreErr))
+			httpError(w, fmt.Sprintf("%s；恢复迁移前存档也失败: %v（备份位于 %s）", err, restoreErr, snap.Dir))
+			return
+		}
+		httpError(w, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
 // handleOpenBackupDir 在资源管理器里打开备份目录，便于用户手工取回旧存档。
 // 只打开目录，不做任何删除或还原动作。
 func (a *app) handleOpenBackupDir(w http.ResponseWriter, r *http.Request) {
@@ -725,8 +879,12 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 		case "stop":
 			if name == "" {
 				a.sup.StopAll()
+				a.recordMigrationStateIfExclusive()
 			} else {
 				err = a.sup.StopOne(name)
+				if err == nil && len(a.supervisedRunning()) == 0 {
+					a.recordMigrationStateIfExclusive()
+				}
 			}
 		case "restart":
 			// 「接管并重启」是面板首页对「服务端在跑但不由本控制器托管」给出的动作。
@@ -738,6 +896,7 @@ func (a *app) actionHandler(action string) http.HandlerFunc {
 				a.adoptExternalServers()
 				a.sup.StopAll()
 				time.Sleep(500 * time.Millisecond)
+				a.recordMigrationStateIfExclusive()
 				// 重启路径在 ensureMigrationReady 之前必须先确认独占——
 				// adoptExternalServers 刚结束完外部进程，Kill 返回只代表指令已下达，
 				// 端口释放有个窗口。migrationIsPending() 已被迁移失败场景置 true，

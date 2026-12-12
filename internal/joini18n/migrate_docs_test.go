@@ -26,10 +26,9 @@ func TestMigratePageSaysDoNotDeleteWAL(t *testing.T) {
 	}
 }
 
-// TestMalformedExplanationMentionsAutoRepair 讲「为什么报 malformed」的那句
-// 必须同时说明启动器会自动修复，否则用户读完只知道成因、不知道不用自己动手。
-func TestMalformedExplanationMentionsAutoRepair(t *testing.T) {
-	const src = "先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。启动器会备份后自动修复，正常重启不受影响。"
+// TestMigrationPageHasOldSaveDiscovery keeps the old-save discovery controls translated.
+func TestMigrationPageHeadingIsTranslated(t *testing.T) {
+	const src = "三、发现旧版本存档"
 	for _, lang := range []string{"en", "ja", "fr", "ru"} {
 		got := Text(lang, src)
 		if got == "" || got == src {

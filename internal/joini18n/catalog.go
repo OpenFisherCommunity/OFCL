@@ -67,17 +67,53 @@ var catalog = map[string]translation{
 		Fr: "5. Démarrez la nouvelle version et laissez la migration se terminer automatiquement.",
 		Ru: "5. Запустите новую версию и дождитесь автоматического завершения миграции.",
 	},
-	"三、为什么会报 database disk image is malformed": {
-		En: "3. Why you get \"database disk image is malformed\"",
-		Ja: "3. 「database disk image is malformed」が出る理由",
-		Fr: "3. Pourquoi \"database disk image is malformed\" apparaît",
-		Ru: "3. Почему появляется \"database disk image is malformed\"",
+	"三、发现旧版本存档": {
+		En: "3. Found an older save",
+		Ja: "3. 古いバージョンのセーブデータが見つかりました",
+		Fr: "3. Ancienne sauvegarde détectée",
+		Ru: "3. Найдено сохранение старой версии",
 	},
-	"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。启动器会备份后自动修复，正常重启不受影响。": {
-		En: "Starting the new version first leaves -wal/-shm behind. Windows folder copy merges and never removes them, so an old main database paired with new sidecar files cannot be opened. The launcher backs up and repairs this automatically; normal restarts are unaffected.",
-		Ja: "先に新版を起動すると -wal/-shm が残ります。Windows のフォルダーコピーはマージ動作でこれらを消さないため、古い本体と新しいサイドカーファイルが組み合わさると開けなくなります。起動ツールがバックアップして自動修復するので、通常の再起動には影響しません。",
-		Fr: "Démarrer la nouvelle version d'abord laisse des fichiers -wal/-shm. La copie de dossier Windows fusionne et ne les supprime jamais : une ancienne base couplée à de nouveaux fichiers annexes devient illisible. Le lanceur sauvegarde puis répare automatiquement ; les redémarrages normaux ne sont pas concernés.",
-		Ru: "Если сначала запустить новую версию, останутся файлы -wal/-shm. Копирование папок в Windows объединяет и не удаляет их, поэтому старая база с новыми побочными файлами не открывается. Лаунчер делает резервную копию и восстанавливает автоматически; обычная перезагрузка не затрагивается.",
+	"未发现同级旧版本存档。请确认旧版本目录与当前版本目录放在同一父目录下。": {
+		En: "No older save was found beside this version. Place the old and current version folders under the same parent folder.",
+		Ja: "同じ階層に古いセーブデータが見つかりません。旧版と現行版のフォルダーを同じ親フォルダーに置いてください。",
+		Fr: "Aucune ancienne sauvegarde trouvée à côté de cette version. Placez les dossiers des deux versions dans le même dossier parent.",
+		Ru: "Рядом не найдено сохранение старой версии. Поместите папки старой и текущей версии в общий родительский каталог.",
+	},
+	"检测到旧版本：%s（%s）": {
+		En: "Older version found: %s (%s)",
+		Ja: "古いバージョンが見つかりました：%s（%s）",
+		Fr: "Ancienne version détectée : %s (%s)",
+		Ru: "Найдена старая версия: %s (%s)",
+	},
+	"迁移此存档": {
+		En: "Migrate this save",
+		Ja: "このセーブデータを移行",
+		Fr: "Migrer cette sauvegarde",
+		Ru: "Перенести это сохранение",
+	},
+	"正在迁移…": {
+		En: "Migrating…",
+		Ja: "移行中…",
+		Fr: "Migration…",
+		Ru: "Перенос…",
+	},
+	"下一个（%d/%d）": {
+		En: "Next (%d/%d)",
+		Ja: "次へ（%d/%d）",
+		Fr: "Suivant (%d/%d)",
+		Ru: "Следующая (%d/%d)",
+	},
+	"将先备份当前 data，再用「%s」的存档替换并执行新版迁移。是否继续？": {
+		En: "The current data will be backed up, then replaced with the save from %s and migrated. Continue?",
+		Ja: "現在の data をバックアップしてから、%s のセーブデータに置き換えて移行します。続行しますか？",
+		Fr: "Les données actuelles seront sauvegardées, puis remplacées par celles de %s et migrées. Continuer ?",
+		Ru: "Текущие данные будут сохранены, затем заменены сохранением из %s и перенесены. Продолжить?",
+	},
+	"迁移旧版本存档": {
+		En: "Migrate an older save",
+		Ja: "旧バージョンのセーブデータを移行",
+		Fr: "Migrer une ancienne sauvegarde",
+		Ru: "Перенос сохранения старой версии",
 	},
 	"立即备份 data": {
 		En: "Back up data now",

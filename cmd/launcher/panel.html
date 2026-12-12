@@ -485,6 +485,13 @@ body.in-admin #backHome{display:inline-flex}
 .data-guard-row strong.warn{color:var(--warn)}
 .data-guard-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .data-guard-note{margin:8px 0 0;font-size:12px;color:var(--muted)}
+.save-migration{margin-top:12px;padding:12px 14px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px}
+.save-migration-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.save-migration-head b{font-size:13px}
+.save-migration-list{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+.save-migration-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 10px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.save-migration-item .meta{min-width:0;overflow:hidden}.save-migration-item strong{display:block;font-size:12.5px}.save-migration-item span{display:block;color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.save-migration-empty{margin:9px 0 0;color:var(--muted);font-size:12px}
 .log-bar .check{margin:0}
 .log-bar .seg button{padding:0 12px;height:30px;font-size:12.4px}
 .home-log{height:352px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px 0;font:12px/1.72 var(--mono)}
@@ -693,6 +700,10 @@ body.in-admin #backHome{display:inline-flex}
                 <button class="btn ghost sm" onclick="openBackupDir()">打开备份目录</button>
               </div>
               <p class="data-guard-note" id="dgNote"></p>
+              <div class="save-migration" id="saveMigrationBox">
+                <div class="save-migration-head"><b>发现旧版本存档</b><button class="btn ghost sm" onclick="refreshSaveMigrations()">重新扫描</button></div>
+                <div class="save-migration-list" id="saveMigrationList"></div>
+              </div>
             </div>
           </section>
         </div>
@@ -2484,9 +2495,39 @@ async function refreshDataGuard(){
     document.getElementById("dgNote").textContent = j.db_exists
       ? "备份位于 " + j.backup_root + "，迁移前自动生成，失败时自动回滚。"
       : "还没有数据库，首次启动后才会有备份。";
+    refreshSaveMigrations();
   }catch(e){
     box.hidden = true;
   }
+}
+
+function escSaveText(v){ return String(v || "").replace(/[&<>\"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'\"':"&quot;", "'":"&#39;"}[c])); }
+async function refreshSaveMigrations(){
+  const list = document.getElementById("saveMigrationList");
+  if(!list) return;
+  try{
+    const r = await fetch("/api/save-migrations", {cache:"no-store"});
+    if(!r.ok) throw Error("HTTP " + r.status);
+    const j = await r.json();
+    const items = j.candidates || [];
+    if(!items.length){ list.innerHTML = '<p class="save-migration-empty">未发现同目录下的旧版本存档。</p>'; return; }
+    list.innerHTML = items.map((x, i) => `<div class="save-migration-item"><div class="meta"><strong>${escSaveText(x.name)} · ${escSaveText(x.version)}</strong><span>${escSaveText(x.path)}</span></div><button class="btn primary sm" onclick="migrateSave(${i})">迁移此存档</button></div>`).join("");
+    window.__saveMigrationCandidates = items;
+  }catch(e){ list.innerHTML = '<p class="save-migration-empty">旧版本扫描失败，请稍后重试。</p>'; }
+}
+async function migrateSave(index){
+  const item = (window.__saveMigrationCandidates || [])[index];
+  if(!item) return;
+  if(!confirm("将先备份当前存档，再导入：\n" + item.path + "\n\n服务端必须处于停止状态，是否继续？")) return;
+  const list = document.getElementById("saveMigrationList");
+  if(list) list.innerHTML = '<p class="save-migration-empty">正在备份、替换并迁移数据库，请不要关闭面板。</p>';
+  try{
+    const r = await fetch("/api/save-migrations", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path:item.path})});
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok) throw Error(j.error || ("HTTP " + r.status));
+    if(list) list.innerHTML = '<p class="save-migration-empty" style="color:var(--ok)">存档迁移完成，可以启动服务端。</p>';
+    await refreshDataGuard();
+  }catch(e){ if(list) list.innerHTML = '<p class="save-migration-empty" style="color:var(--bad)">' + escSaveText(e.message) + '</p>'; }
 }
 
 async function openBackupDir(){

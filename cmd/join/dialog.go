@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,6 +73,7 @@ const (
 	wmAppStatusTick    = 0x800A // WM_APP+10：后台进程快照刷新完成
 	wmAppCreditsDone   = 0x800B // WM_APP+11：后台贡献者名单同步完成
 	wmAppCreditsAvatar = 0x800C // WM_APP+12：后台贡献者头像就绪
+	wmAppMigrateDone   = 0x800D // WM_APP+13：后台存档迁移完成
 	wmKeyDown          = 0x0100
 	wmKeyUp            = 0x0101
 	wmChar             = 0x0102
@@ -223,9 +226,11 @@ const (
 	targetTabMigrate     = 66
 	targetMigrateBackup  = 67
 	targetMigrateOpenDir = 68
+	targetMigrateRun     = 69
+	targetMigrateNext    = 70
 
 	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 69
+	targetCount = 71
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -1027,6 +1032,8 @@ type dialogLayout struct {
 	migrateCards    [3]rectF
 	migrateBackup   rectF
 	migrateOpenDir  rectF
+	migrateRun      rectF
+	migrateNext     rectF
 	migrateGoLaunch rectF
 
 	// 贡献者名单 Tab
@@ -1075,6 +1082,11 @@ type startTaskResult struct {
 	InvalidSession bool
 	Launched       bool
 	GamePID        int
+}
+
+type saveMigrationTaskResult struct {
+	ok  bool
+	msg string
 }
 
 type pasteTaskResult struct {
@@ -1189,6 +1201,10 @@ type joinDialog struct {
 	restoreErr         string
 	migrateInfo        string
 	migrateErr         string
+	migrateCandidates  []saveMigrationCandidate
+	migrateSelected    int
+	migrateBusy        bool
+	migrateResult      *saveMigrationTaskResult
 	lastRestoreSummary []string
 	lastRestoreErr     string
 
@@ -1522,6 +1538,8 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.migrateCards[2] = rectF{contentX, my + d.dip(348), contentW, d.dip(120)}
 	l.migrateBackup = rectF{contentX, footerBtn, d.dip(144), btnH}
 	l.migrateOpenDir = rectF{contentX + d.dip(156), footerBtn, d.dip(144), btnH}
+	l.migrateRun = rectF{contentX + d.dip(312), footerBtn, d.dip(144), btnH}
+	l.migrateNext = rectF{contentX + contentW - d.dip(112), l.migrateCards[2].Y + d.dip(12), d.dip(94), d.dip(28)}
 	l.migrateGoLaunch = rectF{contentX + contentW - d.dip(144), footerBtn, d.dip(144), btnH}
 
 	// ---- Tab 6: 贡献者名单 ----
@@ -1768,6 +1786,10 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 			return targetMigrateBackup
 		case l.migrateOpenDir.contains(x, y):
 			return targetMigrateOpenDir
+		case l.migrateRun.contains(x, y):
+			return targetMigrateRun
+		case l.migrateNext.contains(x, y):
+			return targetMigrateNext
 		case l.migrateGoLaunch.contains(x, y):
 			return targetAccountGoLaunch
 		}
@@ -2308,7 +2330,10 @@ func (d *joinDialog) targetEnabled(target int) bool {
 		targetTabMigrate, targetTabCredits,
 		targetTopStatus, targetGoServer, targetAccountGoLaunch, targetCreditsRepo:
 		return true
-	case targetMigrateBackup, targetMigrateOpenDir:
+	case targetMigrateBackup, targetMigrateOpenDir, targetMigrateRun, targetMigrateNext:
+		if target == targetMigrateRun && d.migrateBusy {
+			return false
+		}
 		return true
 	case targetCreditsRefresh:
 		d.creditsMu.Lock()
@@ -3847,6 +3872,12 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 					d.runDataBackup()
 				case targetMigrateOpenDir:
 					d.openDataBackupDir()
+				case targetMigrateRun:
+					d.migrateSelectedSave()
+				case targetMigrateNext:
+					if len(d.migrateCandidates) > 1 {
+						d.migrateSelected = (d.migrateSelected + 1) % len(d.migrateCandidates)
+					}
 				case targetTabCredits:
 					d.switchTab(tabCredits)
 				case targetThemePreset0, targetThemePreset1, targetThemePreset2, targetThemePreset3, targetThemePreset4, targetThemePreset5:
@@ -4026,6 +4057,26 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 
 	case wmAppCreditsDone:
 		d.startAvatarLoaders()
+		procInvalidateRect.Call(d.hwnd, 0, 0)
+		return 0
+
+	case wmAppMigrateDone:
+		d.taskMu.Lock()
+		result := d.migrateResult
+		d.migrateResult = nil
+		d.taskMu.Unlock()
+		d.migrateBusy = false
+		if result != nil {
+			if result.ok {
+				d.migrateErr = ""
+				d.migrateInfo = result.msg
+				d.migrateCandidates = d.findOldSaveDirectories()
+				d.migrateSelected = 0
+			} else {
+				d.migrateErr = "迁移失败：" + result.msg
+				d.migrateInfo = ""
+			}
+		}
 		procInvalidateRect.Call(d.hwnd, 0, 0)
 		return 0
 
@@ -4394,6 +4445,10 @@ func (d *joinDialog) switchTab(tab int) {
 	}
 	if tab == tabServer {
 		d.refreshServerSnapshotAsync()
+	}
+	if tab == tabMigrate {
+		d.migrateCandidates = d.findOldSaveDirectories()
+		d.migrateSelected = 0
 	}
 	if tab == tabCredits {
 		d.ensureCreditsLoaded()
@@ -7227,9 +7282,7 @@ func (d *joinDialog) drawMigrateTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 		"5. 启动新版，等它自动完成迁移。",
 	})
 
-	drawCard(l.migrateCards[2], colInfo, "三、为什么会报 database disk image is malformed", []string{
-		"先启动新版会留下 -wal/-shm；Windows 复制文件夹是合并语义，不会清掉它们，旧主库配上新旁路文件就会打不开。启动器会备份后自动修复，正常重启不受影响。",
-	})
+	drawCard(l.migrateCards[2], colInfo, "三、发现旧版本存档", nil)
 
 	// 备份结果反馈：失败红字、成功绿字，画在按钮上方。
 	if msg := d.migrateErr; msg != "" {
@@ -7243,11 +7296,31 @@ func (d *joinDialog) drawMigrateTab(g *gfx, fs *fontSet, l dialogLayout, w, h fl
 				l.migrateCards[2].Y + l.migrateCards[2].H - d.dip(26),
 				l.migrateCards[2].W - d.dip(36), d.dip(18)}, false)
 	}
+	if len(d.migrateCandidates) == 0 {
+		g.textRect(joinText("未发现同级旧版本存档。请确认旧版本目录与当前版本目录放在同一父目录下。"),
+			fs.small, colTextMuted, rectF{l.migrateCards[2].X + d.dip(18), l.migrateCards[2].Y + d.dip(42), l.migrateCards[2].W - d.dip(36), d.dip(38)}, false)
+	} else {
+		candidate := d.migrateCandidates[d.migrateSelected%len(d.migrateCandidates)]
+		g.textRect(d.fitText(g, fs.small, joinTextf("检测到旧版本：%s（%s）", candidate.Name, candidate.Version), l.migrateCards[2].W-d.dip(36)),
+			fs.small, colAccent, rectF{l.migrateCards[2].X + d.dip(18), l.migrateCards[2].Y + d.dip(42), l.migrateCards[2].W - d.dip(36), d.dip(18)}, false)
+		g.textRect(d.fitText(g, fs.small, candidate.Path, l.migrateCards[2].W-d.dip(36)),
+			fs.small, colTextMuted, rectF{l.migrateCards[2].X + d.dip(18), l.migrateCards[2].Y + d.dip(64), l.migrateCards[2].W - d.dip(36), d.dip(18)}, false)
+		if len(d.migrateCandidates) > 1 {
+			d.drawButton(g, fs, l.migrateNext, joinTextf("下一个（%d/%d）", d.migrateSelected+1, len(d.migrateCandidates)), btnSecondary, false,
+				d.hover[targetMigrateNext], d.pressBtn == targetMigrateNext)
+		}
+	}
 
 	d.drawButton(g, fs, l.migrateBackup, joinText("立即备份 data"), btnSecondary, false,
 		d.hover[targetMigrateBackup], d.pressBtn == targetMigrateBackup)
 	d.drawButton(g, fs, l.migrateOpenDir, joinText("打开备份目录"), btnSecondary, false,
 		d.hover[targetMigrateOpenDir], d.pressBtn == targetMigrateOpenDir)
+	drawRunLabel := "迁移此存档"
+	if d.migrateBusy {
+		drawRunLabel = "正在迁移…"
+	}
+	d.drawButton(g, fs, l.migrateRun, joinText(drawRunLabel), btnPrimary, len(d.migrateCandidates) == 0 || d.migrateBusy,
+		d.hover[targetMigrateRun], d.pressBtn == targetMigrateRun)
 	d.drawButton(g, fs, l.migrateGoLaunch, joinText("返回启动台"), btnPrimary, false,
 		d.hover[targetAccountGoLaunch], d.pressBtn == targetAccountGoLaunch)
 }
@@ -7278,6 +7351,102 @@ func (d *joinDialog) joinDataGuard() *dataguard.Guard {
 		return nil
 	}
 	return guard
+}
+
+type saveMigrationCandidate struct {
+	Path    string
+	Name    string
+	Version string
+}
+
+func (d *joinDialog) findOldSaveDirectories() []saveMigrationCandidate {
+	if d.server == nil {
+		return nil
+	}
+	current := filepath.Clean(d.server.workDir)
+	if current == "." || current == "" {
+		current = filepath.Dir(d.server.BinDir())
+	}
+	parent := filepath.Dir(current)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil
+	}
+	var out []saveMigrationCandidate
+	dbName := filepath.Base(d.server.dbPathLocked())
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(parent, entry.Name())
+		if filepath.Clean(path) == current {
+			continue
+		}
+		if !fileExists(filepath.Join(path, "config.yaml")) ||
+			(!fileExists(filepath.Join(path, "seed.exe")) && !fileExists(filepath.Join(path, "bin", "seed.exe"))) {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(path, "data", dbName))
+		if err != nil || info.IsDir() {
+			continue
+		}
+		version := "旧版本"
+		for _, name := range []string{"version.json", "build-manifest.json"} {
+			b, err := os.ReadFile(filepath.Join(path, name))
+			if err != nil {
+				continue
+			}
+			var meta struct {
+				Version string `json:"version"`
+			}
+			if json.Unmarshal(b, &meta) == nil && meta.Version != "" {
+				version = meta.Version
+				break
+			}
+		}
+		out = append(out, saveMigrationCandidate{Path: path, Name: entry.Name(), Version: version})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (d *joinDialog) migrateSelectedSave() {
+	if d.server == nil || len(d.migrateCandidates) == 0 || d.migrateBusy {
+		return
+	}
+	candidate := d.migrateCandidates[d.migrateSelected%len(d.migrateCandidates)]
+	if reason := d.server.migrationBusy(); reason != "" {
+		d.migrateErr = reason + "，请先停止服务端后再迁移"
+		d.migrateInfo = ""
+		return
+	}
+	if d.serverBusy || d.busy() {
+		d.migrateErr = "当前有服务端操作正在进行，请稍后重试"
+		d.migrateInfo = ""
+		return
+	}
+	text, _ := windows.UTF16PtrFromString(joinTextf("将先备份当前 data，再用「%s」的存档替换并执行新版迁移。是否继续？", candidate.Name))
+	title, _ := windows.UTF16PtrFromString(joinText("迁移旧版本存档"))
+	answer, _, _ := procMessage.Call(d.hwnd, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), uintptr(0x00000004|mbIconInfo))
+	if answer != 6 {
+		return
+	}
+	d.migrateBusy = true
+	d.migrateErr = ""
+	d.migrateInfo = "正在备份、导入并迁移存档，请稍候…"
+	mgr, hwnd := d.server, d.hwnd
+	if hwnd != 0 {
+		procInvalidateRect.Call(hwnd, 0, 0)
+	}
+	go func() {
+		ok, message := mgr.MigrateSave(filepath.Join(candidate.Path, "data"))
+		d.taskMu.Lock()
+		d.migrateResult = &saveMigrationTaskResult{ok: ok, msg: message}
+		d.taskMu.Unlock()
+		if hwnd != 0 {
+			procPostMessage.Call(hwnd, wmAppMigrateDone, 0, 0)
+		}
+	}()
 }
 
 // runDataBackup 立即把 data 目录备份一份，供换版本前留底。

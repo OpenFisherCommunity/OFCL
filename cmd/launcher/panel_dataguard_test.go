@@ -70,3 +70,12 @@ func TestPanelExplainsSkippedMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelOffersSaveMigration(t *testing.T) {
+	html := string(panelHTML)
+	for _, want := range []string{"发现旧版本存档", "/api/save-migrations", "迁移此存档", "重新扫描"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("面板缺少存档迁移入口 %q", want)
+		}
+	}
+}

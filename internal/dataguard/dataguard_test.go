@@ -288,3 +288,68 @@ func TestNewRejectsEmptyInputs(t *testing.T) {
 		t.Fatal("空主库名应报错")
 	}
 }
+
+func TestImportFromReplacesDataButKeepsBackups(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "current", "data")
+	source := filepath.Join(root, "old", "data")
+	if err := os.MkdirAll(filepath.Join(target, "backups"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(target, "rf4server.db"), "new")
+	writeFile(t, filepath.Join(target, "rf4server.db-wal"), "new-wal")
+	writeFile(t, filepath.Join(target, "backups", "keep.txt"), "keep")
+	writeFile(t, filepath.Join(source, "rf4server.db"), "old")
+	writeFile(t, filepath.Join(source, "profile.json"), "profile")
+	writeFile(t, filepath.Join(source, "backups", "old.txt"), "ignore")
+	g, err := New(target, "rf4server.db", filepath.Join(target, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.ImportFrom(source); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(target, "rf4server.db")); err != nil || string(b) != "old" {
+		t.Fatalf("db=%q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "rf4server.db-wal")); !os.IsNotExist(err) {
+		t.Fatal("新版旁路文件未清理")
+	}
+	if _, err := os.Stat(filepath.Join(target, "backups", "keep.txt")); err != nil {
+		t.Fatal("备份目录被删除")
+	}
+	if _, err := os.Stat(filepath.Join(target, "backups", "old.txt")); !os.IsNotExist(err) {
+		t.Fatal("旧版本 backups 不应导入")
+	}
+}
+
+func TestRestoreExactRemovesFilesAddedAfterSnapshot(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dataDir, "rf4server.db"), "before")
+	g, err := New(dataDir, "rf4server.db", filepath.Join(dataDir, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := g.Backup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dataDir, "rf4server.db"), "after")
+	writeFile(t, filepath.Join(dataDir, "new-imported-file"), "extra")
+	if err := g.RestoreExact(snap); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dataDir, "rf4server.db")); err != nil || string(b) != "before" {
+		t.Fatalf("db=%q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "new-imported-file")); !os.IsNotExist(err) {
+		t.Fatal("snapshot 之外的导入文件仍残留")
+	}
+}

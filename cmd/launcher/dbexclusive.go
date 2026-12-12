@@ -3,9 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/portscan"
 	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 )
@@ -56,7 +59,7 @@ func (a *app) supervisedRunning() []string {
 	}
 	var out []string
 	for _, p := range a.sup.Status() {
-		if p.State == supervisor.StateRunning {
+		if p.State == supervisor.StateRunning || p.State == supervisor.StateStarting || p.State == supervisor.StateBackoff {
 			out = append(out, p.Name)
 		}
 	}
@@ -90,8 +93,25 @@ func (a *app) databaseExclusiveReason() string {
 // 只在 prepareServer() 完全成功返回时清除；任何错误路径都置 true，这样后续
 // start/restart 入口能看到"schema 可能还没升级"，不会绕过迁移直接带着旧库启动。
 func (a *app) setMigrationPending(v bool) {
+	state := ""
+	if !v {
+		state = dataDirectoryState(a.dataGuard())
+	}
 	a.migrationMu.Lock()
 	a.migrationSkipped = v
+	if !v {
+		a.migrationState = state
+	}
+	a.migrationMu.Unlock()
+}
+
+func (a *app) recordMigrationStateIfExclusive() {
+	if a.databaseExclusiveReason() != "" {
+		return
+	}
+	state := dataDirectoryState(a.dataGuard())
+	a.migrationMu.Lock()
+	a.migrationState = state
 	a.migrationMu.Unlock()
 }
 
@@ -102,6 +122,23 @@ func (a *app) migrationIsPending() bool {
 	a.migrationMu.Lock()
 	defer a.migrationMu.Unlock()
 	return a.migrationSkipped
+}
+
+// dataDirectoryState detects data files replaced while the panel remains open.
+func dataDirectoryState(guard *dataguard.Guard) string {
+	if guard == nil {
+		return ""
+	}
+	var state strings.Builder
+	for _, path := range append([]string{guard.DBPath()}, guard.Sidecars()...) {
+		info, err := os.Stat(path)
+		if err != nil {
+			state.WriteString(filepath.Base(path) + ":missing;")
+			continue
+		}
+		fmt.Fprintf(&state, "%s:%d:%d;", filepath.Base(path), info.Size(), info.ModTime().UnixNano())
+	}
+	return state.String()
 }
 
 // ensureMigrationReady 在启动任何服务端进程前确认迁移已完成。
@@ -120,7 +157,13 @@ func (a *app) ensureMigrationReady() error {
 	defer a.migrateMu.Unlock()
 
 	if !a.migrationIsPending() {
-		return nil
+		a.migrationMu.Lock()
+		previous := a.migrationState
+		a.migrationMu.Unlock()
+		if previous == "" || previous == dataDirectoryState(a.dataGuard()) {
+			return nil
+		}
+		a.setMigrationPending(true)
 	}
 	return a.prepareServerLocked()
 }

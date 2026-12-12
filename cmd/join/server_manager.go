@@ -532,26 +532,6 @@ func (m *serverManager) seedArgsLocked() []string {
 	return args
 }
 
-func (m *serverManager) ensureDataDirLocked() {
-	dbPath := strings.TrimSpace(m.cfgSum.SQLitePath)
-	if dbPath == "" {
-		dbPath = filepath.Join("data", "rf4server.db")
-	}
-	if !filepath.IsAbs(dbPath) {
-		base := m.workDir
-		if base == "" {
-			base = m.binDir
-		}
-		if base != "" {
-			dbPath = filepath.Join(base, dbPath)
-		}
-	}
-	dir := filepath.Dir(dbPath)
-	if dir != "" && dir != "." {
-		_ = os.MkdirAll(dir, 0o755)
-	}
-}
-
 func (m *serverManager) externalCoreServerRunning() bool {
 	return m.externalPID("gameserver.exe") > 0 && m.externalPID("gateway.exe") > 0
 }
@@ -658,7 +638,7 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 	m.lastErr = ""
 	m.seedState = "running"
 	m.seedNote = ""
-	m.ensureDataDirLocked()
+	dbPath := m.dbPathLocked()
 	sup := m.supervisorForLocked()
 	seedArgs := m.seedArgsLocked()
 	m.mu.Unlock()
@@ -670,8 +650,7 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 		m.RefreshExternalProcesses()
 	}()
 
-	dataDir := m.dataDirLocked()
-	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+	out, err := runSeedProtected(dbPath, m.migrationBusy, func() ([]byte, error) {
 		return sup.RunOnce(seedExeName, seedArgs...)
 	})
 	if err != nil {
@@ -719,6 +698,81 @@ func (m *serverManager) EnsureStarted(timeout time.Duration) (bool, string) {
 	return false, "服务器组件还没全部就绪，可以稍后在界面重试"
 }
 
+// MigrateSave imports an old release's data directory and runs this release's seed.
+// The original current save is snapshotted before import so any failure restores it.
+func (m *serverManager) MigrateSave(sourceDataDir string) (bool, string) {
+	m.mu.Lock()
+	if m.closed || !m.ready {
+		m.mu.Unlock()
+		return false, "服务端尚未就绪"
+	}
+	if m.starting || m.seedState == "running" {
+		m.mu.Unlock()
+		return false, "服务端正在执行操作，请稍候"
+	}
+	if m.hasLiveComponentsLocked() {
+		m.mu.Unlock()
+		return false, "检测到服务端仍在运行，请先停止服务端"
+	}
+	m.starting = true
+	m.seedState = "running"
+	m.seedNote = "正在迁移旧版本存档"
+	dbPath := m.dbPathLocked()
+	sup := m.supervisorForLocked()
+	args := m.seedArgsLocked()
+	m.mu.Unlock()
+	succeeded := false
+	defer func() {
+		m.mu.Lock()
+		m.starting = false
+		if !succeeded && m.seedState == "running" {
+			m.seedState = "failed"
+			m.seedNote = "存档迁移未完成"
+		}
+		m.mu.Unlock()
+	}()
+
+	guard, err := dataguard.New(filepath.Dir(dbPath), filepath.Base(dbPath), "")
+	if err != nil {
+		return false, err.Error()
+	}
+	snap, err := guard.Backup()
+	if err != nil {
+		return false, "迁移前备份失败: " + err.Error()
+	}
+	if err := guard.ImportFrom(sourceDataDir); err != nil {
+		if reason := m.migrationBusy(); reason != "" {
+			return false, fmt.Sprintf("导入失败: %v；%s，当前存档备份位于 %s", err, reason, snap.Dir)
+		}
+		if restoreErr := guard.RestoreExact(snap); restoreErr != nil {
+			return false, fmt.Sprintf("导入失败: %v；恢复当前存档也失败: %v", err, restoreErr)
+		}
+		return false, "导入旧存档失败: " + err.Error()
+	}
+	_, err = runSeedProtected(dbPath, m.migrationBusy, func() ([]byte, error) {
+		return sup.RunOnce(seedExeName, args...)
+	})
+	if err != nil {
+		if reason := m.migrationBusy(); reason != "" {
+			return false, fmt.Sprintf("%v；%s，原存档备份位于 %s", err, reason, snap.Dir)
+		}
+		if restoreErr := guard.RestoreExact(snap); restoreErr != nil {
+			return false, fmt.Sprintf("迁移失败: %v；恢复当前存档也失败: %v（备份位于 %s）", err, restoreErr, snap.Dir)
+		}
+		m.mu.Lock()
+		m.seedState = "failed"
+		m.seedNote = err.Error()
+		m.mu.Unlock()
+		return false, "迁移失败，已恢复当前存档: " + err.Error()
+	}
+	m.mu.Lock()
+	m.seedState = "done"
+	m.seedNote = "旧版本存档迁移完成"
+	m.mu.Unlock()
+	succeeded = true
+	return true, "迁移完成，原存档备份位于 " + snap.Dir
+}
+
 // RunSeed 单独执行一次 seed.exe 幂等建库与静态数据初始化。
 func (m *serverManager) RunSeed() (bool, string) {
 	if m == nil {
@@ -760,7 +814,7 @@ func (m *serverManager) RunSeed() (bool, string) {
 	m.starting = true
 	m.seedState = "running"
 	m.seedNote = ""
-	m.ensureDataDirLocked()
+	dbPath := m.dbPathLocked()
 	sup := m.supervisorForLocked()
 	seedArgs := m.seedArgsLocked()
 	m.mu.Unlock()
@@ -771,8 +825,7 @@ func (m *serverManager) RunSeed() (bool, string) {
 		m.mu.Unlock()
 	}()
 
-	dataDir := m.dataDirLocked()
-	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+	out, err := runSeedProtected(dbPath, m.migrationBusy, func() ([]byte, error) {
 		return sup.RunOnce(seedExeName, seedArgs...)
 	})
 	if err != nil {
@@ -1427,12 +1480,12 @@ func tailLines(text string, n int) string {
 // 逻辑与 cmd/launcher 的 prepareServerLocked 一致——两边必须共用同一套"备份→
 // seed→损坏重试→回滚"语义，否则用户从 launcher 进、或从 join.exe 进，
 // 得到的数据保护会不一致。
-//
-// 外部服务端独占检查（launcher 的 databaseExclusiveReason）不在此处：
-// join.exe 不做这个判断——它的 EnsureStarted 是"自己启动自己管理的服务端"，
-// 没有 launcher 那种"可能被外部进程接管"的多进程场景。独占保护只在 launcher。
-func runSeedProtected(dataDir string, run func() ([]byte, error)) ([]byte, error) {
-	guard, err := dataguard.New(dataDir, "rf4server.db", "")
+func runSeedProtected(dbPath string, busy func() string, run func() ([]byte, error)) ([]byte, error) {
+	dataDir := filepath.Dir(dbPath)
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建存档目录失败: %w", err)
+	}
+	guard, err := dataguard.New(dataDir, filepath.Base(dbPath), "")
 	if err != nil {
 		return nil, fmt.Errorf("初始化数据保护失败: %w", err)
 	}
@@ -1449,17 +1502,20 @@ func runSeedProtected(dataDir string, run func() ([]byte, error)) ([]byte, error
 
 	// 只有"库损坏"错误值得清 WAL 重试；其他错误（缺表、字段不符、找不到文件）
 	// 清旁路文件也没用，反而多丢一次数据。
-	if dataguard.IsCorruptionError(string(out)) {
-		if repaired, repairErr := guard.RepairSidecars(); repairErr == nil && repaired {
-			out, err = run()
-			if err == nil {
-				return out, nil
-			}
+	if repaired, repairErr := supervisor.PrepareSeedRetry(guard, snap, out, busy); repairErr != nil {
+		err = fmt.Errorf("%v（%w）", err, repairErr)
+	} else if repaired {
+		out, err = run()
+		if err == nil {
+			return out, nil
 		}
 	}
 
 	// 最终失败：有快照就回滚，让用户的旧数据回到可再次尝试的状态。
 	if snap != nil {
+		if reason := busy(); reason != "" {
+			return out, fmt.Errorf("%w；%s，跳过回滚，备份位于 %s", err, reason, snap.Dir)
+		}
 		if restoreErr := guard.Restore(snap); restoreErr != nil {
 			return out, fmt.Errorf("seed.exe 初始化失败: %v（回滚也失败: %w）", err, restoreErr)
 		}
@@ -1467,9 +1523,16 @@ func runSeedProtected(dataDir string, run func() ([]byte, error)) ([]byte, error
 	return out, err
 }
 
-// dataDirLocked 从 cfgSum.SQLitePath 推导出 data/ 目录（rf4server.db 的父目录）。
-// EnsureStarted 和 RunSeed 在持 mu.Lock 时调用。
-func (m *serverManager) dataDirLocked() string {
+func (m *serverManager) migrationBusy() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.hasLiveComponentsLocked() {
+		return "检测到服务端正在运行"
+	}
+	return ""
+}
+
+func (m *serverManager) dbPathLocked() string {
 	dbPath := strings.TrimSpace(m.cfgSum.SQLitePath)
 	if dbPath == "" {
 		dbPath = filepath.Join("data", "rf4server.db")
@@ -1483,5 +1546,5 @@ func (m *serverManager) dataDirLocked() string {
 			dbPath = filepath.Join(base, dbPath)
 		}
 	}
-	return filepath.Dir(dbPath)
+	return filepath.Clean(dbPath)
 }

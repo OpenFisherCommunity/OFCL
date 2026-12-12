@@ -361,6 +361,103 @@ func (g *Guard) Restore(snap *Snapshot) error {
 	return g.restoreTree(snap.Dir, g.DataDir)
 }
 
+// RestoreExact removes files introduced after the snapshot before restoring it.
+// Use this when replacing a data directory where preserving extra files would
+// leave part of the attempted import behind.
+func (g *Guard) RestoreExact(snap *Snapshot) error {
+	if snap == nil || strings.TrimSpace(snap.Dir) == "" {
+		return errors.New("没有可用的快照")
+	}
+	if _, err := os.Stat(snap.Dir); err != nil {
+		return fmt.Errorf("快照不可用: %w", err)
+	}
+	entries, err := os.ReadDir(g.DataDir)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("读取当前 data 目录: %w", err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(g.DataDir, entry.Name())
+		if filepath.Clean(path) == filepath.Clean(g.BackupRoot) {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return fmt.Errorf("清理当前 data 文件 %s: %w", entry.Name(), err)
+		}
+	}
+	return g.Restore(snap)
+}
+
+// ImportFrom 用另一份发布目录的 data 内容替换当前 data。
+// 调用方必须先通过 Prepare 或 Backup 建立可回滚快照；backups 目录永远保留在目标目录。
+func (g *Guard) ImportFrom(source string) error {
+	source, err := filepath.Abs(source)
+	if err != nil {
+		return fmt.Errorf("解析旧版本 data 目录: %w", err)
+	}
+	target, err := filepath.Abs(g.DataDir)
+	if err != nil {
+		return fmt.Errorf("解析当前 data 目录: %w", err)
+	}
+	if pathContains(target, source) || pathContains(source, target) {
+		return errors.New("源存档目录不能与当前 data 目录重叠")
+	}
+	if st, err := os.Stat(filepath.Join(source, g.DBName)); err != nil || st.IsDir() {
+		return fmt.Errorf("旧版本目录没有 %s", filepath.Join("data", g.DBName))
+	}
+	entries, err := os.ReadDir(g.DataDir)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("读取当前 data 目录: %w", err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(g.DataDir, entry.Name())
+		if filepath.Clean(path) == filepath.Clean(g.BackupRoot) {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return fmt.Errorf("清理当前存档 %s: %w", entry.Name(), err)
+		}
+	}
+	if err := os.MkdirAll(g.DataDir, 0o755); err != nil {
+		return fmt.Errorf("创建当前 data 目录: %w", err)
+	}
+	return copyImportTree(source, g.DataDir, filepath.Clean(filepath.Join(source, "backups")))
+}
+
+func pathContains(parent, child string) bool {
+	rel, err := filepath.Rel(filepath.Clean(parent), filepath.Clean(child))
+	if err != nil {
+		return true
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func copyImportTree(src, dst, skip string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		srcPath := filepath.Join(src, entry.Name())
+		if filepath.Clean(srcPath) == filepath.Clean(skip) {
+			continue
+		}
+		dstPath := filepath.Join(dst, entry.Name())
+		if entry.IsDir() {
+			if err := os.MkdirAll(dstPath, 0o755); err != nil {
+				return err
+			}
+			if err := copyImportTree(srcPath, dstPath, skip); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, _, err := copyFile(srcPath, dstPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (g *Guard) restoreTree(src, dst string) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {

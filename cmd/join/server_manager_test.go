@@ -328,7 +328,7 @@ func TestRunSeedProtectedBackupFailureAbortsSeed(t *testing.T) {
 	}
 
 	called := 0
-	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+	out, err := runSeedProtected(filepath.Join(dataDir, "rf4server.db"), func() string { return "" }, func() ([]byte, error) {
 		called++
 		return []byte("seed ok"), nil
 	})
@@ -369,11 +369,25 @@ func TestRunSeedProtectedCorruptionRetriesOnce(t *testing.T) {
 
 	called := 0
 	// 第一次返回库损坏错误，第二次返回 nil（模拟 RepairSidecars 后 seed 成功）。
-	out, err := runSeedProtected(dataDir, func() ([]byte, error) {
+	out, err := runSeedProtected(filepath.Join(dataDir, "rf4server.db"), func() string { return "" }, func() ([]byte, error) {
 		called++
 		if called == 1 {
+			db := filepath.Join(dataDir, "rf4server.db")
+			if err := os.WriteFile(db, []byte("mixed"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(db + "-wal"); err != nil {
+				t.Fatal(err)
+			}
 			return []byte("初始化失败: malformed database schema (bclp_5089)"),
 				errors.New("malformed database schema")
+		}
+		db := filepath.Join(dataDir, "rf4server.db")
+		if b, err := os.ReadFile(db); err != nil || string(b) != "old-schema" {
+			t.Fatalf("重试必须从原始主库开始: %q %v", b, err)
+		}
+		if _, err := os.Stat(db + "-wal"); !os.IsNotExist(err) {
+			t.Fatal("重试不能重放新版 WAL")
 		}
 		return []byte("seed ok"), nil
 	})
@@ -386,6 +400,42 @@ func TestRunSeedProtectedCorruptionRetriesOnce(t *testing.T) {
 	}
 	if string(out) != "seed ok" {
 		t.Fatalf("seed 输出不符: %s", out)
+	}
+}
+
+func TestSeedFailurePreservesSave(t *testing.T) {
+	for _, tc := range []struct {
+		message, busy, wantDB string
+		calls                 int
+	}{
+		{"database disk image is malformed", "", "old", 2},
+		{"malformed JSON", "", "old", 1},
+		{"database disk image is malformed", "服务端已启动", "live", 1},
+	} {
+		t.Run(tc.message+tc.busy, func(t *testing.T) {
+			db := filepath.Join(t.TempDir(), "custom.db")
+			write := func(path, text string) {
+				if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(db, "old")
+			write(db+"-wal", "progress")
+			calls := 0
+			_, err := runSeedProtected(db, func() string { return tc.busy }, func() ([]byte, error) {
+				calls++
+				write(db, "live")
+				return []byte(tc.message), errors.New("failed")
+			})
+			if err == nil || calls != tc.calls {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+			for path, want := range map[string]string{db: tc.wantDB, db + "-wal": "progress"} {
+				if b, err := os.ReadFile(path); err != nil || string(b) != want {
+					t.Fatalf("%s=%q %v", path, b, err)
+				}
+			}
+		})
 	}
 }
 

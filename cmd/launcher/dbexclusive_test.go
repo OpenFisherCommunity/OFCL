@@ -13,6 +13,30 @@ import (
 	"github.com/OpenFisherCommunity/OFCL/internal/portscan"
 )
 
+func TestStoppedPanelDetectsReplacedSave(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	a, log := guardTestApp(t, dir)
+	a.portStatesFn = func() []portscan.State { return nil }
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rf4server.db"), []byte("baseline"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.setMigrationPending(false)
+	rr := httptest.NewRecorder()
+	a.actionHandler("stop")(rr, httptest.NewRequest(http.MethodPost, "/api/stop", nil))
+	if rr.Code != http.StatusNoContent || a.migrationIsPending() {
+		t.Fatal("普通停服不应强制重复迁移")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rf4server.db"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ensureMigrationReady(); err == nil || !log.contains("data 目录已备份") || !a.migrationIsPending() {
+		t.Fatalf("缺少 seed 时必须先备份并阻止启动: %v, %v", err, log.lines)
+	}
+}
+
 // 评审 P1 的回归：外部服务端仍在运行时，launcher 不能迁移，更不能在迁移失败后回滚。
 //
 // 事故口径：startAll() 直接调 prepareServer()，没有先检测 join.exe / 一键启动服务端.cmd /

@@ -310,6 +310,15 @@ EN_BY_ZH = {
     "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。": "The server is running (started externally). Set the game path below to start playing.",
     "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第": "The server is running (started externally). The game currently connects to the official server; switch it in step",
     "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。": "The server is running (started externally). Click \"Take over & restart\" to let this console manage it.",
+    "发现旧版本存档": "Older saves found",
+    "重新扫描": "Rescan",
+    "未发现同目录下的旧版本存档。": "No older saves found in nearby folders.",
+    "迁移此存档": "Migrate this save",
+    "旧版本扫描失败，请稍后重试。": "Could not scan older versions. Try again later.",
+    "将先备份当前存档，再导入：": "The current save will be backed up before importing:",
+    "服务端必须处于停止状态，是否继续？": "The server must be stopped. Continue?",
+    "正在备份、替换并迁移数据库，请不要关闭面板。": "Backing up and migrating the database. Keep this panel open.",
+    "存档迁移完成，可以启动服务端。": "Save migration is complete. You can start the server.",
     "· 外部启动": "· started externally",
 }
 

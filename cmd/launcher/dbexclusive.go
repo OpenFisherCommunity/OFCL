@@ -3,9 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/OpenFisherCommunity/OFCL/internal/dataguard"
 	"github.com/OpenFisherCommunity/OFCL/internal/portscan"
 	"github.com/OpenFisherCommunity/OFCL/internal/supervisor"
 )
@@ -49,6 +52,39 @@ func (a *app) runningExternalServers() []portscan.Occupant {
 	return adoptTargets(a.scanPortStates(), self, serverDir)
 }
 
+func (a *app) checkSaveMigrationSource(source string) error {
+	var listeners map[int][]portscan.Occupant
+	var err error
+	if a.saveMigrationListenersFn != nil {
+		listeners, err = a.saveMigrationListenersFn()
+	} else {
+		listeners, err = portscan.Listeners()
+	}
+	if err != nil {
+		return fmt.Errorf("无法确认旧版本服务端是否停止，已取消迁移: %w", err)
+	}
+	seen := make(map[int]bool)
+	var found []string
+	for _, occupants := range listeners {
+		for i := range occupants {
+			occ := &occupants[i]
+			if seen[occ.PID] || portscan.Classify(occ, nil, source) != portscan.OwnerServer {
+				continue
+			}
+			seen[occ.PID] = true
+			name := occ.Name
+			if name == "" {
+				name = "服务端进程"
+			}
+			found = append(found, fmt.Sprintf("%s（PID %d）", name, occ.PID))
+		}
+	}
+	if len(found) != 0 {
+		return fmt.Errorf("旧版本目录的服务端仍在运行（%s），请先停止它再迁移", strings.Join(found, "、"))
+	}
+	return nil
+}
+
 // supervisedRunning 返回当前由 supervisor 托管且确实在运行的服务端进程名。
 func (a *app) supervisedRunning() []string {
 	if a.sup == nil {
@@ -56,7 +92,7 @@ func (a *app) supervisedRunning() []string {
 	}
 	var out []string
 	for _, p := range a.sup.Status() {
-		if p.State == supervisor.StateRunning {
+		if p.State == supervisor.StateRunning || p.State == supervisor.StateStarting || p.State == supervisor.StateBackoff {
 			out = append(out, p.Name)
 		}
 	}
@@ -90,8 +126,25 @@ func (a *app) databaseExclusiveReason() string {
 // 只在 prepareServer() 完全成功返回时清除；任何错误路径都置 true，这样后续
 // start/restart 入口能看到"schema 可能还没升级"，不会绕过迁移直接带着旧库启动。
 func (a *app) setMigrationPending(v bool) {
+	state := ""
+	if !v {
+		state = dataDirectoryState(a.dataGuard())
+	}
 	a.migrationMu.Lock()
 	a.migrationSkipped = v
+	if !v {
+		a.migrationState = state
+	}
+	a.migrationMu.Unlock()
+}
+
+func (a *app) recordMigrationStateIfExclusive() {
+	if a.databaseExclusiveReason() != "" {
+		return
+	}
+	state := dataDirectoryState(a.dataGuard())
+	a.migrationMu.Lock()
+	a.migrationState = state
 	a.migrationMu.Unlock()
 }
 
@@ -102,6 +155,23 @@ func (a *app) migrationIsPending() bool {
 	a.migrationMu.Lock()
 	defer a.migrationMu.Unlock()
 	return a.migrationSkipped
+}
+
+// dataDirectoryState detects data files replaced while the panel remains open.
+func dataDirectoryState(guard *dataguard.Guard) string {
+	if guard == nil {
+		return ""
+	}
+	var state strings.Builder
+	for _, path := range append([]string{guard.DBPath()}, guard.Sidecars()...) {
+		info, err := os.Stat(path)
+		if err != nil {
+			state.WriteString(filepath.Base(path) + ":missing;")
+			continue
+		}
+		fmt.Fprintf(&state, "%s:%d:%d;", filepath.Base(path), info.Size(), info.ModTime().UnixNano())
+	}
+	return state.String()
 }
 
 // ensureMigrationReady 在启动任何服务端进程前确认迁移已完成。
@@ -120,7 +190,13 @@ func (a *app) ensureMigrationReady() error {
 	defer a.migrateMu.Unlock()
 
 	if !a.migrationIsPending() {
-		return nil
+		a.migrationMu.Lock()
+		previous := a.migrationState
+		a.migrationMu.Unlock()
+		if previous == "" || previous == dataDirectoryState(a.dataGuard()) {
+			return nil
+		}
+		a.setMigrationPending(true)
 	}
 	return a.prepareServerLocked()
 }

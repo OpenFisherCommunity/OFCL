@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -252,18 +253,23 @@ func (a *app) conflictSummary() string {
 }
 
 // sameOrigin 判断请求是否来自面板同源页面。
-// Origin 头缺失（同源 GET/POST 在部分情况下不发）时退化为 Host 比对，
-// 两条都不成立的请求按跨站处理——这个接口会杀进程，宁可拒绝。
+// Origin 头缺失时兼容旧客户端；存在时必须精确匹配请求主机，不能用后缀比较。
 func sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return true
 	}
-	host := r.Host
-	if host == "" {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	return strings.HasSuffix(origin, "//"+host) || strings.HasSuffix(origin, "://"+host)
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	} else if r.URL.Scheme != "" {
+		scheme = r.URL.Scheme
+	}
+	return strings.EqualFold(u.Scheme, scheme) && u.Host != "" && strings.EqualFold(u.Host, r.Host)
 }
 
 // itoa 避免为一句提示引入 strconv 依赖的语义混淆。

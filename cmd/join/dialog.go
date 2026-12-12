@@ -30,10 +30,12 @@ import (
 
 // 一个自绘的现代风格 Win32 弹窗，用于在启动时填写服务器地址。
 // 不引入 GUI 依赖：所有绘制通过 gdiplus.dll 完成，文字为 GDI+ 抗锯齿渲染，
-// 窗口本身是无系统边框的 WS_POPUP（圆角 + 阴影），按 DPI 缩放布局。
+// 保留系统窗口样式，在 WM_NCCALCSIZE 中去掉原生边框，按 DPI 缩放布局。
 
 const (
-	wsPopup       = 0x80000000
+	wsCaption     = 0x00C00000
+	wsSysMenu     = 0x00080000
+	dialogStyle   = wsCaption | wsSysMenu | wsMinimizeBox | wsThickFrame
 	wsVisible     = 0x10000000
 	wsMinimizeBox = 0x00020000 // WS_MINIMIZEBOX：允许最小化到任务栏
 	wsThickFrame  = 0x00040000 // WS_THICKFRAME：允许拖动边框调整窗口大小
@@ -50,6 +52,8 @@ const (
 
 	wmDestroy          = 0x0002
 	wmSize             = 0x0005
+	wmActivate         = 0x0006
+	wmSysCommand       = 0x0112
 	wmSetFocus         = 0x0007
 	wmPaint            = 0x000F
 	wmClose            = 0x0010
@@ -92,7 +96,7 @@ const (
 	smCySmIcon = 50
 
 	swShow           = 5
-	swMinimize       = 6
+	scMinimize       = 0xF020
 	swpNoZOrder      = 0x0004
 	swpNoActivate    = 0x0010
 	swpNoOwnerZOrder = 0x0200
@@ -1109,8 +1113,10 @@ type joinDialog struct {
 	tracking       bool
 	dragField      int
 
-	animTimer  bool
-	caretTimer bool
+	animTimer    bool
+	inactive     bool
+	dim, tabFade float32
+	caretTimer   bool
 
 	ok     bool
 	result runtimeConfig
@@ -2066,7 +2072,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		dialogExStyle,
 		uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(title)),
-		wsPopup|wsMinimizeBox|wsThickFrame,
+		dialogStyle,
 		0, 0, uintptr(dialogWidth), uintptr(prefH),
 		0, 0, inst, 0,
 	)
@@ -2621,7 +2627,7 @@ func (d *joinDialog) applyAndSaveTheme(themeID, accentHex string) {
 
 	cfg := d.base
 	cfgErr := saveConfig(d.path, cfg)
-	prefsErr := saveThemePrefs(runtimeCacheDir(), themeID, accentHex)
+	prefsErr := saveThemePrefs(themeCacheDir(runtimeCacheDir(), exeDir()), themeID, accentHex)
 	if cfgErr != nil && prefsErr != nil {
 		logfAsync("保存主题设置失败: config=%v prefs=%v", cfgErr, prefsErr)
 		d.setError("保存配置失败: "+cfgErr.Error(), targetNone)
@@ -3695,6 +3701,14 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		}
 		return 0
 
+	case wmActivate:
+		// 继续交给 DefWindowProc 恢复键盘焦点。
+		d.inactive = wparam&0xffff == 0
+		if d.inactive {
+			d.setHover(targetNone)
+		}
+		d.startAnim()
+
 	case wmSetFocus:
 		d.caretOn = true
 		procInvalidateRect.Call(d.hwnd, 0, 0)
@@ -3788,9 +3802,6 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		switch tr {
 		case targetClose:
 			d.requestManualClose("close_button")
-		case targetMinimize:
-			// SC_MINIMIZE 交给系统：它负责还原动画、任务栏状态与后续恢复。
-			procShowWindow.Call(d.hwnd, swMinimize)
 		default:
 			if d.targetEnabled(tr) {
 				d.pressBtn = tr
@@ -3837,6 +3848,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			target := d.hitTarget(x, y)
 			if btn == target {
 				switch btn {
+				case targetMinimize:
+					procSendMessageW.Call(d.hwnd, wmSysCommand, scMinimize, 0)
 				case targetCreditsRefresh:
 					d.startCreditsSync(true)
 				case targetCreditsRepo:
@@ -3957,6 +3970,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		return 0
 
 	case wmSize:
+		if wparam == 1 { // SIZE_MINIMIZED：保留正常尺寸的窗口区域。
+			return 0
+		}
 		// 拖动缩放、从最小化还原、切回屏幕都会走到这里。
 		//
 		// 老系统上圆角是靠 SetWindowRgn 裁剪窗口实现的，而区域是静态的：
@@ -4316,6 +4332,8 @@ func (d *joinDialog) stepAnim() bool {
 		*cur += delta * 0.28
 		active = true
 	}
+	move(&d.dim, boolT(d.inactive))
+	move(&d.tabFade, 0)
 	for i := 0; i < targetCount; i++ {
 		if i >= targetServer && i <= targetGame {
 			continue
@@ -4397,8 +4415,14 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 		d.drawLaunchTab(g, fs, l, w, h)
 	}
 
+	if d.tabFade > 0 {
+		g.fillRect(rectF{l.sidebar.W, l.topBar.H, w - l.sidebar.W, h - l.topBar.H}, withAlpha(colBgTop, uint8(128*d.tabFade)))
+	}
 	if d.langMenuOpen {
 		d.drawLanguageMenu(g, fs, l)
+	}
+	if d.dim > 0 {
+		g.fillRound(rectF{0, 0, w, h}, d.corner, withAlpha(0, uint8(42*d.dim)))
 	}
 
 	g.strokeRound(rectF{0.5 * d.scale, 0.5 * d.scale, w - d.scale, h - d.scale}, d.corner, colBorder, d.scale)
@@ -4409,6 +4433,10 @@ func (d *joinDialog) switchTab(tab int) {
 		return
 	}
 	d.langMenuOpen = false
+	if tab != d.activeTab && d.hwnd != 0 {
+		d.tabFade = 1
+		d.startAnim()
+	}
 	d.activeTab = tab
 	if tab == tabDiagnose && d.diagSummary == nil && !d.busy() {
 		d.diagnoseAction()

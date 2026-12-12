@@ -72,6 +72,7 @@ func TestResolveAndApplyThemeUpdatesColors(t *testing.T) {
 }
 
 func TestConfigAndDialogPersistThemeSettings(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Cleanup(func() { applyTheme(defaultThemeID, "") })
 
 	dir := t.TempDir()
@@ -108,7 +109,7 @@ func TestThemePrefsPersistAcrossRestartsAndReadonlySidecar(t *testing.T) {
 	if err := saveConfigAt(sidecar, config{Cert: "server.crt", Region: "CN"}, exe); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveThemePrefs(cache, "ocean", "#38BDF8"); err != nil {
+	if err := saveThemePrefs(themeCacheDir(cache, exe), "ocean", "#38BDF8"); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := loadConfigWithPrefs(sidecar, exe, cache)
@@ -130,5 +131,33 @@ func TestThemePrefsPersistAcrossRestartsAndReadonlySidecar(t *testing.T) {
 	d.applyInitResult()
 	if d.local.Theme != "violet" || d.local.AccentColor != "#A78BFA" {
 		t.Fatalf("expected applyInitResult to preserve d.local theme/accent, got (%q, %q)", d.local.Theme, d.local.AccentColor)
+	}
+}
+
+func TestNewInstallationStartsMonoWithSharedCache(t *testing.T) {
+	cache, old, fresh := t.TempDir(), t.TempDir(), t.TempDir()
+	shared := filepath.Join(cache, "join.json")
+	if err := saveConfigAt(shared, config{Theme: "amber", AccentColor: "#FB7185", Account: "player"}, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{cache, themeCacheDir(cache, old)} {
+		if err := saveThemePrefs(dir, "ocean", "#38BDF8"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, _ := loadConfigWithPrefs(shared, fresh, cache)
+	if cfg.Theme != "mono" || cfg.AccentColor != "" || cfg.Account != "player" {
+		t.Fatalf("新包未独立使用黑白主题: %q %q", cfg.Theme, cfg.AccentColor)
+	}
+	cfg, _ = loadConfigWithPrefs(shared, old, cache)
+	if cfg.Theme != "ocean" || cfg.AccentColor != "#38BDF8" {
+		t.Fatal("同一安装目录应保留用户的主题和强调色")
+	}
+	sidecar := filepath.Join(fresh, "join.json")
+	if err := saveConfigAt(sidecar, config{Theme: "violet"}, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := loadConfigWithPrefs(sidecar, fresh, cache); cfg.Theme != "violet" {
+		t.Fatal("不能覆盖安装目录中明确设置的主题")
 	}
 }

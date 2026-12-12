@@ -1080,6 +1080,10 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		res.Err, res.Field = err.Error(), field
 		return res
 	}
+	if warning := steamAPI64LaunchWarning(cfg.GamePath); warning != "" {
+		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
+		return res
+	}
 	sessionCfg := sessionConfigFrom(req.SessionBase, req.SessionFallback, cfg)
 	if err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession); err != nil {
 		res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
@@ -1258,6 +1262,11 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 	}
 	if launchCanceled(req) {
 		return canceledGameLaunch(res)
+	}
+	// 补丁和模组部署可能改变游戏目录，写入会话前再检查一次。
+	if warning := steamAPI64LaunchWarning(game); warning != "" {
+		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
+		return res
 	}
 	if err := writeGameSession(cfg.Region, req.Session, time.Now()); err != nil {
 		logf("写入游戏登录会话失败: %v", err)

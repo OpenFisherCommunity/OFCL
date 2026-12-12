@@ -143,6 +143,32 @@ func TestNormalizeGamePath(t *testing.T) {
 	}
 }
 
+func TestSteamAPI64LaunchGuard(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "rf4_x64.exe")
+	dll := filepath.Join(dir, "steam_api64.dll")
+	for _, path := range []string{exe, dll} {
+		if err := os.WriteFile(path, []byte("stub"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, input := range []string{dir, exe} {
+		res := executeGameLaunch(launchRequest{ServerText: "127.0.0.1:443", GameText: input})
+		if res.Launched || res.InvalidSession || res.Field != targetGame || res.PopupErr != res.Err || !strings.Contains(res.PopupErr, dll) {
+			t.Fatalf("启动未被正确拦截: %q, %q", res.Err, res.PopupErr)
+		}
+	}
+	if b, err := os.ReadFile(dll); err != nil || string(b) != "stub" {
+		t.Fatal("启动检查不应修改 DLL")
+	}
+	if err := os.Rename(dll, dll+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if warning := steamAPI64LaunchWarning(exe); warning != "" {
+		t.Fatalf("移走 DLL 后仍被拦截: %s", warning)
+	}
+}
+
 func TestInspectHostsDetectsReplacedEntries(t *testing.T) {
 	input := strings.Join([]string{
 		"# header",

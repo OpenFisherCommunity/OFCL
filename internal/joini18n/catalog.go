@@ -1,6 +1,16 @@
 package joini18n
 
 var catalog = map[string]translation{
+	"检测到 steam_api64.dll，已阻止启动。该文件可能导致游戏无法正常运行，请删除此文件后重试。": {
+		En: "Launch blocked: steam_api64.dll may prevent the game from running properly. Delete this file and try again.",
+		Fr: "Lancement bloqué : steam_api64.dll peut empêcher le jeu de fonctionner correctement. Supprimez ce fichier et réessayez.",
+		Ru: "Запуск заблокирован: steam_api64.dll может мешать работе игры. Удалите этот файл и повторите попытку.",
+	},
+	"无法检查 steam_api64.dll，已取消启动。请检查游戏目录的访问权限。": {
+		En: "Launch canceled: could not check steam_api64.dll. Check access permissions for the game folder.",
+		Fr: "Lancement annulé : impossible de vérifier steam_api64.dll. Vérifiez les droits d’accès au dossier du jeu.",
+		Ru: "Запуск отменён: не удалось проверить steam_api64.dll. Проверьте права доступа к папке игры.",
+	},
 	"数据迁移": {
 		En: "Data migration",
 		Fr: "Migration des données",

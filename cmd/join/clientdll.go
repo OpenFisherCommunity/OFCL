@@ -24,6 +24,19 @@ import (
 	"time"
 )
 
+// 只检查实际游戏程序所在目录，不自动修改玩家文件。
+func steamAPI64LaunchWarning(gamePath string) string {
+	dllPath := filepath.Join(filepath.Dir(gamePath), "steam_api64.dll")
+	info, err := os.Stat(dllPath)
+	if os.IsNotExist(err) || (err == nil && info.IsDir()) {
+		return ""
+	}
+	if err != nil {
+		return joinText("无法检查 steam_api64.dll，已取消启动。请检查游戏目录的访问权限。") + "\n" + err.Error()
+	}
+	return joinText("检测到 steam_api64.dll，已阻止启动。该文件可能导致游戏无法正常运行，请删除此文件后重试。") + "\n\n" + dllPath
+}
+
 const (
 	clientDLLName     = "GameAssembly.dll"
 	pristineSubDir    = "server"

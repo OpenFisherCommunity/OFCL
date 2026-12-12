@@ -79,3 +79,11 @@ func TestPanelOffersSaveMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveMigrationCopyHasTranslations(t *testing.T) {
+	for _, want := range []string{"发现旧版本存档", "重新扫描", "未发现同目录下的旧版本存档。", "迁移此存档", "旧版本扫描失败，请稍后重试。", "将先备份当前存档，再导入：", "服务端必须处于停止状态，是否继续？", "正在备份、替换并迁移数据库，请不要关闭面板。", "存档迁移完成，可以启动服务端。"} {
+		if !strings.Contains(string(panelHTML), want) {
+			t.Fatalf("panel is missing migration string %q", want)
+		}
+	}
+}

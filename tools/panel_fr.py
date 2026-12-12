@@ -303,6 +303,15 @@ FR_BY_ZH = {
     "服务器正在运行（由外部启动）。在下方填写游戏位置后即可开始游戏。": "Le serveur fonctionne (démarré en externe). Indiquez le chemin du jeu ci-dessous pour jouer.",
     "服务器正在运行（由外部启动）。游戏目前会连到官方服务器，请在下方第": "Le serveur fonctionne (démarré en externe). Le jeu se connecte au serveur officiel ; changez à l'étape",
     "服务器正在运行（由外部启动）。点「接管并重启」可以让本控制中心接管启停。": "Le serveur fonctionne (démarré en externe). Cliquez sur « Reprendre et redémarrer » pour que cette console le gère.",
+    "发现旧版本存档": "Anciennes sauvegardes trouvées",
+    "重新扫描": "Analyser à nouveau",
+    "未发现同目录下的旧版本存档。": "Aucune ancienne sauvegarde trouvée dans les dossiers voisins.",
+    "迁移此存档": "Migrer cette sauvegarde",
+    "旧版本扫描失败，请稍后重试。": "Échec de l'analyse des anciennes versions. Réessayez plus tard.",
+    "将先备份当前存档，再导入：": "La sauvegarde actuelle sera copiée avant l'importation :",
+    "服务端必须处于停止状态，是否继续？": "Le serveur doit être arrêté. Continuer ?",
+    "正在备份、替换并迁移数据库，请不要关闭面板。": "Sauvegarde et migration de la base en cours. Ne fermez pas cette page.",
+    "存档迁移完成，可以启动服务端。": "Migration terminée. Vous pouvez démarrer le serveur.",
     "· 外部启动": "· démarré en externe",
 }
 

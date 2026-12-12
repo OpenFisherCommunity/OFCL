@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -87,6 +88,9 @@ type app struct {
 	// （prepareServer 还没走到失败分支），没有这把锁它们会直接 StartAll，
 	// 完全绕过正在执行的迁移。
 	migrateMu sync.Mutex
+
+	saveMigrationListenersFn func() (map[int][]portscan.Occupant, error)
+	restoreSaveMigrationFn   func(*dataguard.Guard, *dataguard.Snapshot) error
 }
 
 type logger interface {
@@ -717,13 +721,23 @@ func (a *app) handleSaveMigrations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !sameOrigin(r) {
+		httpError(w, "拒绝跨站请求")
+		return
+	}
+	mediaType, _, mediaTypeErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaTypeErr != nil || !strings.EqualFold(mediaType, "application/json") {
+		httpError(w, "请求必须使用 application/json")
 		return
 	}
 	var req struct {
 		Path string `json:"path"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
 		httpError(w, "请选择旧版本目录")
 		return
 	}
@@ -748,6 +762,10 @@ func (a *app) handleSaveMigrations(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "旧版本目录未通过扫描，请先重新扫描")
 		return
 	}
+	if err := a.checkSaveMigrationSource(requested); err != nil {
+		httpError(w, err.Error())
+		return
+	}
 	guard := a.dataGuard()
 	if guard == nil {
 		httpError(w, "无法确定当前 data 目录")
@@ -758,36 +776,46 @@ func (a *app) handleSaveMigrations(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "迁移前备份失败: "+err.Error())
 		return
 	}
+	if err := a.checkSaveMigrationSource(requested); err != nil {
+		httpError(w, err.Error()+"；迁移前存档备份位于 "+snap.Dir)
+		return
+	}
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		httpError(w, migrationBlockedMessage(reason))
+		return
+	}
 	if err := guard.ImportFrom(filepath.Join(requested, "data")); err != nil {
-		if snap != nil {
-			if reason := a.databaseExclusiveReason(); reason == "" {
-				_ = guard.RestoreExact(snap)
-			} else {
-				httpError(w, "导入失败，检测到"+reason+"，已跳过自动恢复；原存档备份位于 "+snap.Dir)
-				return
-			}
-		}
-		httpError(w, "导入旧版本存档失败: "+err.Error())
+		a.reportSaveMigrationFailure(w, guard, snap, fmt.Errorf("导入旧版本存档失败: %w", err))
 		return
 	}
 	a.setMigrationPending(true)
 	if err := a.prepareServerLocked(); err != nil {
 		// prepareServerLocked 在导入后会为 seed 再建一份快照；手动迁移失败时，
 		// 用户真正需要恢复的是点击「迁移」前的当前存档，而不是导入后的旧存档。
-		if reason := a.databaseExclusiveReason(); reason != "" {
-			a.log.Error("手动存档迁移失败，检测到" + reason + "，已跳过恢复以免覆盖活动存档；备份位于 " + snap.Dir)
-			httpError(w, err.Error()+"；检测到"+reason+"，已跳过自动恢复；原存档备份位于 "+snap.Dir)
-			return
-		}
-		if restoreErr := guard.RestoreExact(snap); restoreErr != nil {
-			a.log.Error(fmt.Sprintf("手动存档迁移失败，恢复迁移前存档也失败: %v", restoreErr))
-			httpError(w, fmt.Sprintf("%s；恢复迁移前存档也失败: %v（备份位于 %s）", err, restoreErr, snap.Dir))
-			return
-		}
-		httpError(w, err.Error())
+		a.reportSaveMigrationFailure(w, guard, snap, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (a *app) reportSaveMigrationFailure(w http.ResponseWriter, guard *dataguard.Guard, snap *dataguard.Snapshot, err error) {
+	message := err.Error()
+	if reason := a.databaseExclusiveReason(); reason != "" {
+		message += "；检测到" + reason + "，已跳过自动恢复；原存档备份位于 " + snap.Dir
+		a.setMigrationPending(true)
+		a.log.Error(message)
+	} else {
+		restore := (*dataguard.Guard).RestoreExact
+		if a.restoreSaveMigrationFn != nil {
+			restore = a.restoreSaveMigrationFn
+		}
+		if restoreErr := restore(guard, snap); restoreErr != nil {
+			message += fmt.Sprintf("；恢复迁移前存档失败，当前存档可能不完整: %v（备份位于 %s）", restoreErr, snap.Dir)
+			a.setMigrationPending(true)
+			a.log.Error(message)
+		}
+	}
+	httpError(w, message)
 }
 
 // handleOpenBackupDir 在资源管理器里打开备份目录，便于用户手工取回旧存档。

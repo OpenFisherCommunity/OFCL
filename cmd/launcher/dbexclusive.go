@@ -52,6 +52,39 @@ func (a *app) runningExternalServers() []portscan.Occupant {
 	return adoptTargets(a.scanPortStates(), self, serverDir)
 }
 
+func (a *app) checkSaveMigrationSource(source string) error {
+	var listeners map[int][]portscan.Occupant
+	var err error
+	if a.saveMigrationListenersFn != nil {
+		listeners, err = a.saveMigrationListenersFn()
+	} else {
+		listeners, err = portscan.Listeners()
+	}
+	if err != nil {
+		return fmt.Errorf("无法确认旧版本服务端是否停止，已取消迁移: %w", err)
+	}
+	seen := make(map[int]bool)
+	var found []string
+	for _, occupants := range listeners {
+		for i := range occupants {
+			occ := &occupants[i]
+			if seen[occ.PID] || portscan.Classify(occ, nil, source) != portscan.OwnerServer {
+				continue
+			}
+			seen[occ.PID] = true
+			name := occ.Name
+			if name == "" {
+				name = "服务端进程"
+			}
+			found = append(found, fmt.Sprintf("%s（PID %d）", name, occ.PID))
+		}
+	}
+	if len(found) != 0 {
+		return fmt.Errorf("旧版本目录的服务端仍在运行（%s），请先停止它再迁移", strings.Join(found, "、"))
+	}
+	return nil
+}
+
 // supervisedRunning 返回当前由 supervisor 托管且确实在运行的服务端进程名。
 func (a *app) supervisedRunning() []string {
 	if a.sup == nil {

@@ -1,6 +1,6 @@
 # OFCL Launcher & Online
 
-[简体中文](README.md) · [日本語](README.ja.md) · [Français](README.fr.md) · [Русский](README.ru.md)
+[简体中文](README.md) · [Français](README.fr.md) · [Русский](README.ru.md)
 
 OFCL provides the RF4 client entry points: the local server control center, open-source launcher, multiplayer connection, and client diagnostics. Server simulation, database migrations, protocol implementation, gameplay logic, and the administration console are maintained in [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator).
 
@@ -24,7 +24,7 @@ The launcher uses the process boundary to call rf4ss. It does not link server Go
 
 Run `bin/join.exe` from the release package, then enter the server address, account, and password. The launcher verifies the signed server configuration, installs the current HTTPS certificate, and connects the client to the target server.
 
-The sign-in window supports Simplified Chinese, English, Japanese, French, and Russian. The selected language is stored in `join.json`; `--lang <code>` and `RF4_JOIN_LANG` override the saved value.
+The sign-in window supports Simplified Chinese, English, French, and Russian. The selected language is stored in `join.json`; `--lang <code>` and `RF4_JOIN_LANG` override the saved value.
 
 ### Local server
 

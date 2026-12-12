@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/OpenFisherCommunity/OFCL/internal/joinconfig"
+	"github.com/OpenFisherCommunity/OFCL/internal/joini18n"
 )
 
 const (
@@ -272,7 +273,7 @@ func runtimeOverridesFromEnv() runtimeOverrides {
 		ConfigKey: strings.TrimSpace(os.Getenv("RF4_JOIN_CONFIG_KEY")),
 		Region:    strings.TrimSpace(os.Getenv("RF4_JOIN_REGION")),
 		Cert:      strings.TrimSpace(os.Getenv("RF4_JOIN_CERT")),
-		Language:  strings.TrimSpace(os.Getenv("RF4_JOIN_LANG")),
+		Language:  joinLanguageFromEnv(),
 	}
 }
 
@@ -601,6 +602,16 @@ func (r runtimeResolver) resolveWith(local config, cli runtimeOverrides, persist
 		cfg.regionFromLocal = false
 		sources.Region = regionSource
 	}
+	explicitLang, langSource := firstOverride(cli.Language, env.Language)
+	if explicitLang == "" && strings.TrimSpace(local.Language) != "" {
+		explicitLang, langSource = strings.TrimSpace(local.Language), sourceUI
+	}
+	chosenLang := joini18n.Normalize(explicitLang)
+	if region == "" && chosenLang != "" {
+		cfg.Region = gameRegionFromLocaleTag(chosenLang)
+		cfg.regionFromLocal = false
+		sources.Region = langSource
+	}
 	certOverride, certSource := firstOverride(cli.Cert, env.Cert)
 	if certOverride != "" {
 		cfg.Cert = certOverride
@@ -711,6 +722,10 @@ func (r runtimeResolver) resolveWith(local config, cli runtimeOverrides, persist
 		cfg.Region = region
 		cfg.regionFromLocal = false
 		sources.Region = regionSource
+	} else if chosenLang != "" {
+		cfg.Region = gameRegionFromLocaleTag(chosenLang)
+		cfg.regionFromLocal = false
+		sources.Region = langSource
 	}
 	if certOverride != "" {
 		cfg.Cert = certOverride

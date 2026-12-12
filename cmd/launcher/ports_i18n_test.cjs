@@ -19,10 +19,9 @@ const TITLES = {
   zh: 'RF4 本地服务器',
   en: 'RF4 Local Server',
   ru: 'RF4 · Локальный сервер',
-  ja: 'RF4 ローカルサーバー',
   fr: 'RF4 Serveur local',
 };
-const HTML_LANG = { zh: 'zh-CN', en: 'en', ru: 'ru', ja: 'ja', fr: 'fr' };
+const HTML_LANG = { zh: 'zh-CN', en: 'en', ru: 'ru', fr: 'fr' };
 
 function render(lang) {
   let s = rawHtml;
@@ -92,14 +91,6 @@ for (const lang of ['en', 'ru', 'fr']) {
     assert.match(errText, /dial tcp: refused/, '操作系统原文必须逐字保留');
   });
 }
-
-test('ja 页面端口面板不残留简体字形', async (t) => {
-  const page = await openPage(t, 'ja');
-  await waitForPanelWithout(page, SIMPLIFIED.source);
-  const panelText = await page.locator('#portPanel').innerText();
-  assert.equal(SIMPLIFIED.test(panelText), false, 'ja 端口面板残留简体字形：' + panelText);
-  assert.match(panelText, /notepad\.exe/);
-});
 
 test('zh 页面仍然是中文（不能因为加了翻译把中文页翻了）', async (t) => {
   const page = await openPage(t, 'zh');

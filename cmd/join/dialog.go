@@ -232,8 +232,12 @@ const (
 	targetMigrateRun     = 68
 	targetMigrateNext    = 69
 
-	// targetCount 是 hover/press 数组的长度，新增 target 必须同步加一。
-	targetCount = 70
+	targetGuide     = 70
+	targetGuideSkip = 71
+	targetGuideBack = 72
+	targetGuideNext = 73
+
+	targetCount = targetGuideNext + 1
 
 	tabLaunch   = 0
 	tabServer   = 1
@@ -989,6 +993,7 @@ type dialogLayout struct {
 	statusServices               [4]rectF
 	goServer                     rectF
 	openSource                   rectF
+	guideButton                  rectF
 
 	// 服务器管理 Tab
 	serverHeaderCard                       rectF
@@ -1116,6 +1121,7 @@ type joinDialog struct {
 	pressBtn     int
 	lang         string
 	langMenuOpen bool
+	guide        usageGuide
 	themeID      string
 	accentColor  string
 
@@ -1435,6 +1441,7 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.goServer = rectF{cx, row2Y + cardH - d.dip(46), innerW, d.dip(34)}
 
 	l.openSource = rectF{contentX, row2Y + cardH + d.dip(12), contentW, d.dip(54)}
+	l.guideButton = rectF{contentX + contentW - d.dip(146), footerBtn, d.dip(146), btnH}
 
 	// ---- Tab 1: 服务器管理（5 组件） ----
 	l.serverHeaderCard = rectF{contentX, bodyTop, contentW, d.dip(76)}
@@ -1649,6 +1656,9 @@ func (d *joinDialog) isClientHit(l dialogLayout, x, y float32) bool {
 	if d.langMenuOpen || d.hitTargetInLayout(l, x, y) != targetNone {
 		return true
 	}
+	if d.guide.open() {
+		return y >= l.topBar.H || l.modeSwitch.contains(x, y)
+	}
 	return d.activeTab == tabCredits && l.creditsGrid.contains(x, y)
 }
 
@@ -1674,6 +1684,8 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 		return targetMinimize
 	case l.language.contains(x, y):
 		return targetLanguage
+	case d.guide.open():
+		return d.guideLayout(l).hit(x, y)
 	case l.modeLocal.contains(x, y):
 		return targetModeLocal
 	case l.modeLAN.contains(x, y):
@@ -1809,6 +1821,8 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 		}
 	default: // tabLaunch
 		switch {
+		case l.guideButton.contains(x, y):
+			return targetGuide
 		case l.start.contains(x, y):
 			return targetStart
 		case l.auto.contains(x, y):
@@ -2009,6 +2023,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		initial: initial, base: base, path: initial.Path, local: local, overrides: overrides, result: initial,
 		serverLocked:         strings.TrimSpace(overrides.Server) != "" || strings.TrimSpace(runtimeOverridesFromEnv().Server) != "",
 		initPending:          true,
+		guide:                loadUsageGuide(runtimeCacheDir()),
 		lang:                 currentJoinLanguage(),
 		themeID:              normalizeThemeID(base.Theme),
 		accentColor:          normalizeHexColor(base.AccentColor),
@@ -2324,12 +2339,24 @@ func (d *joinDialog) refreshStartReady() {
 }
 
 func (d *joinDialog) targetEnabled(target int) bool {
+	if d.guide.open() {
+		switch target {
+		case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3,
+			targetGuideSkip, targetGuideNext:
+			return true
+		case targetGuideBack:
+			return d.guide.step > guideMode
+		}
+		return false
+	}
 	if (target >= targetThemePreset0 && target <= targetThemePreset5) ||
 		(target >= targetAccentSwatch0 && target <= targetAccentSwatch7) ||
 		target == targetAccentCustom || target == targetThemeReset {
 		return true
 	}
 	switch target {
+	case targetGuide:
+		return d.activeTab == tabLaunch && !d.busy()
 	case targetClose, targetMinimize, targetLanguage, targetLangOpt0, targetLangOpt1, targetLangOpt2, targetLangOpt3,
 		targetTabLaunch, targetTabServer, targetTabDiagnose, targetTabRestore, targetTabTheme, targetTabAccount,
 		targetTabMigrate, targetTabCredits,
@@ -3710,7 +3737,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 			procInvalidateRect.Call(d.hwnd, 0, 0)
 			return 0
 		case idtimerCaret:
-			if d.activeTab == tabLaunch && d.focus >= 0 && d.fieldEditable(d.focus) && !d.fields[d.focus].hasSel() {
+			if !d.guide.open() && d.activeTab == tabLaunch && d.focus >= 0 && d.fieldEditable(d.focus) && !d.fields[d.focus].hasSel() {
 				d.caretOn = !d.caretOn
 				procInvalidateRect.Call(d.hwnd, 0, 0)
 			}
@@ -3740,6 +3767,10 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		return 0
 
 	case wmKeyDown:
+		// 长按回车不能连续翻页，尤其不能在最后一步穿透到登录按钮。
+		if lparam&(1<<30) != 0 && (d.guide.open() || wparam == vkReturn) {
+			return 0
+		}
 		if d.handleKey(uint32(wparam)) {
 			return 0
 		}
@@ -3749,6 +3780,9 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		return 0
 
 	case wmChar:
+		if d.guide.open() {
+			return 0
+		}
 		ch := rune(wparam & 0xFFFF)
 		if d.activeTab == tabLaunch && ch >= 0x20 && ch != 0x7F && d.focus >= 0 && d.fieldEditable(d.focus) && d.acceptRune(ch) {
 			d.fields[d.focus].insert(string(ch))
@@ -3875,6 +3909,8 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 				switch btn {
 				case targetMinimize:
 					procSendMessageW.Call(d.hwnd, wmSysCommand, scMinimize, 0)
+				case targetGuide, targetGuideSkip, targetGuideBack, targetGuideNext:
+					d.guide.action(btn)
 				case targetCreditsRefresh:
 					d.startCreditsSync(true)
 				case targetCreditsRepo:
@@ -4210,16 +4246,37 @@ func (d *joinDialog) caretFromMouse(idx int, x float32) {
 }
 
 func (d *joinDialog) handleKey(vk uint32) bool {
+	if d.langMenuOpen && vk == vkEscape {
+		d.langMenuOpen = false
+		if d.hwnd != 0 {
+			procInvalidateRect.Call(d.hwnd, 0, 0)
+		}
+		return true
+	}
+	if d.guide.open() {
+		if d.langMenuOpen {
+			return true
+		}
+		switch vk {
+		case vkEscape:
+			d.guide.action(targetGuideSkip)
+		case vkLeft:
+			d.guide.action(targetGuideBack)
+		case vkRight, vkReturn:
+			d.guide.action(targetGuideNext)
+		default:
+			return true
+		}
+		if d.hwnd != 0 {
+			procInvalidateRect.Call(d.hwnd, 0, 0)
+		}
+		return true
+	}
 	shift := keyDown(vkShift)
 	ctrl := keyDown(vkControl)
 
 	switch vk {
 	case vkEscape:
-		if d.langMenuOpen {
-			d.langMenuOpen = false
-			procInvalidateRect.Call(d.hwnd, 0, 0)
-			return true
-		}
 		if d.activeTab != tabLaunch {
 			if !d.busy() {
 				d.activeTab = tabLaunch
@@ -4468,6 +4525,9 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 
 	if d.tabFade > 0 {
 		g.fillRect(rectF{l.sidebar.W, l.topBar.H, w - l.sidebar.W, h - l.topBar.H}, withAlpha(colBgTop, uint8(128*d.tabFade)))
+	}
+	if d.guide.open() {
+		d.drawGuide(g, fs, l, w, h)
 	}
 	if d.langMenuOpen {
 		d.drawLanguageMenu(g, fs, l)
@@ -5023,6 +5083,8 @@ func (d *joinDialog) drawLaunchTab(g *gfx, fs *fontSet, l dialogLayout, w, h flo
 func (d *joinDialog) drawLaunchFooter(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
 	top := h - d.dip(footerHeight)
 	g.line(l.sidebar.W, top, w, top, colDivider, d.scale)
+	d.drawButton(g, fs, l.guideButton, guideStrings().name, btnSecondary, d.busy(),
+		d.hover[targetGuide], d.pressBtn == targetGuide)
 
 	// 登录已合并进右上角「登录并启动游戏」按钮，底栏不再单独放登录键。
 	if hintW := l.formCard.W - d.dip(14); hintW > d.dip(40) {
@@ -7069,7 +7131,7 @@ func (d *joinDialog) drawField(g *gfx, fs *fontSet, idx int, r rectF) {
 	s := d.scale
 	f := &d.fields[idx]
 	editable := d.fieldEditable(idx)
-	focused := d.focus == idx && editable
+	focused := !d.guide.open() && d.focus == idx && editable
 	invalid := d.errText != "" && d.errField == idx
 	radius := d.dip(6)
 

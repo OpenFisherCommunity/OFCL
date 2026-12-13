@@ -974,4 +974,6 @@ func TestDialogDrawAllTabsSmoke(t *testing.T) {
 	d.activeTab = tabLaunch
 	d.langMenuOpen = true
 	d.draw(g, fs, dialogWidth, dialogHeight)
+	d.langMenuOpen = false
+	checkGuideRendering(t, d, g, fs)
 }

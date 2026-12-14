@@ -63,10 +63,20 @@ type launcherSession struct {
 }
 
 func normalizeServerInput(raw string, defaultPort int) (string, int, string, error) {
-	raw = strings.TrimSpace(raw)
-	// 防呆规范化：清理常见误粘贴的协议头、尾随路径与中文全角标点。
-	replacer := strings.NewReplacer("：", ":", "。", ".", "［", "[", "］", "]")
-	raw = replacer.Replace(raw)
+	// 保留地址内部的分隔符检查，只移除复制时首尾带入的不可见字符。
+	raw = strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "\u200b\ufeff\u200e\u200f"))
+	raw = strings.Map(func(r rune) rune {
+		switch r {
+		case '。', '．':
+			return '.'
+		case '：', '［', '］', '／':
+			return r - '！' + '!'
+		}
+		if r >= '０' && r <= '９' {
+			return r - '０' + '0'
+		}
+		return r
+	}, raw)
 	lowerRaw := strings.ToLower(raw)
 	for _, prefix := range []string{"https://", "http://"} {
 		if strings.HasPrefix(lowerRaw, prefix) {
@@ -74,7 +84,7 @@ func normalizeServerInput(raw string, defaultPort int) (string, int, string, err
 			break
 		}
 	}
-	if slash := strings.IndexAny(raw, "/?"); slash >= 0 {
+	if slash := strings.IndexAny(raw, "/?#"); slash >= 0 {
 		raw = raw[:slash]
 	}
 	raw = strings.TrimSpace(raw)

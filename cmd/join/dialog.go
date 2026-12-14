@@ -3304,6 +3304,11 @@ func completeLoginAttempt(
 	if resolveErr != nil {
 		result.Err = "解析服务器配置失败: " + resolveErr.Error()
 		result.Field = targetServer
+	} else if !strings.EqualFold(canonicalServer(cfg.Host, cfg.Port), canonicalServer(resolved.Config.Host, resolved.Config.Port)) {
+		result.Field = targetServer
+		result.Err = workflowText("服务器地址已变化，请核对房主 IP 和端口后重试。", "Server changed. Check the host IP and port.",
+			"Serveur modifié. Vérifiez l’IP et le port de l’hôte.", "Адрес изменился. Проверьте IP и порт хоста.")
+		return result
 	} else {
 		result.Resolved = resolved
 		loggedCfg, session, warning, loginErr := loginFn(resolved.Config, account, password)
@@ -3313,6 +3318,12 @@ func completeLoginAttempt(
 				authRejected = true
 				result.Field = targetPassword
 				clearLoginSessionCache()
+			} else if !isLoopbackHost(cfg.Host) {
+				if hint := gatewayErrorHint(loginErr); hint != "" {
+					result.Field = targetServer
+					result.Err = result.Canonical + " · " + hint
+					logf("联机网关 %s: %v", result.Canonical, loginErr)
+				}
 			}
 		} else {
 			loggedCfg.Account, loggedCfg.Server = account, cfg.Server
@@ -6015,7 +6026,8 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 		}
 	}
 	if d.connMode == connModeLAN {
-		return joinText("局域网模式无需启动本机服务：填房主 IP（支持 192.168.x / 26.x / 100.64.x 及 :26 等端口）；密码不落盘。") + " " + joinText(lanUsageDisclaimer), colTextMuted, false
+		note := joinText("局域网模式无需启动本机服务：填房主 IP（支持 192.168.x / 26.x / 100.64.x 及 :26 等端口）；密码不落盘。")
+		return strings.Replace(note, ":26", ":8443", 1) + " " + joinText(lanUsageDisclaimer), colTextMuted, false
 	}
 	return joinText("本地模式直连本机服务端（127.0.0.1）；密码只用于本次登录，不落盘。"), colTextMuted, false
 }

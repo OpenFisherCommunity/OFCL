@@ -39,6 +39,11 @@ func TestLANPortIsIndependentOfPreviousHost(t *testing.T) {
 	if currentServerPort("26.1.2.3") != 7443 || currentServerPort("26.1.2.3:443") != 443 || !strings.Contains(missingLANAddress(), "26.1.2.3:7443") {
 		t.Fatal("packaged port or explicit override lost")
 	}
+	d := &joinDialog{connMode: connModeLAN}
+	note, _, _ := d.noteState()
+	if !strings.Contains(note, ":7443") || strings.Contains(note, ":8443") {
+		t.Fatalf("LAN note did not use packaged default port: %q", note)
+	}
 }
 
 func TestLANAddressSurvivesSignedGatewayConfig(t *testing.T) {

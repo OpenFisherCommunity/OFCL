@@ -6027,7 +6027,7 @@ func (d *joinDialog) noteState() (text string, color uint32, panel bool) {
 	}
 	if d.connMode == connModeLAN {
 		note := joinText("局域网模式无需启动本机服务：填房主 IP（支持 192.168.x / 26.x / 100.64.x 及 :26 等端口）；密码不落盘。")
-		return strings.Replace(note, ":26", ":8443", 1) + " " + joinText(lanUsageDisclaimer), colTextMuted, false
+		return strings.Replace(note, ":26", fmt.Sprintf(":%d", joinInputPort()), 1) + " " + joinText(lanUsageDisclaimer), colTextMuted, false
 	}
 	return joinText("本地模式直连本机服务端（127.0.0.1）；密码只用于本次登录，不落盘。"), colTextMuted, false
 }

@@ -256,6 +256,21 @@ func TestComponentPathGuard(t *testing.T) {
 	if mgr.checkComponentPath("gateway.exe", os.Getpid()) == nil {
 		t.Fatal("non-component process should be protected")
 	}
+
+	other := filepath.Join(root, "other", "gateway.exe")
+	got := selectComponentPID([]int{10, 20, 30}, path, func(pid uint32) (string, string) {
+		switch pid {
+		case 10:
+			return "gateway.exe", other
+		case 20:
+			return "gateway.exe", path
+		default:
+			return "gateway.exe", filepath.Join(root, "bin", "admin.exe")
+		}
+	})
+	if got != 20 {
+		t.Fatalf("selected PID %d, want current-install PID 20", got)
+	}
 }
 
 func TestEnterStopsAtInvalidField(t *testing.T) {

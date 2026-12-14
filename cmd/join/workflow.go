@@ -154,10 +154,10 @@ func (d *joinDialog) confirmAction(title, body string) bool {
 }
 
 func (d *joinDialog) confirmServiceChange(name string) bool {
-	body := workflowText("此操作可能停止其他程序启动的同名组件，让在线玩家断线。请确认所有玩家已退出游戏。继续吗？",
-		"This can stop matching services started elsewhere and disconnect players. Continue?",
-		"Cette action peut arrêter des services du même nom lancés ailleurs et déconnecter les joueurs. Continuer ?",
-		"Могут остановиться одноимённые службы, запущенные отдельно, и отключиться игроки. Продолжить?")
+	body := workflowText("将停止当前安装目录中的服务端组件，并断开正在使用这些组件的玩家。请确认所有玩家已退出游戏。继续吗？",
+		"This stops server components in this installation and disconnects players using them. Ask players to exit first. Continue?",
+		"Cette action arrête les composants de cette installation et déconnecte les joueurs qui les utilisent. Demandez-leur de quitter le jeu. Continuer ?",
+		"Будут остановлены компоненты текущей установки, а подключённые игроки отключатся. Попросите их выйти из игры. Продолжить?")
 	return d.confirmAction(joinText("服务器管理"), name+"\n\n"+body)
 }
 

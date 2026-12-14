@@ -259,7 +259,7 @@ const (
 	minDialogWidth  = 940
 	minDialogHeight = 620
 
-	sidebarWidth = 224
+	sidebarWidth = 200
 	topBarHeight = 58
 	footerHeight = 66
 
@@ -974,7 +974,7 @@ type dialogLayout struct {
 	// 启动台 Tab
 	heroCard                     rectF
 	stepCircles                  [3]rectF
-	stepLabels                   [3]rectF
+	stepLabel                    rectF
 	start                        rectF
 	formCard                     rectF
 	serverLabel, serverField     rectF
@@ -1132,6 +1132,8 @@ type joinDialog struct {
 	dragField      int
 
 	animTimer    bool
+	introStart   time.Time
+	introKey     uintptr
 	inactive     bool
 	dim, tabFade float32
 	caretTimer   bool
@@ -1313,8 +1315,8 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	l.subtitle = rectF{d.dip(62), d.dip(34), sbW - d.dip(72), d.dip(16)}
 
 	tabY := d.dip(78)
-	tabH := d.dip(54)
-	tabGap := d.dip(8)
+	tabH := d.dip(44)
+	tabGap := d.dip(5)
 	modeY := h - d.dip(76)
 	tabAvail := modeY - d.dip(12) - tabY
 	tabNeed := float32(len(l.tabs))*tabH + float32(len(l.tabs)-1)*tabGap
@@ -1386,61 +1388,58 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 	}
 
 	// ---- Tab 0: 启动台 ----
-	l.heroCard = rectF{contentX, bodyTop, contentW, d.dip(84)}
-	startW := d.dip(228)
-	l.start = rectF{l.heroCard.X + l.heroCard.W - d.dip(18) - startW, l.heroCard.Y + d.dip(21), startW, d.dip(42)}
-	stepX := l.heroCard.X + d.dip(20)
-	stepSpan := (l.start.X - d.dip(20) - stepX) / 3
-	if stepSpan < d.dip(140) {
-		stepSpan = d.dip(140)
+	l.heroCard = rectF{contentX, bodyTop, contentW, d.dip(138)}
+	startW := min(d.dip(236), contentW*.33)
+	l.start = rectF{contentX + contentW - startW, bodyTop + d.dip(46), startW, d.dip(46)}
+	// 只标出当前步骤，给中间的湖景留出空间。
+	for i := range l.stepCircles {
+		sx := contentX + float32(i)*d.dip(18)
+		l.stepCircles[i] = rectF{sx, bodyTop + d.dip(86), d.dip(9), d.dip(9)}
 	}
-	for i := 0; i < 3; i++ {
-		sx := stepX + float32(i)*stepSpan
-		l.stepCircles[i] = rectF{sx, l.heroCard.Y + d.dip(49), d.dip(18), d.dip(18)}
-		l.stepLabels[i] = rectF{sx + d.dip(24), l.heroCard.Y + d.dip(48), stepSpan - d.dip(30), d.dip(20)}
-	}
+	l.stepLabel = rectF{contentX + d.dip(64), bodyTop + d.dip(80), contentW*.32 - d.dip(64), d.dip(21)}
 
 	row2Y := l.heroCard.Y + l.heroCard.H + d.dip(16)
-	statusWCard := d.dip(292)
-	formW := contentW - statusWCard - d.dip(16)
-	cardH := d.dip(410)
+	statusWCard := min(d.dip(300), contentW*.36)
+	formW := contentW - statusWCard - d.dip(24)
+	cardH := d.dip(364)
 	l.formCard = rectF{contentX, row2Y, formW, cardH}
 
-	fx := l.formCard.X + d.dip(22)
-	fw := l.formCard.W - d.dip(44)
-	l.serverLabel = rectF{fx, row2Y + d.dip(20), fw, d.dip(16)}
-	l.serverField = rectF{fx, row2Y + d.dip(42), fw, d.dip(42)}
+	fx := contentX
+	fw := formW - d.dip(4)
+	l.serverLabel = rectF{fx, row2Y + d.dip(12), fw, d.dip(18)}
+	l.serverField = rectF{fx, row2Y + d.dip(38), fw, d.dip(42)}
 
 	half := (fw - d.dip(16)) / 2
-	l.accountLabel = rectF{fx, row2Y + d.dip(104), half, d.dip(16)}
-	l.accountField = rectF{fx, row2Y + d.dip(126), half, d.dip(42)}
-	l.passwordLabel = rectF{fx + half + d.dip(16), row2Y + d.dip(104), half, d.dip(16)}
-	l.passwordField = rectF{fx + half + d.dip(16), row2Y + d.dip(126), half, d.dip(42)}
+	l.accountLabel = rectF{fx, row2Y + d.dip(96), half, d.dip(18)}
+	l.accountField = rectF{fx, row2Y + d.dip(122), half, d.dip(42)}
+	l.passwordLabel = rectF{fx + half + d.dip(16), row2Y + d.dip(96), half, d.dip(18)}
+	l.passwordField = rectF{fx + half + d.dip(16), row2Y + d.dip(122), half, d.dip(42)}
 
-	browseW := d.dip(108)
-	l.gameLabel = rectF{fx, row2Y + d.dip(188), fw, d.dip(16)}
-	l.gameField = rectF{fx, row2Y + d.dip(210), fw - browseW - d.dip(12), d.dip(42)}
-	l.auto = rectF{fx + fw - browseW, row2Y + d.dip(210), browseW, d.dip(42)}
+	browseW := d.dip(98)
+	l.gameLabel = rectF{fx, row2Y + d.dip(180), fw, d.dip(18)}
+	l.gameField = rectF{fx, row2Y + d.dip(206), fw - browseW - d.dip(12), d.dip(42)}
+	l.auto = rectF{fx + fw - browseW, row2Y + d.dip(206), browseW, d.dip(42)}
+	l.note = rectF{fx, row2Y + d.dip(260), fw, d.dip(104)}
 
-	l.note = rectF{fx, row2Y + d.dip(274), fw, d.dip(112)}
-
-	l.statusCard = rectF{contentX + formW + d.dip(16), row2Y, statusWCard, cardH}
+	l.statusCard = rectF{contentX + contentW - statusWCard, row2Y, statusWCard, cardH}
 	cx := l.statusCard.X + d.dip(20)
 	innerW := l.statusCard.W - d.dip(40)
-	l.statusTitle = rectF{cx, row2Y + d.dip(18), innerW, d.dip(20)}
-	l.statusRow = rectF{cx, row2Y + d.dip(46), innerW, d.dip(20)}
-	l.statusDivider = rectF{cx, row2Y + d.dip(78), innerW, d.scale}
-	for i := 0; i < 3; i++ {
-		l.statusLabels[i] = rectF{cx, row2Y + d.dip(90) + float32(i)*d.dip(48), innerW, d.dip(14)}
-		l.statusValues[i] = rectF{cx, row2Y + d.dip(108) + float32(i)*d.dip(48), innerW, d.dip(20)}
+	l.statusTitle = rectF{cx, row2Y + d.dip(16), innerW, d.dip(20)}
+	l.statusRow = rectF{cx, row2Y + d.dip(43), innerW, d.dip(20)}
+	l.statusDivider = rectF{cx, row2Y + d.dip(76), innerW, d.scale}
+	labelW := min(d.dip(100), innerW*.5)
+	for i := range l.statusLabels {
+		y := row2Y + d.dip(86+float32(i)*30)
+		l.statusLabels[i] = rectF{cx, y, labelW, d.dip(22)}
+		l.statusValues[i] = rectF{cx + labelW, y, innerW - labelW, d.dip(22)}
 	}
-	l.statusDivider2 = rectF{cx, row2Y + d.dip(238), innerW, d.scale}
-	for i := 0; i < 4; i++ {
-		l.statusServices[i] = rectF{cx, row2Y + d.dip(250) + float32(i)*d.dip(26), innerW, d.dip(22)}
+	l.statusDivider2 = rectF{cx, row2Y + d.dip(180), innerW, d.scale}
+	for i := range l.statusServices {
+		l.statusServices[i] = rectF{cx, row2Y + d.dip(191+float32(i)*28), innerW, d.dip(22)}
 	}
-	l.goServer = rectF{cx, row2Y + cardH - d.dip(46), innerW, d.dip(34)}
+	l.goServer = rectF{cx, row2Y + cardH - d.dip(50), innerW, d.dip(34)}
 
-	l.openSource = rectF{contentX, row2Y + cardH + d.dip(12), contentW, d.dip(54)}
+	l.openSource = rectF{contentX, row2Y + cardH + d.dip(10), contentW, d.dip(54)}
 	l.guideButton = rectF{contentX + contentW - d.dip(146), footerBtn, d.dip(146), btnH}
 
 	// ---- Tab 1: 服务器管理（5 组件） ----
@@ -1573,8 +1572,8 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 		l.start = compactY(l.start)
 		for i := range l.stepCircles {
 			l.stepCircles[i] = compactY(l.stepCircles[i])
-			l.stepLabels[i] = compactY(l.stepLabels[i])
 		}
+		l.stepLabel = compactY(l.stepLabel)
 		l.formCard = compactY(l.formCard)
 		l.serverLabel, l.serverField = compactY(l.serverLabel), compactY(l.serverField)
 		l.accountLabel, l.accountField = compactY(l.accountLabel), compactY(l.accountField)
@@ -1591,6 +1590,12 @@ func (d *joinDialog) layout(w, h float32) dialogLayout {
 			l.statusServices[i] = compactY(l.statusServices[i])
 		}
 		l.goServer, l.openSource = compactY(l.goServer), compactY(l.openSource)
+		// 高 DPI 小屏将开源声明和指引并排，留足五行提示的高度。
+		if l.note.H < d.dip(78) {
+			l.note.H = h - footH - l.note.Y - d.dip(4)
+			l.formCard.H = l.note.Y + l.note.H - l.formCard.Y
+			l.openSource = rectF{contentX, h - footH, l.guideButton.X - contentX - d.dip(14), footH}
+		}
 
 		l.serverHeaderCard = compactY(l.serverHeaderCard)
 		l.serverStart, l.serverStop, l.serverRestart = compactY(l.serverStart), compactY(l.serverStop), compactY(l.serverRestart)
@@ -1682,6 +1687,8 @@ func (d *joinDialog) hitTargetInLayout(l dialogLayout, x, y float32) int {
 		return targetClose
 	case l.minimize.contains(x, y):
 		return targetMinimize
+	case !d.introStart.IsZero():
+		return targetNone
 	case l.language.contains(x, y):
 		return targetLanguage
 	case d.guide.open():
@@ -2154,6 +2161,7 @@ func promptConfig(initial runtimeConfig, local config, overrides runtimeOverride
 		swpNoZOrder|swpNoActivate|swpNoOwnerZOrder)
 
 	d.applyShape()
+	d.beginIntro()
 	procShowWindow.Call(h, swShow)
 	procUpdateWindow.Call(h)
 	fg, _, _ := procSetForegroundWindow.Call(h)
@@ -3655,6 +3663,9 @@ func (d *joinDialog) applyShape() bool {
 // ---------------------------------------------------------------------------
 
 func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
+	if d.introInput(msg, wparam) {
+		return 0
+	}
 	switch msg {
 	case wmNCCalcSize:
 		// 客户区占满整个窗口，系统不要替我们留标题栏/边框。
@@ -3680,7 +3691,7 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		if hit := d.resizeHit(int32(pt.X), int32(pt.Y)); hit != 0 {
 			return hit
 		}
-		if d.isClientHit(d.currentLayout(), float32(pt.X), float32(pt.Y)) {
+		if !d.introStart.IsZero() || d.isClientHit(d.currentLayout(), float32(pt.X), float32(pt.Y)) {
 			return htClient
 		}
 		return htCaption
@@ -3851,6 +3862,10 @@ func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
 		y := float32(int16((lparam >> 16) & 0xFFFF))
 		d.mouseX, d.mouseY = x, y
 		tr := d.hitTarget(x, y)
+		if !d.introStart.IsZero() && tr != targetClose && tr != targetMinimize {
+			d.dismissIntro()
+			return 0
+		}
 		if d.langMenuOpen && tr != targetLanguage && (tr < targetLangOpt0 || tr > targetLangOpt3) {
 			d.langMenuOpen = false
 			d.pressBtn = -1
@@ -4425,12 +4440,12 @@ func (d *joinDialog) startAnim() {
 	if d.animTimer {
 		return
 	}
-	d.animTimer = true
-	procSetTimer.Call(d.hwnd, idtimerAnim, 16, 0)
+	timer, _, _ := procSetTimer.Call(d.hwnd, idtimerAnim, 16, 0)
+	d.animTimer = timer != 0
 }
 
 func (d *joinDialog) stepAnim() bool {
-	active := false
+	active := d.advanceIntro(time.Now())
 	move := func(cur *float32, target float32) {
 		delta := target - *cur
 		if absf(delta) < 0.02 {
@@ -4496,6 +4511,17 @@ func (d *joinDialog) paint(hdc uintptr) {
 
 func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 	l := d.layout(w, h)
+	if !d.introStart.IsZero() {
+		elapsed := time.Since(d.introStart)
+		if elapsed < introReveal {
+			d.drawIntro(g, fs, w, h, float32(elapsed.Seconds()))
+			d.drawMinimize(g, l.minimize)
+			d.drawClose(g, l.close)
+			return
+		}
+		// 先绘制启动台或首次指引，再把徽标收回侧栏。
+		defer d.revealHome(g, l, float32(elapsed-introReveal)/float32(introDuration-introReveal))
+	}
 
 	// 主背景 + 1px 外描边
 	g.fillRoundGrad(rectF{0, 0, w, h}, d.corner, colBgTop, colBgBottom, true)
@@ -4622,16 +4648,17 @@ func (d *joinDialog) drawTabIcon(g *gfx, idx int, cx, cy float32, color uint32) 
 	}
 }
 
-// drawSidebar 画左侧导航栏：品牌标 + 6 个 Tab 菜单 + 底部运行状态。
+// drawSidebar 侧栏保持单行，悬停时在品牌下方显示功能说明。
 func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32) {
 	sb := l.sidebar
 	g.fillRect(sb, colSidebarBg)
 	g.line(sb.X+sb.W, 0, sb.X+sb.W, h, colDivider, d.scale)
 
-	d.drawBrandMark(g, l.badge)
+	if d.introStart.IsZero() {
+		d.drawBrandMark(g, l.badge)
+	}
 	g.textRect(d.fitText(g, fs.section, joinText(appTitle), l.title.W), fs.section, colText, l.title, false)
-	g.textRect(d.fitText(g, fs.small, joinText("本地与联机控制台"), l.subtitle.W), fs.small, colTextMuted, l.subtitle, false)
-	g.line(d.dip(14), d.dip(64), sb.W-d.dip(14), d.dip(64), colDivider, d.scale)
+	sub := "本地与联机控制台"
 
 	tabItems := [tabTotal]struct {
 		target int
@@ -4668,11 +4695,12 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 		r := l.tabs[i]
 		active := d.activeTab == i
 		hover := d.hover[it.target]
+		if d.hoverTarget[it.target] {
+			sub = it.sub
+		}
 		if active {
-			g.fillRound(r, d.dip(8), withAlpha(colAccent, 26))
-			g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
-				d.dip(8), withAlpha(colAccent, 110), d.scale)
-			g.fillRound(rectF{r.X, r.Y + d.dip(10), d.dip(3), r.H - d.dip(20)}, d.dip(1.5), colAccent)
+			g.fillRound(r, d.dip(8), withAlpha(colAccent, 24))
+			g.fillRound(rectF{r.X, r.Y + d.dip(12), d.dip(3), max(d.scale, r.H-d.dip(24))}, d.dip(1.5), colAccent)
 		} else if hover > 0.01 {
 			g.fillRound(r, d.dip(8), withAlpha(colHoverBase, uint8(14*hover)))
 		}
@@ -4710,15 +4738,16 @@ func (d *joinDialog) drawSidebar(g *gfx, fs *fontSet, l dialogLayout, h float32)
 
 		tx := r.X + d.dip(36)
 		tw := r.W - d.dip(44) - badgeW
-		if r.H < d.dip(50) {
-			g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
-				rectF{tx, r.Y + (r.H-d.dip(20))/2, tw, d.dip(20)}, false)
-			continue
+		font := fs.value
+		if active {
+			font = fs.button
 		}
-		g.textRect(d.fitText(g, fs.section, joinText(it.title), tw), fs.section, titleColor,
-			rectF{tx, r.Y + d.dip(8), tw, d.dip(20)}, false)
-		g.textRect(d.fitText(g, fs.small, joinText(it.sub), tw), fs.small, colHint,
-			rectF{tx, r.Y + d.dip(29), tw, d.dip(16)}, false)
+		g.textRect(d.fitText(g, font, joinText(it.title), tw), font, titleColor, rectF{tx, r.Y, tw, r.H}, false)
+	}
+	g.textRect(d.fitText(g, fs.small, joinText(sub), l.subtitle.W), fs.small, colTextMuted, l.subtitle, false)
+	last := l.tabs[len(l.tabs)-1]
+	if bottom := h - d.dip(108); bottom-last.Y-last.H > d.dip(70) {
+		d.drawFloat(g, sb.W/2, bottom)
 	}
 
 	// 底部模式与权限状态
@@ -4957,7 +4986,9 @@ func (d *joinDialog) drawTopStatusPills(g *gfx, fs *fontSet, l dialogLayout) {
 			{label: "RF4", running: clientRunning, activeCol: colOk},
 		}
 	} else {
-		pills = append(pills, serverPills[:]...)
+		if d.activeTab != tabLaunch {
+			pills = append(pills, serverPills[:]...)
+		}
 		pills = append(pills, pillItem{label: "RF4", running: clientRunning, activeCol: colOk})
 	}
 
@@ -4997,22 +5028,12 @@ func (d *joinDialog) drawTopStatusPills(g *gfx, fs *fontSet, l dialogLayout) {
 
 	for _, vp := range visible {
 		pr := vp.rect
-		fill := uint32(colInputBg)
-		border := uint32(colCardBorder)
 		dotCol := uint32(colHint)
 		textCol := uint32(colTextMuted)
 		if vp.running {
-			ac := vp.activeCol
-			if ac == 0 {
-				ac = colOk
-			}
-			fill = withAlpha(ac, 24)
-			border = withAlpha(ac, 96)
-			dotCol = ac
+			dotCol = vp.activeCol
 			textCol = colText
 		}
-		g.fillRound(pr, d.dip(12), fill)
-		g.strokeRound(pr, d.dip(12), border, d.scale)
 		dotR := d.dip(2.8)
 		cx := pr.X + d.dip(9)
 		cy := pr.Y + pr.H/2
@@ -5023,44 +5044,24 @@ func (d *joinDialog) drawTopStatusPills(g *gfx, fs *fontSet, l dialogLayout) {
 
 // drawLaunchTab 画「启动台」页：顶部 Hero 卡 + 左侧连接表单 + 右侧状态与服务概览 + 开源横幅 + 页脚。
 func (d *joinDialog) drawLaunchTab(g *gfx, fs *fontSet, l dialogLayout, w, h float32) {
-	// Hero 卡
 	hc := l.heroCard
-	d.drawCard(g, hc)
-	modeBadge := "本地直连 · 127.0.0.1"
+	d.drawLakeBanner(g, rectF{l.topBar.X, l.topBar.H, l.topBar.W, hc.Y + hc.H - l.topBar.H})
+	heading := "本地单机"
 	if d.connMode == connModeLAN {
-		modeBadge = "局域网联机模式"
+		heading = "局域网联机模式"
 	}
-	loginText, loginColor := d.loginState()
-	hx := hc.X + d.dip(18)
-	hy := hc.Y + d.dip(12)
-	modeLabel := joinText(modeBadge)
-	mw := g.measure(modeLabel, fs.small).W + d.dip(16)
-	mRect := rectF{hx, hy, mw, d.dip(22)}
-	g.fillRound(mRect, d.dip(11), withAlpha(colAccent, 26))
-	g.textRect(modeLabel, fs.small, colAccent, mRect, true)
-
-	lx := mRect.X + mRect.W + d.dip(8)
-	lw := g.measure(loginText, fs.small).W + d.dip(22)
-	maxLW := l.start.X - d.dip(16) - lx
-	if lw > maxLW && maxLW > d.dip(40) {
-		lw = maxLW
+	title := rectF{hc.X, hc.Y + hc.H*.26, hc.W * .32, hc.H * .25}
+	font := fs.title
+	if g.measure(joinText(heading), font).W > title.W {
+		font = fs.button
 	}
-	if lw > d.dip(40) {
-		lRect := rectF{lx, hy, lw, d.dip(22)}
-		g.fillRound(lRect, d.dip(11), withAlpha(loginColor, 26))
-		dotR := d.dip(2.8)
-		g.fillRound(rectF{lRect.X + d.dip(8) - dotR, lRect.Y + lRect.H/2 - dotR, dotR * 2, dotR * 2}, dotR, loginColor)
-		g.textRect(d.fitText(g, fs.small, loginText, lRect.W-d.dip(20)), fs.small, loginColor,
-			rectF{lRect.X + d.dip(16), lRect.Y, lRect.W - d.dip(20), lRect.H}, false)
-	}
-
+	g.textRect(d.fitText(g, font, joinText(heading), title.W), font, colText, title, false)
 	d.drawSteps(g, fs, l)
 
 	d.drawButton(g, fs, l.start, joinText(d.startButtonLabel()), btnPrimary, !d.startReady,
 		d.hover[targetStart], d.pressBtn == targetStart)
 
-	// 左侧连接表单卡
-	d.drawCard(g, l.formCard)
+	// 左侧连接表单
 	d.drawFieldLabels(g, fs, l)
 	d.drawField(g, fs, targetServer, l.serverField)
 	d.drawField(g, fs, targetAccount, l.accountField)
@@ -5087,7 +5088,7 @@ func (d *joinDialog) drawLaunchFooter(g *gfx, fs *fontSet, l dialogLayout, w, h 
 		d.hover[targetGuide], d.pressBtn == targetGuide)
 
 	// 登录已合并进右上角「登录并启动游戏」按钮，底栏不再单独放登录键。
-	if hintW := l.formCard.W - d.dip(14); hintW > d.dip(40) {
+	if hintW := l.formCard.W - d.dip(14); l.openSource.Y < top && hintW > d.dip(40) {
 		g.textRect(d.fitText(g, fs.small, joinText("连接诊断、服务器管理与还原官方配置请从左侧菜单进入"), hintW),
 			fs.small, colHint, rectF{l.formCard.X, top, hintW, d.dip(footerHeight)}, false)
 	}
@@ -5946,6 +5947,7 @@ func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
 	if panel {
 		textW := r.W - d.dip(26)
 		lines := d.wrapNote(g, fs.small, text, textW)
+		lineH = min(lineH, (r.H-d.dip(6))/float32(max(1, len(lines))))
 		panelH := float32(len(lines))*lineH + d.dip(22)
 		if panelH < d.dip(46) {
 			panelH = d.dip(46)
@@ -5968,6 +5970,7 @@ func (d *joinDialog) drawNote(g *gfx, fs *fontSet, r rectF) {
 		return
 	}
 	lines := d.wrapNote(g, fs.small, text, r.W-d.dip(6))
+	lineH = min(lineH, (r.H-d.dip(6))/float32(max(1, len(lines))))
 	y := r.Y + d.dip(6)
 	for i, line := range lines {
 		g.textRect(line, fs.small, color,
@@ -5987,13 +5990,8 @@ func (d *joinDialog) wrapNote(g *gfx, font uintptr, text string, width float32) 
 
 // drawOpenSourceBanner 在页脚上方展示开源声明与交流群/Discord 链接，支持完整换行不截断。
 func (d *joinDialog) drawOpenSourceBanner(g *gfx, fs *fontSet, r rectF) {
-	g.fillRound(r, d.dip(6), colCardBg)
-	g.strokeRound(rectF{r.X + d.scale/2, r.Y + d.scale/2, r.W - d.scale, r.H - d.scale},
-		d.dip(6), colCardBorder, d.scale)
-	g.fillRound(rectF{r.X, r.Y + d.dip(7), d.dip(3), r.H - d.dip(14)}, d.dip(1.5), colAccent)
-
-	textColor := mixColor(colText, colTextMuted, 0.2)
-	innerW := r.W - d.dip(28)
+	textColor := colTextMuted
+	innerW := r.W
 	lines := wrapByWidth(g, fs.small, joinText(openSourceNotice), innerW, 3)
 	if len(lines) == 0 {
 		return
@@ -6005,7 +6003,7 @@ func (d *joinDialog) drawOpenSourceBanner(g *gfx, fs *fontSet, r rectF) {
 	y := r.Y + (r.H-float32(len(lines))*lineH)/2
 	for i, line := range lines {
 		g.textRect(line, fs.small, textColor,
-			rectF{r.X + d.dip(14), y + float32(i)*lineH, innerW, lineH}, false)
+			rectF{r.X, y + float32(i)*lineH, innerW, lineH}, false)
 	}
 }
 
@@ -6910,7 +6908,7 @@ func (d *joinDialog) checkGlyph(g *gfx, cx, cy float32, color uint32) {
 
 // drawStatusPanel 右侧状态面板：登录态、三个关键值、本地服务概览。
 func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
-	d.drawCard(g, l.statusCard)
+	g.fillRound(l.statusCard, d.dip(12), colCardBg)
 	g.textRect(joinText("连接状态"), fs.section, colText, l.statusTitle, false)
 
 	loginText, loginColor := d.loginState()
@@ -6926,8 +6924,8 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 	serverText := strings.TrimSpace(d.fields[targetServer].value())
 	if serverText == "" {
 		serverText = joinText(modeLabel) + " · " + joinText("未填写")
-	} else {
-		serverText = joinText(modeLabel) + " · " + serverText
+	} else if d.connMode == connModeLocal && serverText == "127.0.0.1:443" {
+		serverText = joinText("本地直连 · 127.0.0.1")
 	}
 	gameValue := joinText("未设置")
 	if gameText := strings.Trim(strings.TrimSpace(d.fields[targetGame].value()), `"`); gameText != "" {
@@ -6943,9 +6941,17 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 	labels := [3]string{joinText("服务器"), joinText("游戏目录"), joinText("配置文件")}
 	values := [3]string{serverText, gameValue, cfgText}
 	colors := [3]uint32{colText, colText, colTextMuted}
-	for i := 0; i < 3; i++ {
-		g.textRect(labels[i], fs.label, colHint, l.statusLabels[i], false)
-		g.textRect(d.fitText(g, fs.value, values[i], l.statusValues[i].W), fs.value, colors[i], l.statusValues[i], false)
+	for i, label := range labels {
+		lr, vr := l.statusLabels[i], l.statusValues[i]
+		width := min(lr.W, max(g.measure(label, fs.label).W+d.dip(10), d.dip(68)))
+		vr.X, vr.W = lr.X+width, lr.W+vr.W-width
+		if i == 2 && g.measure(values[i], fs.value).W > vr.W {
+			// 窄窗的自动保存提示已包含配置来源，单独占满一行。
+			vr.X, vr.W = lr.X, vr.W+width
+		} else {
+			g.textRect(d.fitText(g, fs.label, label, lr.W), fs.label, colTextMuted, lr, false)
+		}
+		g.textRect(d.fitText(g, fs.value, values[i], vr.W), fs.value, colors[i], vr, false)
 	}
 
 	g.fillRect(l.statusDivider2, colDivider)
@@ -7007,43 +7013,21 @@ func (d *joinDialog) drawStatusPanel(g *gfx, fs *fontSet, l dialogLayout) {
 // drawSteps 水平三步进度条（在 Hero 卡内渲染）。
 func (d *joinDialog) drawSteps(g *gfx, fs *fontSet, l dialogLayout) {
 	labels := [3]string{joinText("填写连接信息"), joinText("登录服务器"), joinText("启动游戏")}
-	numbers := [3]string{"1", "2", "3"}
-	step1 := strings.TrimSpace(d.fields[targetServer].value()) != "" &&
-		strings.TrimSpace(d.fields[targetAccount].value()) != "" &&
-		d.fields[targetPassword].value() != ""
-	done := [3]bool{step1, step1 && d.session != nil, false}
-	active := 0
-	for i := 0; i < 3; i++ {
-		if !done[i] {
-			active = i
-			break
-		}
+	step := 0
+	if d.session != nil && (d.startReady || d.starting || d.gameActive.Load()) {
+		step = 2
+	} else if d.startReady || d.loginBusy {
+		step = 1
 	}
-
-	for i := 0; i < 3; i++ {
-		c := l.stepCircles[i]
-		cx, cy := c.X+c.W/2, c.Y+c.H/2
-		switch {
-		case done[i]:
-			g.fillRound(c, c.H/2, withAlpha(colOk, 46))
-			d.checkGlyph(g, cx, cy, colOk)
-		case i == active:
-			g.fillRound(c, c.H/2, colAccent)
-			g.textRect(numbers[i], fs.badge, colOnAccent, c, true)
-		default:
-			g.strokeRound(rectF{c.X + d.scale/2, c.Y + d.scale/2, c.W - d.scale, c.H - d.scale},
-				c.H/2, colFieldBorder, d.scale)
-			g.textRect(numbers[i], fs.badge, colHint, c, true)
+	for i, c := range l.stepCircles {
+		color := colFieldBorder
+		if i <= step {
+			color = colAccent
 		}
-		labelColor := uint32(colHint)
-		switch {
-		case i == active:
-			labelColor = colText
-		case done[i]:
-			labelColor = colTextMuted
-		}
-		g.textRect(d.fitText(g, fs.small, labels[i], l.stepLabels[i].W), fs.small, labelColor, l.stepLabels[i], false)
+		g.fillRound(c, c.H/2, color)
 	}
+	r := l.stepLabel
+	g.textRect(d.fitText(g, fs.value, labels[step], r.W), fs.value, colTextMuted, r, false)
 }
 
 // fitText 用实测宽度做单行截断，超宽时以省略号结尾。
@@ -7145,16 +7129,6 @@ func (d *joinDialog) drawField(g *gfx, fs *fontSet, idx int, r rectF) {
 		border, borderWidth = colAccent, d.dip(1.5)
 	}
 	g.strokeRound(rectF{r.X + s/2, r.Y + s/2, r.W - s, r.H - s}, radius, border, borderWidth)
-
-	// 聚焦时补一条强调色下划线（Fluent 输入框的原生做法），比整体外发光克制得多。
-	if focused || invalid {
-		bar := uint32(colAccent)
-		if invalid {
-			bar = colError
-		}
-		y := r.Y + r.H - d.dip(1)
-		g.line(r.X+radius+d.dip(1), y, r.X+r.W-radius-d.dip(1), y, bar, d.dip(2))
-	}
 
 	textX := r.X + d.dip(14)
 	innerW := r.W - d.dip(28)

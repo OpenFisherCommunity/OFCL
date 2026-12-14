@@ -193,11 +193,16 @@ func planConnection(host string, port int) (connectionPlan, error) {
 	return connectionPlanForIP(ip, port, localInterfaceIPs()), nil
 }
 
-func packagedDefaults() config {
-	port := 443
+// 只填 IP 时按发行包的网关端口连接。运行时 cfg.Port 可能来自上一个房主。
+func joinInputPort() int {
 	if p, err := strconv.Atoi(strings.TrimSpace(packagedPort)); err == nil && p >= 1 && p <= 65535 {
-		port = p
+		return p
 	}
+	return 443
+}
+
+func packagedDefaults() config {
+	port := joinInputPort()
 	region := strings.ToUpper(strings.TrimSpace(packagedRegion))
 	if len(region) != 2 {
 		region = systemGameRegion()

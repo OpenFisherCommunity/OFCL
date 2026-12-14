@@ -864,7 +864,31 @@ func (m *serverManager) StartComponent(name string) (bool, string) {
 	}
 }
 
-// StopComponent 按名称停止单个服务端组件（同时支持停止外部拉起的同名进程）。
+// 同名进程可能来自另一套安装。仍保留它对端口、活库存档的占用提示，
+// 但在所有外部停止入口都要求可核实的本包路径。
+func (m *serverManager) checkComponentPath(exe string, pid int) error {
+	m.mu.Lock()
+	want := filepath.Join(m.binDir, exe)
+	if exe == launcherExeName {
+		want = m.launcherPath
+	}
+	m.mu.Unlock()
+	_, actual := processInfoByPID(uint32(pid), nil)
+	if !sameComponentPath(want, actual) {
+		return fmt.Errorf("%s (PID %d) %s", exe, pid, workflowText(
+			"无法确认属于当前安装目录，已保留。请从原启动器关闭该组件。",
+			"was left running because its installation could not be verified. Stop it from its own launcher.",
+			"reste actif car son installation n’a pas pu être vérifiée. Arrêtez-le depuis son lanceur.",
+			"оставлен запущенным: не удалось проверить папку установки. Остановите его из исходного лаунчера."))
+	}
+	return nil
+}
+
+func sameComponentPath(want, actual string) bool {
+	return filepath.IsAbs(want) && filepath.IsAbs(actual) && strings.EqualFold(filepath.Clean(want), filepath.Clean(actual))
+}
+
+// StopComponent 按名称停止当前安装目录中的单个服务端组件。
 func (m *serverManager) StopComponent(name string) (bool, string) {
 	if m == nil {
 		return false, "服务端管理器未初始化"
@@ -895,6 +919,9 @@ func (m *serverManager) StopComponent(name string) (bool, string) {
 		}
 		m.RefreshExternalProcesses()
 		if pid := m.externalPID(exe); pid > 0 {
+			if err := m.checkComponentPath(exe, pid); err != nil {
+				return false, err.Error()
+			}
 			if err := killProcessByPID(uint32(pid)); err != nil {
 				return false, fmt.Sprintf("停止外部进程 %s (PID %d) 失败: %v", exe, pid, err)
 			}
@@ -958,6 +985,9 @@ func (m *serverManager) RestartComponent(name string) (bool, string) {
 		}
 		m.RefreshExternalProcesses()
 		if pid := m.externalPID(name + ".exe"); pid > 0 {
+			if err := m.checkComponentPath(name+".exe", pid); err != nil {
+				return false, err.Error()
+			}
 			if err := killProcessByPID(uint32(pid)); err != nil {
 				return false, fmt.Sprintf("停止旧进程 %s.exe (PID %d) 失败: %v", name, pid, err)
 			}
@@ -1142,13 +1172,17 @@ func (m *serverManager) startLauncherMode(attached bool) (bool, string) {
 func (m *serverManager) stopLauncher() (bool, string) {
 	m.RefreshExternalProcesses()
 	pid := m.externalPID(launcherExeName)
-	if pid == 0 {
-		m.mu.Lock()
-		pid = m.launcherPID
-		m.mu.Unlock()
+	m.mu.Lock()
+	owned, closing := m.launcherPID, m.closed
+	m.mu.Unlock()
+	if closing && pid != owned {
+		return false, "未检测到本次启动的 launcher.exe"
 	}
 	if pid <= 0 {
 		return true, "launcher.exe 当前未运行"
+	}
+	if err := m.checkComponentPath(launcherExeName, pid); err != nil {
+		return false, err.Error()
 	}
 	if err := killProcessByPID(uint32(pid)); err != nil {
 		return false, fmt.Sprintf("停止 launcher.exe (PID %d) 失败: %v", pid, err)
@@ -1367,27 +1401,45 @@ func (m *serverManager) Restart() (bool, string) {
 	}
 	m.mu.Unlock()
 
-	m.Stop()
+	if err := m.Stop(); err != nil {
+		return false, err.Error()
+	}
 	time.Sleep(300 * time.Millisecond)
 	return m.EnsureStarted(60 * time.Second)
 }
 
-// Stop 停止全部受管常驻组件，并同步停止 launcher.exe 及外部同名进程。
-func (m *serverManager) Stop() {
+// Stop 只处理当前安装目录的组件。先整体检查，再逐个核对，失败时不能报告已全部停止。
+func (m *serverManager) Stop() error {
+	m.RefreshExternalProcesses()
+	for _, exe := range []string{launcherExeName, "gateway.exe", "gameserver.exe", "admin.exe"} {
+		if pid := m.externalPID(exe); pid > 0 {
+			if err := m.checkComponentPath(exe, pid); err != nil {
+				return err
+			}
+		}
+	}
 	m.mu.Lock()
 	sup := m.sup
 	m.mu.Unlock()
 	if sup != nil {
 		sup.StopAll()
 	}
-	_, _ = m.stopLauncher()
+	if ok, msg := m.stopLauncher(); !ok {
+		return fmt.Errorf("%s", msg)
+	}
 	m.RefreshExternalProcesses()
 	for _, c := range serverComponents {
 		if pid := m.externalPID(c.Exe); pid > 0 {
-			_ = killProcessByPID(uint32(pid))
+			if err := m.checkComponentPath(c.Exe, pid); err != nil {
+				return err
+			}
+			if err := killProcessByPID(uint32(pid)); err != nil {
+				return err
+			}
 		}
 	}
 	m.RefreshExternalProcesses()
+	return nil
 }
 
 // Close 释放监督器资源。程序退出前调用，并停止由 join.exe 拉起的 launcher.exe。

@@ -1020,7 +1020,7 @@ func gameRunning() bool {
 
 func isLoopbackHost(host string) bool {
 	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
-	return h == "localhost" || h == "::1" || strings.HasPrefix(h, "127.")
+	return h == "localhost" || net.ParseIP(h).IsLoopback()
 }
 
 // logTailInfo 记录启动器日志位置，方便判断启动器最后一次运行到哪一步。

@@ -111,8 +111,9 @@ type serverManager struct {
 
 	launcherPID int
 
-	extMu   sync.RWMutex
-	extPIDs map[string]int
+	extMu      sync.RWMutex
+	extPIDs    map[string]int
+	extAllPIDs map[string][]int
 
 	autoStarted bool
 }
@@ -120,11 +121,12 @@ type serverManager struct {
 // newServerManager 按目录探测服务端组件。
 func newServerManager(binDir, cfgPath string) *serverManager {
 	m := &serverManager{
-		binDir:    binDir,
-		cfgPath:   cfgPath,
-		binExists: map[string]bool{},
-		extPIDs:   map[string]int{},
-		seedState: "idle",
+		binDir:     binDir,
+		cfgPath:    cfgPath,
+		binExists:  map[string]bool{},
+		extPIDs:    map[string]int{},
+		extAllPIDs: map[string][]int{},
+		seedState:  "idle",
 	}
 	m.probe()
 	return m
@@ -425,14 +427,21 @@ func (m *serverManager) RefreshExternalProcesses() {
 	snap := snapshotRunningProcesses()
 	tracked := []string{"gameserver.exe", "gateway.exe", "admin.exe", launcherExeName, "rf4_x64.exe"}
 	next := make(map[string]int, len(tracked))
+	nextAll := make(map[string][]int, len(tracked))
 	for _, exe := range tracked {
 		pids := findPIDsByExeName(snap, exe)
 		if len(pids) > 0 {
 			next[exe] = int(pids[0])
+			all := make([]int, len(pids))
+			for i, pid := range pids {
+				all[i] = int(pid)
+			}
+			nextAll[exe] = all
 		}
 	}
 	m.extMu.Lock()
 	m.extPIDs = next
+	m.extAllPIDs = nextAll
 	m.extMu.Unlock()
 }
 
@@ -443,6 +452,61 @@ func (m *serverManager) externalPID(exe string) int {
 	m.extMu.RLock()
 	defer m.extMu.RUnlock()
 	return m.extPIDs[strings.ToLower(exe)]
+}
+
+func (m *serverManager) externalPIDs(exe string) []int {
+	if m == nil {
+		return nil
+	}
+	key := strings.ToLower(exe)
+	m.extMu.RLock()
+	all := append([]int(nil), m.extAllPIDs[key]...)
+	first := m.extPIDs[key]
+	m.extMu.RUnlock()
+	if len(all) == 0 && first > 0 {
+		// Tests and older callers can seed extPIDs directly.
+		all = []int{first}
+	}
+	return all
+}
+
+func (m *serverManager) componentPath(exe string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if strings.EqualFold(exe, launcherExeName) {
+		return m.launcherPath
+	}
+	return filepath.Join(m.binDir, exe)
+}
+
+func selectComponentPID(pids []int, want string, info func(uint32) (string, string)) int {
+	for _, pid := range pids {
+		_, actual := info(uint32(pid))
+		if sameComponentPath(want, actual) {
+			return pid
+		}
+	}
+	return 0
+}
+
+func componentProcessInfo(pid uint32) (string, string) {
+	return processInfoByPID(pid, nil)
+}
+
+func (m *serverManager) matchingExternalPIDLocked(exe string) int {
+	want := filepath.Join(m.binDir, exe)
+	if strings.EqualFold(exe, launcherExeName) {
+		want = m.launcherPath
+	}
+	return selectComponentPID(m.externalPIDs(exe), want, componentProcessInfo)
+}
+
+func (m *serverManager) matchingExternalPID(exe string) int {
+	if m == nil {
+		return 0
+	}
+	want := m.componentPath(exe)
+	return selectComponentPID(m.externalPIDs(exe), want, componentProcessInfo)
 }
 
 func (m *serverManager) GameClientPID() int {
@@ -533,7 +597,7 @@ func (m *serverManager) seedArgsLocked() []string {
 }
 
 func (m *serverManager) externalCoreServerRunning() bool {
-	return m.externalPID("gameserver.exe") > 0 && m.externalPID("gateway.exe") > 0
+	return m.matchingExternalPID("gameserver.exe") > 0 && m.matchingExternalPID("gateway.exe") > 0
 }
 
 // HasManagedRunning 报告当前是否有由 join.exe 监督器拉起的常驻服务端进程在运行。
@@ -572,7 +636,7 @@ func (m *serverManager) hasLiveComponentsLocked() bool {
 	m.RefreshExternalProcesses()
 	// 任一核心组件（gateway / gameserver / admin）在外部 PID 表里就算活跃。
 	for _, exe := range []string{"gateway.exe", "gameserver.exe", "admin.exe"} {
-		if pid := m.externalPID(exe); pid > 0 {
+		if pid := m.matchingExternalPIDLocked(exe); pid > 0 {
 			return true
 		}
 	}
@@ -864,7 +928,31 @@ func (m *serverManager) StartComponent(name string) (bool, string) {
 	}
 }
 
-// StopComponent 按名称停止单个服务端组件（同时支持停止外部拉起的同名进程）。
+// 同名进程可能来自另一套安装。仍保留它对端口、活库存档的占用提示，
+// 但在所有外部停止入口都要求可核实的本包路径。
+func (m *serverManager) checkComponentPath(exe string, pid int) error {
+	m.mu.Lock()
+	want := filepath.Join(m.binDir, exe)
+	if exe == launcherExeName {
+		want = m.launcherPath
+	}
+	m.mu.Unlock()
+	_, actual := processInfoByPID(uint32(pid), nil)
+	if !sameComponentPath(want, actual) {
+		return fmt.Errorf("%s (PID %d) %s", exe, pid, workflowText(
+			"无法确认属于当前安装目录，已保留。请从原启动器关闭该组件。",
+			"was left running because its installation could not be verified. Stop it from its own launcher.",
+			"reste actif car son installation n’a pas pu être vérifiée. Arrêtez-le depuis son lanceur.",
+			"оставлен запущенным: не удалось проверить папку установки. Остановите его из исходного лаунчера."))
+	}
+	return nil
+}
+
+func sameComponentPath(want, actual string) bool {
+	return filepath.IsAbs(want) && filepath.IsAbs(actual) && strings.EqualFold(filepath.Clean(want), filepath.Clean(actual))
+}
+
+// StopComponent 按名称停止当前安装目录中的单个服务端组件。
 func (m *serverManager) StopComponent(name string) (bool, string) {
 	if m == nil {
 		return false, "服务端管理器未初始化"
@@ -894,7 +982,10 @@ func (m *serverManager) StopComponent(name string) (bool, string) {
 			return true, fmt.Sprintf("已停止 %s", exe)
 		}
 		m.RefreshExternalProcesses()
-		if pid := m.externalPID(exe); pid > 0 {
+		if pid := m.matchingExternalPID(exe); pid > 0 {
+			if err := m.checkComponentPath(exe, pid); err != nil {
+				return false, err.Error()
+			}
 			if err := killProcessByPID(uint32(pid)); err != nil {
 				return false, fmt.Sprintf("停止外部进程 %s (PID %d) 失败: %v", exe, pid, err)
 			}
@@ -957,7 +1048,10 @@ func (m *serverManager) RestartComponent(name string) (bool, string) {
 			return true, fmt.Sprintf("已重启 %s.exe", name)
 		}
 		m.RefreshExternalProcesses()
-		if pid := m.externalPID(name + ".exe"); pid > 0 {
+		if pid := m.matchingExternalPID(name + ".exe"); pid > 0 {
+			if err := m.checkComponentPath(name+".exe", pid); err != nil {
+				return false, err.Error()
+			}
 			if err := killProcessByPID(uint32(pid)); err != nil {
 				return false, fmt.Sprintf("停止旧进程 %s.exe (PID %d) 失败: %v", name, pid, err)
 			}
@@ -1012,7 +1106,7 @@ func (m *serverManager) startManagedDaemon(name string) (bool, string) {
 		return true, exe + " 已在运行中"
 	}
 	m.RefreshExternalProcesses()
-	if pid := m.externalPID(exe); pid > 0 {
+	if pid := m.matchingExternalPID(exe); pid > 0 {
 		return true, fmt.Sprintf("%s 已在后台运行 (PID %d)", exe, pid)
 	}
 	m.mu.Lock()
@@ -1066,7 +1160,7 @@ func (m *serverManager) ensureLauncherAttached() {
 		return
 	}
 	m.RefreshExternalProcesses()
-	if m.externalPID(launcherExeName) > 0 {
+	if m.matchingExternalPID(launcherExeName) > 0 {
 		return
 	}
 	_, _ = m.startLauncherMode(true)
@@ -1101,7 +1195,7 @@ func (m *serverManager) startLauncherMode(attached bool) (bool, string) {
 		return false, "找不到 config.yaml，无法启动 launcher.exe"
 	}
 	m.RefreshExternalProcesses()
-	if pid := m.externalPID(launcherExeName); pid > 0 {
+	if pid := m.matchingExternalPID(launcherExeName); pid > 0 {
 		return true, fmt.Sprintf("launcher.exe 已在运行 (PID %d · %s)", pid, panelURL)
 	}
 	// 当服务端已由 join.exe 托管或正在运行时，以托管面板模式启动 launcher.exe，避免端口冲突。
@@ -1141,14 +1235,21 @@ func (m *serverManager) startLauncherMode(attached bool) (bool, string) {
 
 func (m *serverManager) stopLauncher() (bool, string) {
 	m.RefreshExternalProcesses()
-	pid := m.externalPID(launcherExeName)
-	if pid == 0 {
-		m.mu.Lock()
-		pid = m.launcherPID
-		m.mu.Unlock()
+	pid := m.matchingExternalPID(launcherExeName)
+	m.mu.Lock()
+	owned, closing := m.launcherPID, m.closed
+	m.mu.Unlock()
+	if pid == 0 && owned > 0 {
+		pid = owned
 	}
 	if pid <= 0 {
 		return true, "launcher.exe 当前未运行"
+	}
+	if closing && owned > 0 && pid != owned {
+		return false, "未检测到本次启动的 launcher.exe"
+	}
+	if err := m.checkComponentPath(launcherExeName, pid); err != nil {
+		return false, err.Error()
 	}
 	if err := killProcessByPID(uint32(pid)); err != nil {
 		return false, fmt.Sprintf("停止 launcher.exe (PID %d) 失败: %v", pid, err)
@@ -1367,27 +1468,38 @@ func (m *serverManager) Restart() (bool, string) {
 	}
 	m.mu.Unlock()
 
-	m.Stop()
+	if err := m.Stop(); err != nil {
+		return false, err.Error()
+	}
 	time.Sleep(300 * time.Millisecond)
 	return m.EnsureStarted(60 * time.Second)
 }
 
-// Stop 停止全部受管常驻组件，并同步停止 launcher.exe 及外部同名进程。
-func (m *serverManager) Stop() {
+// Stop 只处理当前安装目录的组件；其他安装的同名进程会被忽略。
+func (m *serverManager) Stop() error {
+	m.RefreshExternalProcesses()
 	m.mu.Lock()
 	sup := m.sup
 	m.mu.Unlock()
 	if sup != nil {
 		sup.StopAll()
 	}
-	_, _ = m.stopLauncher()
+	if ok, msg := m.stopLauncher(); !ok {
+		return fmt.Errorf("%s", msg)
+	}
 	m.RefreshExternalProcesses()
 	for _, c := range serverComponents {
-		if pid := m.externalPID(c.Exe); pid > 0 {
-			_ = killProcessByPID(uint32(pid))
+		if pid := m.matchingExternalPID(c.Exe); pid > 0 {
+			if err := m.checkComponentPath(c.Exe, pid); err != nil {
+				return err
+			}
+			if err := killProcessByPID(uint32(pid)); err != nil {
+				return err
+			}
 		}
 	}
 	m.RefreshExternalProcesses()
+	return nil
 }
 
 // Close 释放监督器资源。程序退出前调用，并停止由 join.exe 拉起的 launcher.exe。

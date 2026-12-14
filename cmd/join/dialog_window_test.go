@@ -119,8 +119,8 @@ func TestDialogLayoutIncludesOpenSourceBanner(t *testing.T) {
 		assertInside(t, scale, "start", l.start, l.heroCard)
 		for i := 0; i < 3; i++ {
 			assertInside(t, scale, fmt.Sprintf("stepCircle[%d]", i), l.stepCircles[i], l.heroCard)
-			assertInside(t, scale, fmt.Sprintf("stepLabel[%d]", i), l.stepLabels[i], l.heroCard)
 		}
+		assertInside(t, scale, "stepLabel", l.stepLabel, l.heroCard)
 		assertInside(t, scale, "serverField", l.serverField, l.formCard)
 		assertInside(t, scale, "accountField", l.accountField, l.formCard)
 		assertInside(t, scale, "passwordField", l.passwordField, l.formCard)
@@ -960,6 +960,13 @@ func TestDialogDrawAllTabsSmoke(t *testing.T) {
 	fs := d.ensureFonts()
 	defer d.freeFonts()
 	t.Cleanup(func() { applyTheme(defaultThemeID, "") })
+	d.rebuildBrandLogo(applyTheme(defaultThemeID, ""))
+	defer d.brandLogo.dispose()
+	for _, elapsed := range []time.Duration{0, 450 * time.Millisecond, 780 * time.Millisecond, 1430 * time.Millisecond, 1800 * time.Millisecond, introReveal + 150*time.Millisecond} {
+		d.introStart = time.Now().Add(-elapsed)
+		d.draw(g, fs, dialogWidth, dialogHeight)
+	}
+	d.introStart = time.Time{}
 	for _, tab := range []int{tabLaunch, tabServer, tabDiagnose, tabRestore, tabTheme, tabAccount, tabCredits} {
 		d.activeTab = tab
 		d.draw(g, fs, dialogWidth, dialogHeight)

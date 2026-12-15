@@ -307,3 +307,22 @@ func TestRequestJoinLoginReportsCredentialsError(t *testing.T) {
 		t.Fatalf("错误密码提示不明确: %v", err)
 	}
 }
+
+func TestJoinBanNoticeIsNotAPasswordError(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	const notice = "账户已封禁\n解封时间：2099-01-01 08:00:00 UTC+8\n封禁理由：聊天违规"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "account_banned", "error": notice})
+	}))
+	defer server.Close()
+	cfg := config{Host: "127.0.0.1", Port: testServerPort(t, server), certPEM: testServerCertPEM(server)}
+	resolved := runtimeConfig{Config: cfg}
+	result := completeLoginAttempt(loginTaskResult{Field: targetNone}, cfg, "angler", "test", resolved, nil, loginToGateway, func(config, launcherSession) error {
+		t.Fatal("封禁后不应回退缓存")
+		return nil
+	})
+	if result.BanNotice != notice || result.Field != targetNone || result.Cached != nil || result.Err == "" || strings.Contains(result.Err, "密码") || strings.Contains(result.Err, "聊天违规") {
+		t.Fatalf("封禁说明未正确传给登录窗口: %+v", result)
+	}
+}

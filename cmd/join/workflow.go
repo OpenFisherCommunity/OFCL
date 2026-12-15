@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 // 窗口交互提示与首次使用指引一样，跟随当前界面语言。
@@ -132,25 +129,12 @@ func (d *joinDialog) clearPassword() {
 	d.fields[targetPassword] = newSecretInputField("", d.fields[targetPassword].maxLen)
 }
 
-// 有破坏性或会断开连接的操作，默认焦点放在“否”。仅在明确选择“是”后继续。
+// 有破坏性或会断开连接的操作，默认焦点放在“取消”。仅在明确选择“确认”后继续。
 func (d *joinDialog) confirmAction(title, body string) bool {
 	if d.confirmFn != nil {
 		return d.confirmFn(title, body)
 	}
-	if d.hwnd == 0 || d.isClosed() {
-		return false
-	}
-	const yesNoWarningDefaultNo = 0x04 | 0x30 | 0x100
-	text, err := windows.UTF16PtrFromString(body)
-	if err != nil {
-		return false
-	}
-	caption, err := windows.UTF16PtrFromString(title)
-	if err != nil {
-		return false
-	}
-	answer, _, _ := procMessage.Call(d.hwnd, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(caption)), yesNoWarningDefaultNo)
-	return answer == 6 && !d.isClosed()
+	return d.showPrompt(&joinPrompt{title: title, body: body, confirm: true, focus: promptCancel})
 }
 
 func (d *joinDialog) confirmServiceChange(name string) bool {
@@ -158,7 +142,7 @@ func (d *joinDialog) confirmServiceChange(name string) bool {
 		"This stops server components in this installation and disconnects players using them. Ask players to exit first. Continue?",
 		"Cette action arrête les composants de cette installation et déconnecte les joueurs qui les utilisent. Demandez-leur de quitter le jeu. Continuer ?",
 		"Будут остановлены компоненты текущей установки, а подключённые игроки отключатся. Попросите их выйти из игры. Продолжить?")
-	return d.confirmAction(joinText("服务器管理"), name+"\n\n"+body)
+	return d.confirmAction(name, body)
 }
 
 func gameInUseHint() string {
@@ -177,17 +161,17 @@ func (d *joinDialog) allowClose() bool {
 	}
 	if d.migrateBusy || d.backupBusy || d.restoring || d.fixing {
 		if d.hwnd != 0 {
-			messageBox(waitForTaskHint(), appTitle, mbOK|mbIconInfo)
+			d.showNotice(joinText(appTitle), waitForTaskHint(), false)
 		}
 		return false
 	}
 	if !d.gameRunning() && !d.server.HasManagedRunning() {
 		return true
 	}
-	body := workflowText("关闭启动器会停止它管理的服务和代理，游戏或其他玩家可能断线。若要继续游玩，请选择“否”并最小化窗口。确定退出吗？",
-		"Closing stops managed services and may disconnect players. Choose No and minimize to keep playing. Exit?",
-		"Fermer arrête les services gérés et peut déconnecter les joueurs. Choisissez Non puis réduisez la fenêtre pour continuer. Quitter ?",
-		"Закрытие остановит службы и может отключить игроков. Чтобы продолжить игру, выберите «Нет» и сверните окно. Выйти?")
+	body := workflowText("关闭启动器会停止它管理的服务和代理，游戏或其他玩家可能断线。若要继续游玩，请选择“取消”并最小化窗口。确定退出吗？",
+		"Closing stops managed services and may disconnect players. Choose Cancel and minimize to keep playing. Exit?",
+		"Fermer arrête les services gérés et peut déconnecter les joueurs. Choisissez Annuler puis réduisez la fenêtre pour continuer. Quitter ?",
+		"Закрытие остановит службы и может отключить игроков. Чтобы продолжить игру, выберите «Отмена» и сверните окно. Выйти?")
 	return d.confirmAction(joinText(appTitle), body)
 }
 

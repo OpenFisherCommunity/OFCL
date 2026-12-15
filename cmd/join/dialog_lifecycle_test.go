@@ -174,6 +174,64 @@ func TestStartActionPassesLauncherClosingSignal(t *testing.T) {
 	}
 }
 
+func TestStartActionPassesLocalServerEnsureHook(t *testing.T) {
+	d := newDialogStateForTest(t)
+	d.path = filepath.Join(t.TempDir(), "join.json")
+	serverDir := t.TempDir()
+	d.server = newServerManager(serverDir, filepath.Join(serverDir, "config.yaml"))
+
+	requestCh := make(chan launchRequest, 1)
+	d.launchFn = func(req launchRequest) startTaskResult {
+		requestCh <- req
+		return startTaskResult{}
+	}
+
+	d.startAction()
+
+	var req launchRequest
+	select {
+	case req = <-requestCh:
+	case <-time.After(time.Second):
+		t.Fatal("启动流程未开始")
+	}
+	if req.EnsureLocalServer == nil {
+		t.Fatal("本地启动请求应携带服务端启动钩子")
+	}
+	ready, reason := req.EnsureLocalServer()
+	if ready {
+		t.Fatal("没有服务端组件时不应报告启动成功")
+	}
+	if !strings.Contains(reason, "gameserver.exe") {
+		t.Fatalf("服务端启动钩子未走组件检查: %q", reason)
+	}
+}
+
+func TestExecuteGameLaunchEnsuresLocalServerBeforeSessionCheck(t *testing.T) {
+	gameDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(gameDir, "rf4_x64.exe"), []byte("game"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{Host: "127.0.0.1", Port: 443, Account: "angler", Cert: "server.crt", Region: "CN"}
+	called := false
+	res := executeGameLaunch(launchRequest{
+		Base:        cfg,
+		ServerText:  "127.0.0.1:443",
+		AccountText: "angler",
+		GameText:    gameDir,
+		SessionBase: cfg,
+		EnsureLocalServer: func() (bool, string) {
+			called = true
+			return true, ""
+		},
+	})
+	if !called {
+		t.Fatal("本地启动应先准备服务端，再校验登录会话")
+	}
+	if res.Field != targetPassword {
+		t.Fatalf("无效会话仍应在服务端准备后被拦截: field=%d err=%q", res.Field, res.Err)
+	}
+}
+
 func TestEnsureLoginProxyReuseSwitchAndClose(t *testing.T) {
 	d := newDialogStateForTest(t)
 	var listeners []net.Listener

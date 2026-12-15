@@ -1278,6 +1278,7 @@ type joinDialog struct {
 	launchFn         func(launchRequest) startTaskResult
 	destroyFn        func(uintptr)
 	confirmFn        func(string, string) bool
+	prompt           *joinPrompt
 }
 
 type creditAvatarPayload struct {
@@ -2831,9 +2832,9 @@ func (d *joinDialog) startInitTask(account string) {
 				res.AutoGameExe = found
 				res.AutoGameDir = filepath.Dir(found)
 				logf("自动识别游戏目录: %s", found)
-				if res.Session != nil {
+				if res.Session != nil && res.Message != offlineSessionMessage {
 					res.Message = "已自动识别游戏目录并载入登录缓存，可直接启动游戏"
-				} else if !res.AuthRevoked {
+				} else if res.Session == nil && !res.AuthRevoked {
 					res.Message = "已自动识别游戏目录：" + res.AutoGameDir
 				}
 			}
@@ -2942,13 +2943,20 @@ func (d *joinDialog) applyInitResult() {
 			d.setError(res.Message, targetPassword)
 		}
 	} else if res.Message != "" && d.errText == "" {
-		d.setInfo(res.Message)
+		if res.Message == offlineSessionMessage {
+			d.setInfo(serverUnavailableHint(res.Config, nil))
+		} else {
+			d.setInfo(res.Message)
+		}
 	}
 	d.refreshStartReady()
 	if d.hwnd != 0 {
 		procInvalidateRect.Call(d.hwnd, 0, 0)
 	}
 }
+
+// 缓存状态沿用已有的消息键，界面根据当前目标显示开服或联系房主的提示。
+const offlineSessionMessage = "已载入有效期内的本地登录缓存（暂未连上服务器校验），确认游戏目录后可主动启动"
 
 func evaluateInitSession(cfg config, account string, now time.Time, verifyFn func(config, launcherSession) error) (*launcherSession, config, string, bool) {
 	session, cachedCfg, sessionErr := loadCachedLoginSession(cfg, account, now)
@@ -2960,7 +2968,7 @@ func evaluateInitSession(cfg config, account string, now time.Time, verifyFn fun
 			clearLoginSessionCache()
 			return nil, config{}, errSessionRevoked.Error(), true
 		}
-		return &session, cachedCfg, "已载入有效期内的本地登录缓存（暂未连上服务器校验），确认游戏目录后可主动启动", false
+		return &session, cachedCfg, offlineSessionMessage, false
 	}
 	return &session, cachedCfg, "已载入有效期内的本地登录缓存，确认游戏目录后可主动启动", false
 }
@@ -3326,12 +3334,10 @@ func completeLoginAttempt(
 				authRejected = true
 				result.Field = targetPassword
 				clearLoginSessionCache()
-			} else if !isLoopbackHost(cfg.Host) {
-				if hint := gatewayErrorHint(loginErr); hint != "" {
-					result.Field = targetServer
-					result.Err = result.Canonical + " · " + hint
-					logf("联机网关 %s: %v", result.Canonical, loginErr)
-				}
+			} else if gatewayErrorHint(loginErr) != "" {
+				result.Field = targetServer
+				result.Err = serverUnavailableHint(cfg, loginErr)
+				logf("联机网关 %s: %v", result.Canonical, loginErr)
 			}
 		} else {
 			loggedCfg.Account, loggedCfg.Server = account, cfg.Server
@@ -3345,7 +3351,7 @@ func completeLoginAttempt(
 				clearLoginSessionCache()
 				result.Err = errSessionRevoked.Error()
 				result.Field = targetPassword
-			} else {
+			} else if verifyErr == nil {
 				result.Cached = &cached
 				result.Resolved.Config = cachedCfg
 				result.Resolved.Sources.Cert = sourceCache
@@ -3387,7 +3393,7 @@ func (d *joinDialog) finishLogin() {
 			d.setError(result.Err, result.Field)
 			// 提示栏最多五行，完整理由用原生窗口显示。
 			if result.BanNotice != "" {
-				messageBox(result.BanNotice, appTitle, mbOK|mbIconError)
+				d.showNotice(result.Err, result.BanNotice, true)
 			}
 		}
 		return
@@ -3529,19 +3535,28 @@ func (d *joinDialog) startAction() {
 	}
 	serverMgr := d.server
 	hwnd := d.hwnd
+	var ensureLocalServer func() (bool, string)
+	if serverMgr != nil {
+		ensureLocalServer = func() (bool, string) {
+			ready, reason := serverMgr.EnsureStarted(75 * time.Second)
+			logf("本地服务端启动前置：ready=%v reason=%q", ready, reason)
+			return ready, reason
+		}
+	}
 	req := launchRequest{
-		Base:             d.base,
-		ServerDirty:      d.serverDirty,
-		ServerLocked:     d.serverLocked,
-		ConfigPath:       d.path,
-		ServerText:       d.fields[targetServer].value(),
-		AccountText:      d.fields[targetAccount].value(),
-		GameText:         d.fields[targetGame].value(),
-		SessionBase:      d.result.Config,
-		SessionFallback:  d.base,
-		Session:          *d.session,
-		IsClosed:         d.isClosed,
-		EnsureLoginProxy: d.ensureLoginProxy,
+		Base:              d.base,
+		ServerDirty:       d.serverDirty,
+		ServerLocked:      d.serverLocked,
+		ConfigPath:        d.path,
+		ServerText:        d.fields[targetServer].value(),
+		AccountText:       d.fields[targetAccount].value(),
+		GameText:          d.fields[targetGame].value(),
+		SessionBase:       d.result.Config,
+		SessionFallback:   d.base,
+		Session:           *d.session,
+		IsClosed:          d.isClosed,
+		EnsureLocalServer: ensureLocalServer,
+		EnsureLoginProxy:  d.ensureLoginProxy,
 		OnGameStarted: func(int) {
 			d.gameActive.Store(true)
 		},
@@ -3573,9 +3588,12 @@ func evaluateStartSession(session launcherSession, sessionCfg config, account st
 	if err := sessionMatches(session, sessionCfg, account, now); err != nil {
 		return fmt.Errorf("%s，请重新登录", err.Error())
 	}
-	if verifyErr := verifyFn(sessionCfg, session); errors.Is(verifyErr, errSessionRevoked) {
-		clearLoginSessionCache()
-		return errSessionRevoked
+	if err := verifyFn(sessionCfg, session); err != nil {
+		if errors.Is(err, errSessionRevoked) {
+			clearLoginSessionCache()
+			return errSessionRevoked
+		}
+		return fmt.Errorf("%w: %w", errGatewayUnavailable, err)
 	}
 	return nil
 }
@@ -3605,7 +3623,7 @@ func (d *joinDialog) finishStart() {
 		logfAsync("启动游戏失败: %s", res.Err)
 		d.setError(res.Err, res.Field)
 		if res.PopupErr != "" && d.hwnd != 0 {
-			messageBox(res.PopupErr, appTitle, mbOK|mbIconError)
+			d.showNotice(joinText(appTitle), res.PopupErr, true)
 		}
 		return
 	}
@@ -3615,7 +3633,7 @@ func (d *joinDialog) finishStart() {
 	}
 	d.refreshStartReady()
 	if res.RepairedNotice != "" && d.hwnd != 0 {
-		messageBox(res.RepairedNotice, appTitle, mbOK|mbIconInfo)
+		d.showNotice(joinText(appTitle), res.RepairedNotice, false)
 	}
 	logfAsync("游戏已启动 pid=%d，启动器窗口保持运行", res.GamePID)
 	d.setInfo("游戏已启动，启动器保持运行（手动关闭启动器时才会停止本地服务）")
@@ -3726,6 +3744,11 @@ func (d *joinDialog) applyShape() bool {
 // ---------------------------------------------------------------------------
 
 func (d *joinDialog) handleMessage(msg, wparam, lparam uintptr) uintptr {
+	if d.prompt != nil {
+		if result, handled := d.promptInput(msg, wparam, lparam); handled {
+			return result
+		}
+	}
 	if d.introInput(msg, wparam) {
 		return 0
 	}
@@ -4650,6 +4673,9 @@ func (d *joinDialog) draw(g *gfx, fs *fontSet, w, h float32) {
 	}
 	if d.langMenuOpen {
 		d.drawLanguageMenu(g, fs, l)
+	}
+	if d.prompt != nil {
+		d.drawPrompt(g, fs, w, h)
 	}
 	if d.dim > 0 {
 		g.fillRound(rectF{0, 0, w, h}, d.corner, withAlpha(0, uint8(42*d.dim)))

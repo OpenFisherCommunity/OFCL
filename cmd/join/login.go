@@ -38,6 +38,7 @@ const (
 )
 
 var (
+	errGatewayUnavailable = errors.New("服务器未通过在线校验")
 	errInvalidCredentials = errors.New("账号或密码错误")
 	errSessionRevoked     = errors.New("登录状态已失效（密码可能已修改或账号已停用），请重新登录")
 )
@@ -327,12 +328,15 @@ func verifyJoinSession(cfg config, session launcherSession) error {
 		return fmt.Errorf("会话校验接口返回 HTTP %d", resp.StatusCode)
 	}
 	var body struct {
-		Ok bool `json:"ok"`
+		Ok *bool `json:"ok"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body); err != nil {
 		return fmt.Errorf("解析会话校验响应失败: %w", err)
 	}
-	if !body.Ok {
+	if body.Ok == nil {
+		return errors.New("会话校验响应缺少 ok 字段")
+	}
+	if !*body.Ok {
 		return errSessionRevoked
 	}
 	return nil

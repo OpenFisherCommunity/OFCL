@@ -886,8 +886,30 @@ func TestLoginRejectDoesNotFallbackToCacheAndInitRevokedClearsSession(t *testing
 	}
 	if err := evaluateStartSession(session, cfg, "angler", time.Now(), func(config, launcherSession) error {
 		return errors.New("dial timeout")
+	}); !errors.Is(err, errGatewayUnavailable) {
+		t.Fatalf("离线必须拦截缓存启动: %v", err)
+	}
+	if _, err := os.Stat(loginCachePath()); err != nil {
+		t.Fatalf("临时离线应保留缓存: %v", err)
+	}
+	offline := completeLoginAttempt(baseRes, cfg, "angler", "test", resolved, nil,
+		func(config, string, string) (config, launcherSession, string, error) {
+			return config{}, launcherSession{}, "", errors.New("offline")
+		}, func(config, launcherSession) error { return errors.New("offline") })
+	if offline.Cached != nil || offline.Err == "" {
+		t.Fatal("网关离线时不能回退为可用登录")
+	}
+	lan := cfg
+	lan.Host, lan.Port = "26.1.2.3", 8443
+	remote := session
+	remote.Server = canonicalServer(lan.Host, lan.Port)
+	if err := evaluateStartSession(remote, lan, "angler", time.Now(), func(c config, _ launcherSession) error {
+		if c.Host != lan.Host || c.Port != lan.Port {
+			t.Fatal("未校验房主的实际地址和端口")
+		}
+		return nil
 	}); err != nil {
-		t.Fatalf("临时离线不应拦截未失效缓存启动: %v", err)
+		t.Fatalf("房主在线时应允许加入: %v", err)
 	}
 	if err := evaluateStartSession(session, cfg, "angler", time.Now(), func(config, launcherSession) error {
 		return errSessionRevoked
@@ -982,5 +1004,6 @@ func TestDialogDrawAllTabsSmoke(t *testing.T) {
 	d.langMenuOpen = true
 	d.draw(g, fs, dialogWidth, dialogHeight)
 	d.langMenuOpen = false
+	checkPromptRendering(t, d, g, fs)
 	checkGuideRendering(t, d, g, fs)
 }

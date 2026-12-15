@@ -155,6 +155,22 @@ func TestFormattedText(t *testing.T) {
 	}
 }
 
+func TestLauncherFilenameErrorTranslations(t *testing.T) {
+	sources := []string{
+		"缺少 gameserver.exe：RF4 开源版启动器.exe 不在完整服务端包内，只能连接别人已经开好的服务器",
+		"找不到 config.yaml：请确认 RF4 开源版启动器.exe 与 config.yaml 在同一目录或上级目录",
+		"缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 RF4 开源版启动器.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）",
+	}
+	for _, lang := range []string{"en", "fr", "ru"} {
+		for _, source := range sources {
+			got := Text(lang, source)
+			if got == source || hasHan(got) || strings.Contains(strings.ToLower(got), "join.exe") {
+				t.Errorf("lang=%s 未正确翻译新启动器文件名文案: %q", lang, got)
+			}
+		}
+	}
+}
+
 func TestOpenSourceNoticeUsesDiscordForNonChinese(t *testing.T) {
 	const src = "本项目免费开源，作者未收取任何费用，谨防被骗，三个QQ交流群：1128152596、1134665746、1135201674"
 	const discordURL = "https://discord.com/invite/qaEQEG3TS"

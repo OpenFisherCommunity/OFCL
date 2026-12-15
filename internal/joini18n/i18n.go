@@ -689,11 +689,11 @@ func init() {
 			},
 		},
 		{
-			pattern: regexp.MustCompile(`^缺少 (.*)：join\.exe 不在完整服务端包内，只能连接别人已经开好的服务器$`),
+			pattern: regexp.MustCompile(`^缺少 (.*)：RF4 开源版启动器\.exe 不在完整服务端包内，只能连接别人已经开好的服务器$`),
 			text: translation{
-				En: "Missing ${1}: join.exe is not inside a full server package and can only connect to an external server.",
-				Fr: "${1} manquant : join.exe ne se trouve pas dans un paquet serveur complet et ne peut se connecter qu’à un serveur externe.",
-				Ru: "Отсутствует ${1}: join.exe не находится в полном пакете сервера и может подключаться только к внешнему серверу.",
+				En: "Missing ${1}: RF4 open-source launcher is not inside a full server package and can only connect to an external server.",
+				Fr: "${1} manquant : le lanceur RF4 open source ne se trouve pas dans un paquet serveur complet et ne peut se connecter qu’à un serveur externe.",
+				Ru: "Отсутствует ${1}: лаунчер RF4 с открытым исходным кодом не находится в полном пакете сервера и может подключаться только к внешнему серверу.",
 			},
 		},
 		{

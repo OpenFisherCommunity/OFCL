@@ -402,15 +402,15 @@ func (m *serverManager) probe() {
 	m.staticDBPath, m.staticDBOverride = resolveStaticDBPath(m.workDir, m.binDir, m.cfgSum.StaticDBPath)
 
 	if len(missing) > 0 {
-		m.reason = "缺少 " + strings.Join(missing, "、") + "：join.exe 不在完整服务端包内，只能连接别人已经开好的服务器"
+		m.reason = "缺少 " + strings.Join(missing, "、") + "：RF4 开源版启动器.exe 不在完整服务端包内，只能连接别人已经开好的服务器"
 		return
 	}
 	if m.cfgPath == "" || !fileExists(m.cfgPath) {
-		m.reason = "找不到 config.yaml：请确认 join.exe 与 config.yaml 在同一目录或上级目录"
+		m.reason = "找不到 config.yaml：请确认 RF4 开源版启动器.exe 与 config.yaml 在同一目录或上级目录"
 		return
 	}
 	if m.staticDBPath == "" {
-		m.reason = "缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 join.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）"
+		m.reason = "缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 RF4 开源版启动器.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）"
 		return
 	}
 	m.ready = true
@@ -856,7 +856,7 @@ func (m *serverManager) RunSeed() (bool, string) {
 		return false, "找不到 config.yaml，无法执行 seed.exe"
 	}
 	if m.staticDBPath == "" {
-		msg := "缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 join.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）"
+		msg := "缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 RF4 开源版启动器.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）"
 		m.seedState = "failed"
 		m.seedNote = msg
 		m.lastErr = msg

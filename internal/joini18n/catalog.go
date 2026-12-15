@@ -1051,7 +1051,7 @@ var catalog = map[string]translation{
 		Fr: "Restauration terminée",
 		Ru: "Сброс выполнен",
 	},
-	"缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 join.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）": {
+	"缺少静态配置库 server_data/static.sqlite3（由 rf4_server_simulator 发布包提供；OFCL 仅含客户端启动器，请将 RF4 开源版启动器.exe 放入 rf4ss 完整包或补充 server_data/static.sqlite3）": {
 		En: "Missing static database server_data/static.sqlite3 (provided by rf4_server_simulator release package; OFCL contains client launcher only).",
 		Fr: "Base statique server_data/static.sqlite3 manquante (fournie par le paquet rf4_server_simulator ; OFCL ne contient que le lanceur client).",
 		Ru: "Отсутствует статическая БД server_data/static.sqlite3 (входит в релиз rf4_server_simulator; OFCL содержит только клиентский лаунчер).",
@@ -1536,10 +1536,10 @@ var catalog = map[string]translation{
 		Fr: "Tunnel :9401 · Métriques :9502",
 		Ru: "Туннель :9401 · Мониторинг :9502",
 	},
-	"找不到 config.yaml：请确认 join.exe 与 config.yaml 在同一目录或上级目录": {
-		En: "config.yaml not found: ensure join.exe is in the same or parent directory as config.yaml.",
-		Fr: "config.yaml introuvable : placez join.exe dans le même dossier ou le dossier parent de config.yaml.",
-		Ru: "Файл config.yaml не найден: убедитесь, что join.exe находится рядом с config.yaml или в подпапке.",
+	"找不到 config.yaml：请确认 RF4 开源版启动器.exe 与 config.yaml 在同一目录或上级目录": {
+		En: "config.yaml not found: ensure the RF4 open-source launcher is in the same or parent directory as config.yaml.",
+		Fr: "config.yaml introuvable : placez le lanceur RF4 open source dans le même dossier ou le dossier parent de config.yaml.",
+		Ru: "Файл config.yaml не найден: убедитесь, что лаунчер RF4 с открытым исходным кодом находится рядом с config.yaml или в подпапке.",
 	},
 	"服务器正在启动中，请稍候": {
 		En: "Server is starting, please wait",

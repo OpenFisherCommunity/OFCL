@@ -1046,20 +1046,21 @@ func main() {
 }
 
 type launchRequest struct {
-	Base             config
-	ServerDirty      bool
-	ServerLocked     bool
-	ConfigPath       string
-	ServerText       string
-	AccountText      string
-	GameText         string
-	SessionBase      config
-	SessionFallback  config
-	Session          launcherSession
-	IsClosed         func() bool
-	EnsureLoginProxy func(plan connectionPlan, port int, certPath string) error
-	OnGameStarted    func(pid int)
-	OnGameExit       func(pid int, err error)
+	Base              config
+	ServerDirty       bool
+	ServerLocked      bool
+	ConfigPath        string
+	ServerText        string
+	AccountText       string
+	GameText          string
+	SessionBase       config
+	SessionFallback   config
+	Session           launcherSession
+	IsClosed          func() bool
+	EnsureLocalServer func() (bool, string)
+	EnsureLoginProxy  func(plan connectionPlan, port int, certPath string) error
+	OnGameStarted     func(pid int)
+	OnGameExit        func(pid int, err error)
 }
 
 const launchCanceledMessage = "启动器正在关闭，已取消启动"
@@ -1088,6 +1089,14 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 	if warning := steamAPI64LaunchWarning(cfg.GamePath); warning != "" {
 		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
 		return res
+	}
+	if isLoopbackHost(cfg.Host) && req.EnsureLocalServer != nil {
+		if ready, reason := req.EnsureLocalServer(); !ready && reason != "" {
+			logf("本地服务端启动前置未就绪，继续校验登录网关: %s", reason)
+		}
+	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
 	}
 	sessionCfg := sessionConfigFrom(req.SessionBase, req.SessionFallback, cfg)
 	// 首次检查在修改配置前完成，部署模组和等待提权后再确认一次。

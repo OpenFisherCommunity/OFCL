@@ -3535,19 +3535,28 @@ func (d *joinDialog) startAction() {
 	}
 	serverMgr := d.server
 	hwnd := d.hwnd
+	var ensureLocalServer func() (bool, string)
+	if serverMgr != nil {
+		ensureLocalServer = func() (bool, string) {
+			ready, reason := serverMgr.EnsureStarted(75 * time.Second)
+			logf("本地服务端启动前置：ready=%v reason=%q", ready, reason)
+			return ready, reason
+		}
+	}
 	req := launchRequest{
-		Base:             d.base,
-		ServerDirty:      d.serverDirty,
-		ServerLocked:     d.serverLocked,
-		ConfigPath:       d.path,
-		ServerText:       d.fields[targetServer].value(),
-		AccountText:      d.fields[targetAccount].value(),
-		GameText:         d.fields[targetGame].value(),
-		SessionBase:      d.result.Config,
-		SessionFallback:  d.base,
-		Session:          *d.session,
-		IsClosed:         d.isClosed,
-		EnsureLoginProxy: d.ensureLoginProxy,
+		Base:              d.base,
+		ServerDirty:       d.serverDirty,
+		ServerLocked:      d.serverLocked,
+		ConfigPath:        d.path,
+		ServerText:        d.fields[targetServer].value(),
+		AccountText:       d.fields[targetAccount].value(),
+		GameText:          d.fields[targetGame].value(),
+		SessionBase:       d.result.Config,
+		SessionFallback:   d.base,
+		Session:           *d.session,
+		IsClosed:          d.isClosed,
+		EnsureLocalServer: ensureLocalServer,
+		EnsureLoginProxy:  d.ensureLoginProxy,
 		OnGameStarted: func(int) {
 			d.gameActive.Store(true)
 		},

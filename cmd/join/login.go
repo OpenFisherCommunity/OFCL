@@ -42,6 +42,11 @@ var (
 	errSessionRevoked     = errors.New("登录状态已失效（密码可能已修改或账号已停用），请重新登录")
 )
 
+// 封禁说明可包含期限和管理员填写的理由，不能当成密码错误。
+type accountBanError struct{ notice string }
+
+func (e *accountBanError) Error() string { return e.notice }
+
 type joinLoginResponse struct {
 	joinconfig.Config
 	Userid     int64  `json:"userid"`
@@ -221,9 +226,13 @@ func requestJoinLogin(cfg config, account, password string) (joinLoginResponse, 
 	if resp.StatusCode != http.StatusOK {
 		message := joinLoginError(resp.StatusCode)
 		var body struct {
+			Code  string `json:"code"`
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body)
+		if resp.StatusCode == http.StatusForbidden && body.Code == "account_banned" && strings.TrimSpace(body.Error) != "" {
+			return joinLoginResponse{}, &accountBanError{notice: body.Error}
+		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			if body.Error != "" {
 				return joinLoginResponse{}, fmt.Errorf("%w: %s", errInvalidCredentials, body.Error)

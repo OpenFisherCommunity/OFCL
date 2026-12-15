@@ -1055,6 +1055,7 @@ type dialogLayout struct {
 }
 
 type loginTaskResult struct {
+	BanNotice string
 	Resolved  runtimeConfig
 	Session   launcherSession
 	Cached    *launcherSession
@@ -3314,7 +3315,14 @@ func completeLoginAttempt(
 		loggedCfg, session, warning, loginErr := loginFn(resolved.Config, account, password)
 		if loginErr != nil {
 			result.Err = loginErr.Error()
-			if errors.Is(loginErr, errInvalidCredentials) {
+			var banned *accountBanError
+			if errors.As(loginErr, &banned) {
+				authRejected = true
+				result.Field = targetNone
+				result.Err = workflowText("账户已封禁", "Account banned", "Compte bloqué", "Аккаунт заблокирован")
+				result.BanNotice = banned.notice
+				clearLoginSessionCache()
+			} else if errors.Is(loginErr, errInvalidCredentials) {
 				authRejected = true
 				result.Field = targetPassword
 				clearLoginSessionCache()
@@ -3377,6 +3385,10 @@ func (d *joinDialog) finishLogin() {
 			d.setError("登录失败："+result.Err+"；已使用有效期内的本地登录缓存，可主动启动游戏", result.Field)
 		} else {
 			d.setError(result.Err, result.Field)
+			// 提示栏最多五行，完整理由用原生窗口显示。
+			if result.BanNotice != "" {
+				messageBox(result.BanNotice, appTitle, mbOK|mbIconError)
+			}
 		}
 		return
 	}

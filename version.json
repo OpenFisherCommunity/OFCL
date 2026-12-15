@@ -9,11 +9,11 @@
     "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/OFCL/releases/download/v0.1.6/OFCL-v0.1.6-windows-amd64.zip"
   },
   "preview": {
-    "version": "preview-20261215T062158Z-873ffe9",
-    "build_ts": "20261215062158",
-    "released_at": "2026-12-15T06:22:15Z",
-    "notes_url": "https://github.com/OpenFisherCommunity/OFCL/releases/tag/preview-20261215T062158Z-873ffe9",
+    "version": "preview-20261215T062854Z-33666dc",
+    "build_ts": "20261215062854",
+    "released_at": "2026-12-15T06:29:13Z",
+    "notes_url": "https://github.com/OpenFisherCommunity/OFCL/releases/tag/preview-20261215T062854Z-33666dc",
     "download_url": "https://github.com/OpenFisherCommunity/OFCL/releases",
-    "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/OFCL/releases/download/preview-20261215T062158Z-873ffe9/OFCL-preview-20261215T062158Z-873ffe9-windows-amd64.zip"
+    "download_mirror_url": "https://gh-proxy.com/https://github.com/OpenFisherCommunity/OFCL/releases/download/preview-20261215T062854Z-33666dc/OFCL-preview-20261215T062854Z-33666dc-windows-amd64.zip"
   }
 }

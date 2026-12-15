@@ -38,9 +38,15 @@ const (
 )
 
 var (
+	errGatewayUnavailable = errors.New("服务器未通过在线校验")
 	errInvalidCredentials = errors.New("账号或密码错误")
 	errSessionRevoked     = errors.New("登录状态已失效（密码可能已修改或账号已停用），请重新登录")
 )
+
+// 封禁说明可包含期限和管理员填写的理由，不能当成密码错误。
+type accountBanError struct{ notice string }
+
+func (e *accountBanError) Error() string { return e.notice }
 
 type joinLoginResponse struct {
 	joinconfig.Config
@@ -221,9 +227,13 @@ func requestJoinLogin(cfg config, account, password string) (joinLoginResponse, 
 	if resp.StatusCode != http.StatusOK {
 		message := joinLoginError(resp.StatusCode)
 		var body struct {
+			Code  string `json:"code"`
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body)
+		if resp.StatusCode == http.StatusForbidden && body.Code == "account_banned" && strings.TrimSpace(body.Error) != "" {
+			return joinLoginResponse{}, &accountBanError{notice: body.Error}
+		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			if body.Error != "" {
 				return joinLoginResponse{}, fmt.Errorf("%w: %s", errInvalidCredentials, body.Error)
@@ -318,12 +328,15 @@ func verifyJoinSession(cfg config, session launcherSession) error {
 		return fmt.Errorf("会话校验接口返回 HTTP %d", resp.StatusCode)
 	}
 	var body struct {
-		Ok bool `json:"ok"`
+		Ok *bool `json:"ok"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body); err != nil {
 		return fmt.Errorf("解析会话校验响应失败: %w", err)
 	}
-	if !body.Ok {
+	if body.Ok == nil {
+		return errors.New("会话校验响应缺少 ok 字段")
+	}
+	if !*body.Ok {
 		return errSessionRevoked
 	}
 	return nil

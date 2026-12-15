@@ -1046,20 +1046,21 @@ func main() {
 }
 
 type launchRequest struct {
-	Base             config
-	ServerDirty      bool
-	ServerLocked     bool
-	ConfigPath       string
-	ServerText       string
-	AccountText      string
-	GameText         string
-	SessionBase      config
-	SessionFallback  config
-	Session          launcherSession
-	IsClosed         func() bool
-	EnsureLoginProxy func(plan connectionPlan, port int, certPath string) error
-	OnGameStarted    func(pid int)
-	OnGameExit       func(pid int, err error)
+	Base              config
+	ServerDirty       bool
+	ServerLocked      bool
+	ConfigPath        string
+	ServerText        string
+	AccountText       string
+	GameText          string
+	SessionBase       config
+	SessionFallback   config
+	Session           launcherSession
+	IsClosed          func() bool
+	EnsureLocalServer func() (bool, string)
+	EnsureLoginProxy  func(plan connectionPlan, port int, certPath string) error
+	OnGameStarted     func(pid int)
+	OnGameExit        func(pid int, err error)
 }
 
 const launchCanceledMessage = "启动器正在关闭，已取消启动"
@@ -1089,9 +1090,30 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
 		return res
 	}
+	if isLoopbackHost(cfg.Host) && req.EnsureLocalServer != nil {
+		if ready, reason := req.EnsureLocalServer(); !ready && reason != "" {
+			logf("本地服务端启动前置未就绪，继续校验登录网关: %s", reason)
+		}
+	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
+	}
 	sessionCfg := sessionConfigFrom(req.SessionBase, req.SessionFallback, cfg)
-	if err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession); err != nil {
-		res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
+	// 首次检查在修改配置前完成，部署模组和等待提权后再确认一次。
+	checkSession := func() bool {
+		err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession)
+		if err == nil {
+			return true
+		}
+		if errors.Is(err, errGatewayUnavailable) {
+			logf("启动前服务器校验失败: %v", err)
+			res.Err, res.Field = serverUnavailableHint(sessionCfg, err), targetServer
+		} else {
+			res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
+		}
+		return false
+	}
+	if !checkSession() {
 		return res
 	}
 	if launchCanceled(req) {
@@ -1260,18 +1282,16 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		return canceledGameLaunch(res)
 	}
 
-	if err := sessionMatches(req.Session, cfg, cfg.Account, time.Now()); err != nil {
-		logf("启动前登录会话校验失败: %v", err)
-		res.Err, res.Field, res.InvalidSession = err.Error()+"，请重新登录", targetPassword, true
-		return res
-	}
-	if launchCanceled(req) {
-		return canceledGameLaunch(res)
-	}
 	// 补丁和模组部署可能改变游戏目录，写入会话前再检查一次。
 	if warning := steamAPI64LaunchWarning(game); warning != "" {
 		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
 		return res
+	}
+	if !checkSession() {
+		return res
+	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
 	}
 	if err := writeGameSession(cfg.Region, req.Session, time.Now()); err != nil {
 		logf("写入游戏登录会话失败: %v", err)

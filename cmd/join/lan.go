@@ -87,3 +87,20 @@ func lanDialFailure(addr string, local bool, err error) string {
 	}
 	return fmt.Sprintf("无法连接局域网服务端 %s（请确认房主服务端已启动且房主防火墙放行端口）", addr)
 }
+
+func serverUnavailableHint(cfg config, err error) string {
+	addr := canonicalServer(cfg.Host, cfg.Port) + " · "
+	if isLoopbackHost(cfg.Host) {
+		return addr + workflowText("本机登录网关未就绪，请启动服务端并核对端口后重试。",
+			"Local gateway unavailable. Start the server and check the port before retrying.",
+			"Passerelle locale indisponible. Démarrez le serveur et vérifiez le port avant de réessayer.",
+			"Локальный шлюз недоступен. Запустите сервер, проверьте порт и повторите попытку.")
+	}
+	if hint := gatewayErrorHint(err); hint != "" {
+		return addr + hint
+	}
+	return addr + workflowText("无法验证房主的登录网关，请确认房主已开服并核对地址和端口。",
+		"Cannot verify the host’s gateway. Check that the host started the server and confirm the address and port.",
+		"Passerelle de l’hôte inaccessible. Vérifiez que le serveur est démarré et confirmez l’adresse et le port.",
+		"Не удалось проверить шлюз хоста. Проверьте запуск сервера, адрес и порт.")
+}

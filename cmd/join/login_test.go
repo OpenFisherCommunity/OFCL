@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -305,5 +306,59 @@ func TestRequestJoinLoginReportsCredentialsError(t *testing.T) {
 	cfg := config{Host: "127.0.0.1", Port: testServerPort(t, server), certPEM: testServerCertPEM(server)}
 	if _, err := requestJoinLogin(cfg, "angler", "wrong"); err == nil || !strings.Contains(err.Error(), "账号或密码错误") {
 		t.Fatalf("错误密码提示不明确: %v", err)
+	}
+}
+
+func TestJoinBanNoticeIsNotAPasswordError(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	const notice = "账户已封禁\n解封时间：2099-01-01 08:00:00 UTC+8\n封禁理由：聊天违规"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "account_banned", "error": notice})
+	}))
+	defer server.Close()
+	cfg := config{Host: "127.0.0.1", Port: testServerPort(t, server), certPEM: testServerCertPEM(server)}
+	resolved := runtimeConfig{Config: cfg}
+	result := completeLoginAttempt(loginTaskResult{Field: targetNone}, cfg, "angler", "test", resolved, nil, loginToGateway, func(config, launcherSession) error {
+		t.Fatal("封禁后不应回退缓存")
+		return nil
+	})
+	if result.BanNotice != notice || result.Field != targetNone || result.Cached != nil || result.Err == "" || strings.Contains(result.Err, "密码") || strings.Contains(result.Err, "聊天违规") {
+		t.Fatalf("封禁说明未正确传给登录窗口: %+v", result)
+	}
+}
+
+func TestStartRequiresLiveGateway(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != joinSessionPath {
+			t.Errorf("unexpected route %s", r.URL.Path)
+		}
+		if r.FormValue("login") == "wrong-service" {
+			_, _ = w.Write([]byte(`{"status":"healthy"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	cfg := config{Host: "127.0.0.1", Port: testServerPort(t, server), certPEM: testServerCertPEM(server)}
+	sum := sha256.Sum256(cfg.certPEM)
+	session := launcherSession{Version: 1, Server: canonicalServer(cfg.Host, cfg.Port),
+		Login: "angler", Userid: 1, Token: "test", Logintoken: "test",
+		ExpiresAt: time.Now().Add(time.Hour).Unix(), CertSHA256: hex.EncodeToString(sum[:])}
+	check := func() error {
+		return evaluateStartSession(session, cfg, session.Login, time.Now(), verifyJoinSession)
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	session.Login = "wrong-service"
+	if err := check(); !errors.Is(err, errGatewayUnavailable) {
+		t.Fatalf("unrelated HTTPS service: %v", err)
+	}
+	session.Login = "angler"
+	server.Close()
+	if err := check(); !errors.Is(err, errGatewayUnavailable) {
+		t.Fatalf("closed port: %v", err)
 	}
 }

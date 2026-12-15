@@ -1090,8 +1090,21 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		return res
 	}
 	sessionCfg := sessionConfigFrom(req.SessionBase, req.SessionFallback, cfg)
-	if err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession); err != nil {
-		res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
+	// 首次检查在修改配置前完成，部署模组和等待提权后再确认一次。
+	checkSession := func() bool {
+		err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession)
+		if err == nil {
+			return true
+		}
+		if errors.Is(err, errGatewayUnavailable) {
+			logf("启动前服务器校验失败: %v", err)
+			res.Err, res.Field = serverUnavailableHint(sessionCfg, err), targetServer
+		} else {
+			res.Err, res.Field, res.InvalidSession = err.Error(), targetPassword, true
+		}
+		return false
+	}
+	if !checkSession() {
 		return res
 	}
 	if launchCanceled(req) {
@@ -1260,18 +1273,16 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		return canceledGameLaunch(res)
 	}
 
-	if err := sessionMatches(req.Session, cfg, cfg.Account, time.Now()); err != nil {
-		logf("启动前登录会话校验失败: %v", err)
-		res.Err, res.Field, res.InvalidSession = err.Error()+"，请重新登录", targetPassword, true
-		return res
-	}
-	if launchCanceled(req) {
-		return canceledGameLaunch(res)
-	}
 	// 补丁和模组部署可能改变游戏目录，写入会话前再检查一次。
 	if warning := steamAPI64LaunchWarning(game); warning != "" {
 		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
 		return res
+	}
+	if !checkSession() {
+		return res
+	}
+	if launchCanceled(req) {
+		return canceledGameLaunch(res)
 	}
 	if err := writeGameSession(cfg.Region, req.Session, time.Now()); err != nil {
 		logf("写入游戏登录会话失败: %v", err)

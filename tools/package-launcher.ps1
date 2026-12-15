@@ -19,12 +19,7 @@ $out = if ([IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $root 
 if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $out 'bin') | Out-Null
 
-# 打包前清掉本机运行残留的登录凭据。
-#
-# join.exe 会把登录令牌与登录时缓存的证书写在运行时缓存里；如果开发者在本机
-# 跑过 join.exe 再直接打包，这些文件会跟着分发包走，收到包的人运行后会
-# 免密登进打包者的账号（现象：登录乱登、登到别人的号上）。
-# .rf4-join 整个目录都不该进包：它只承载本机状态，不含任何发布必需品。
+# Keep local login tokens and cached certificates out of the package.
 $staleSecretDirs = @(
     (Join-Path $root 'bin\.rf4-join'),
     (Join-Path $root '.rf4-join')
@@ -39,7 +34,7 @@ foreach ($dir in $staleSecretDirs) {
 & (Join-Path $root 'build.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'OFCL build failed' }
 
-# build.ps1 重新生成 bin 之后可能再次带上运行时目录，出包前再兜一次。
+# Check again after rebuilding bin.
 foreach ($dir in $staleSecretDirs) {
     if (Test-Path -LiteralPath $dir) {
         Remove-Item -LiteralPath $dir -Recurse -Force
@@ -47,7 +42,8 @@ foreach ($dir in $staleSecretDirs) {
     }
 }
 
-foreach ($name in @('launcher.exe', 'join.exe', 'join-config-key.exe')) {
+$joinExe = & (Join-Path $PSScriptRoot 'join-filename.ps1')
+foreach ($name in @('launcher.exe', $joinExe, 'join-config-key.exe')) {
     $src = Join-Path $root "bin\$name"
     if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
         throw "missing OFCL binary: $src"
@@ -74,7 +70,7 @@ $manifest = [ordered]@{
     git_commit  = $commit
     entrypoints = @(
         'bin/launcher.exe',
-        'bin/join.exe',
+        "bin/$joinExe",
         'bin/join-config-key.exe'
     )
 }

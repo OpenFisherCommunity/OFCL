@@ -46,6 +46,9 @@ func TestServerManagerUnavailableWithoutBinaries(t *testing.T) {
 	if !strings.Contains(reason, "gameserver.exe") {
 		t.Fatalf("原因应指出缺少哪些可执行文件，实际=%q", reason)
 	}
+	if !strings.Contains(reason, "RF4 开源版启动器.exe") || strings.Contains(reason, "join.exe") {
+		t.Fatalf("原因应使用新的启动器文件名，实际=%q", reason)
+	}
 	// 不可用时 EnsureStarted 必须直接失败且不 panic。
 	started, msg := m.EnsureStarted(0)
 	if started {

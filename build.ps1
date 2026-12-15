@@ -26,9 +26,10 @@ if ($LASTEXITCODE -ne 0) { throw "build launcher failed" }
 Write-Host "build bin/launcher.exe ok"
 
 if (-not $NoJoin) {
-    go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "bin/join.exe" "./cmd/join"
+    $joinExe = & (Join-Path $PSScriptRoot 'tools/join-filename.ps1')
+    go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "bin/$joinExe" "./cmd/join"
     if ($LASTEXITCODE -ne 0) { throw "build join failed" }
-    Write-Host "build bin/join.exe ok"
+    Write-Host "build bin/$joinExe ok"
     go build -trimpath -ldflags $ldflags -o "bin/join-config-key.exe" "./tools/join-config-key"
     if ($LASTEXITCODE -ne 0) { throw "build join-config-key failed" }
     Write-Host "build bin/join-config-key.exe ok"

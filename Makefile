@@ -16,7 +16,7 @@ LDFLAGS := -s -w -X 'github.com/OpenFisherCommunity/OFCL/internal/buildinfo.Vers
 build:
 	@mkdir -p $(BIN)
 	$(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o $(BIN)/launcher.exe ./cmd/launcher
-	$(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o $(BIN)/join.exe ./cmd/join
+	$(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o "$(BIN)/RF4 开源版启动器.exe" ./cmd/join
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/join-config-key.exe ./tools/join-config-key
 	@echo "build -> $(BIN)/"
 

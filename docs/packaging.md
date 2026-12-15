@@ -11,7 +11,7 @@
 OFCL-<version>-windows-amd64.zip
 └── bin/
     ├── launcher.exe          ← 服务端进程监督器（给服务端用）
-    ├── join.exe              ← 一键加入：登录并启动游戏（给玩家用）
+    ├── RF4 开源版启动器.exe              ← 一键加入：登录并启动游戏（给玩家用）
     └── join-config-key.exe   ← 从私钥导出配置公钥（给服主核对用）
 ```
 
@@ -49,9 +49,9 @@ UTF-8 读；产物文件名用码位拼装。
 
 ---
 
-## 二、join.exe 的运行时文件落点（关键）
+## 二、RF4 开源版启动器.exe 的运行时文件落点（关键）
 
-`join.exe` 有两类缓存，落点**故意分开**：
+`RF4 开源版启动器.exe` 有两类缓存，落点**故意分开**：
 
 | 类别 | 文件 | 落点 | 能否随包分发 |
 | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ UTF-8 读；产物文件名用码位拼装。
 ### 为什么凭据不能进 exe 目录
 
 `exeDir/.rf4-join/login.bin` 会被「打包整个文件夹」一起带走。收到包的人运行后
-`join.exe` 读到这份缓存，就会登进打包者的账号——这就是
+`RF4 开源版启动器.exe` 读到这份缓存，就会登进打包者的账号——这就是
 「本地跑完打个联机包，别人登录乱登」的真实成因。
 
 代码层面已强制：
@@ -152,7 +152,7 @@ launcher 只通过 `seed.exe`/`gameserver.exe`/`gateway.exe`/`admin.exe` 的
 
 | 事项 | OFCL | rf4ss |
 | --- | --- | --- |
-| `launcher.exe` / `join.exe` / `join-config-key.exe` | ✅ 构建 | 只嵌入 |
+| `launcher.exe` / `RF4 开源版启动器.exe` / `join-config-key.exe` | ✅ 构建 | 只嵌入 |
 | 服务端五个程序 | ❌ | ✅ 构建 |
 | `bin/join.json` 生成 | ❌ | ✅ |
 | 数据迁移执行（seed） | 只做备份/回滚 | ✅ 实现迁移 |
@@ -167,7 +167,7 @@ launcher 只通过 `seed.exe`/`gameserver.exe`/`gateway.exe`/`admin.exe` 的
 ## 六、自检清单（出包前逐条过）
 
 ```text
-[ ] 包内 bin/ 只有 launcher.exe、join.exe、join-config-key.exe
+[ ] 包内 bin/ 只有 launcher.exe、RF4 开源版启动器.exe、join-config-key.exe
 [ ] 包内没有 .rf4-join/ 目录
 [ ] 包内没有 login.bin、login-cert-*.crt
 [ ] go test ./... 通过

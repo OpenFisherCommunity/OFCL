@@ -12,7 +12,7 @@ body:
     attributes:
       label: 组件
       options:
-        - 开源版登录器 join.exe
+        - 开源版登录器 RF4 开源版启动器.exe
         - 本地服务控制中心 launcher.exe
         - 客户端诊断 / 还原
         - 打包与发布

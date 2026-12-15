@@ -25,6 +25,6 @@ join 与服务端共同依赖签名配置格式，客户端实现保留在 `inte
 
 ## 发布装配
 
-OFCL Release/Preview 只生成一套客户端工具包。rf4ss 的正式版和预览版打包工作流会自动下载对应通道的最新 OFCL 包，把 `launcher.exe`、`join.exe` 和 `join-config-key.exe` 放进完整服务端 zip，并生成可信任本机服务端的 `bin\join.json`。用户只需下载 rf4ss 的一个 Windows zip。
+OFCL Release/Preview 只生成一套客户端工具包。rf4ss 的正式版和预览版打包工作流会自动下载对应通道的最新 OFCL 包，把 `launcher.exe`、`RF4 开源版启动器.exe` 和 `join-config-key.exe` 放进完整服务端 zip，并生成可信任本机服务端的 `bin\join.json`。用户只需下载 rf4ss 的一个 Windows zip。
 
 `tools\package-launcher.ps1` 只生成本仓库的最新客户端工具包，不再接受或拼装 rf4ss 服务端包。

@@ -24,7 +24,7 @@ OFCL 负责 RF4 的客户端入口：本地服务控制中心、开源版登录�
 
 ### 登录现有服务器
 
-运行发布包中的 `bin/join.exe`，填写服务器地址、账号和密码。工具会校验服务端签名配置、
+运行发布包中的 `bin/RF4 开源版启动器.exe`，填写服务器地址、账号和密码。工具会校验服务端签名配置、
 安装当前 HTTPS 证书，并引导客户端连接目标服务器。
 
 ### 本地服务端
@@ -33,7 +33,7 @@ OFCL 负责 RF4 的客户端入口：本地服务控制中心、开源版登录�
 2. 双击 `启动服务器.cmd`；需要联机客户端时双击 `加入服务器.cmd`。
 3. 打开 `http://127.0.0.1:9500` 完成首次启动和游戏路径设置。
 
-发布包内已经包含 `bin\launcher.exe`、`bin\join.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`。launcher 会先运行同目录的 `seed.exe`，随后按顺序启动 `gameserver.exe`、`gateway.exe` 和 `admin.exe`。
+发布包内已经包含 `bin\launcher.exe`、`bin\RF4 开源版启动器.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`。launcher 会先运行同目录的 `seed.exe`，随后按顺序启动 `gameserver.exe`、`gateway.exe` 和 `admin.exe`。
 
 ## 开发
 
@@ -44,7 +44,7 @@ go build ./...
 .\build.ps1
 ```
 
-产物在 `bin/launcher.exe`、`bin/join.exe` 和 `bin/join-config-key.exe`。本地只打客户端工具包时运行 `.\tools\package-launcher.ps1 -Zip`；该脚本不会下载或拼装 rf4ss。
+产物在 `bin/launcher.exe`、`bin/RF4 开源版启动器.exe` 和 `bin/join-config-key.exe`。本地只打客户端工具包时运行 `.\tools\package-launcher.ps1 -Zip`；该脚本不会下载或拼装 rf4ss。
 
 界面测试：
 

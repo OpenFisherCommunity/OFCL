@@ -13,7 +13,7 @@ OFCL-<version>-windows-amd64.zip
 包内包含：
 
 - `bin/launcher.exe`：rf4ss 服务端进程监督器；
-- `bin/join.exe`：客户端登录/联机启动器；
+- `bin/RF4 开源版启动器.exe`：客户端登录/联机启动器；
 - `bin/join-config-key.exe`：从持久化的 Ed25519 私钥输出 `join.json` 所需公钥，供本地打包核对；
 - `ofcl-package.json`：版本、提交和入口清单；
 - README、许可证、客户端说明和快速开始。

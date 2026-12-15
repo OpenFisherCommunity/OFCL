@@ -36,7 +36,7 @@ if command -v python3 >/dev/null 2>&1; then
   python3 tools/sync_credits.py || true
 fi
 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/launcher.exe" ./cmd/launcher
-go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/join.exe" ./cmd/join
+go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" -o "${STAGE}/bin/RF4 开源版启动器.exe" ./cmd/join
 go build -trimpath -ldflags "${LDFLAGS}" -o "${STAGE}/bin/join-config-key.exe" ./tools/join-config-key
 
 cp README.md LICENSE "${STAGE}/"
@@ -52,7 +52,7 @@ cat > "${STAGE}/ofcl-package.json" <<EOF
   "git_commit": "${COMMIT_SHA}",
   "entrypoints": [
     "bin/launcher.exe",
-    "bin/join.exe",
+    "bin/RF4 开源版启动器.exe",
     "bin/join-config-key.exe"
   ]
 }
@@ -81,7 +81,7 @@ cat > "${RELEASE_NOTES}" <<EOF
 ## 包内内容
 
 - bin/launcher.exe：rf4ss 服务端二进制监督器
-- bin/join.exe：开源版登录/联机启动器
+- bin/RF4 开源版启动器.exe：开源版登录/联机启动器
 - bin/join-config-key.exe：从 Ed25519 私钥输出 join.json 所需公钥
 - 客户端侧使用说明与许可证
 
@@ -92,7 +92,7 @@ rf4ss 的 Windows Release/Preview 会自动引用本 OFCL 版本，并把上述�
 EOF
 cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 
-(cd "${DIST}" && zip -qr "${ASSET_NAME}" "${PACKAGE_NAME}")
+(cd "${DIST}" && python3 -m zipfile -c "${ASSET_NAME}" "${PACKAGE_NAME}")
 ASSET_SHA256="$(sha256sum "${ASSET_PATH}" | awk '{print $1}')"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

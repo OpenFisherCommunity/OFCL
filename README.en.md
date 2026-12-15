@@ -22,7 +22,7 @@ The launcher uses the process boundary to call rf4ss. It does not link server Go
 
 ### Join an existing server
 
-Run `bin/join.exe` from the release package, then enter the server address, account, and password. The launcher verifies the signed server configuration, installs the current HTTPS certificate, and connects the client to the target server.
+Run `bin/RF4 开源版启动器.exe` from the release package, then enter the server address, account, and password. The launcher verifies the signed server configuration, installs the current HTTPS certificate, and connects the client to the target server.
 
 The sign-in window supports Simplified Chinese, English, French, and Russian. The selected language is stored in `join.json`; `--lang <code>` and `RF4_JOIN_LANG` override the saved value.
 
@@ -32,7 +32,7 @@ The sign-in window supports Simplified Chinese, English, French, and Russian. Th
 2. Double-click `启动服务器.cmd`; use `加入服务器.cmd` when the client launcher is needed.
 3. Open `http://127.0.0.1:9500` for first-run setup and game-path configuration.
 
-The package already contains `bin\launcher.exe`, `bin\join.exe`, `bin\join-config-key.exe`, and a `bin\join.json` trusted by the local server. The launcher runs `seed.exe`, then starts `gameserver.exe`, `gateway.exe`, and `admin.exe` in order.
+The package already contains `bin\launcher.exe`, `bin\RF4 开源版启动器.exe`, `bin\join-config-key.exe`, and a `bin\join.json` trusted by the local server. The launcher runs `seed.exe`, then starts `gameserver.exe`, `gateway.exe`, and `admin.exe` in order.
 
 ## Development
 
@@ -43,7 +43,7 @@ go build ./...
 .\build.ps1
 ```
 
-Artifacts are written to `bin/launcher.exe`, `bin/join.exe`, and `bin/join-config-key.exe`. Build only the latest standalone client-tool package with `.\tools\package-launcher.ps1 -Zip`; it never downloads or combines rf4ss.
+Artifacts are written to `bin/launcher.exe`, `bin/RF4 开源版启动器.exe`, and `bin/join-config-key.exe`. Build only the latest standalone client-tool package with `.\tools\package-launcher.ps1 -Zip`; it never downloads or combines rf4ss.
 
 ## Boundaries
 

@@ -22,7 +22,7 @@ Le lanceur appelle rf4ss via une frontière de processus. Il ne lie pas les paqu
 
 ### Rejoindre un serveur existant
 
-Exécutez `bin/join.exe` depuis le paquet de distribution, puis saisissez l’adresse du serveur, le compte et le mot de passe. Le lanceur vérifie la configuration signée, installe le certificat HTTPS actuel et connecte le client.
+Exécutez `bin/RF4 开源版启动器.exe` depuis le paquet de distribution, puis saisissez l’adresse du serveur, le compte et le mot de passe. Le lanceur vérifie la configuration signée, installe le certificat HTTPS actuel et connecte le client.
 
 La fenêtre de connexion prend en charge le chinois simplifié, l’anglais, le français et le russe. La langue choisie est enregistrée dans `join.json` ; `--lang <code>` et `RF4_JOIN_LANG` remplacent la valeur enregistrée.
 
@@ -32,7 +32,7 @@ La fenêtre de connexion prend en charge le chinois simplifié, l’anglais, le 
 2. Double-cliquez sur `启动服务器.cmd` ; utilisez `加入服务器.cmd` pour le lanceur de connexion.
 3. Ouvrez `http://127.0.0.1:9500` pour la configuration initiale et le chemin du jeu.
 
-Le paquet contient déjà `bin\launcher.exe`, `bin\join.exe`, `bin\join-config-key.exe` et un `bin\join.json` approuvé par le serveur local. Le lanceur exécute `seed.exe`, puis démarre `gameserver.exe`, `gateway.exe` et `admin.exe` dans cet ordre.
+Le paquet contient déjà `bin\launcher.exe`, `bin\RF4 开源版启动器.exe`, `bin\join-config-key.exe` et un `bin\join.json` approuvé par le serveur local. Le lanceur exécute `seed.exe`, puis démarre `gameserver.exe`, `gateway.exe` et `admin.exe` dans cet ordre.
 
 ## Développement
 
@@ -43,7 +43,7 @@ go build ./...
 .\build.ps1
 ```
 
-Les artefacts sont `bin/launcher.exe`, `bin/join.exe` et `bin/join-config-key.exe`. Le bundle autonome des derniers outils client se construit avec `.\tools\package-launcher.ps1 -Zip` ; il ne télécharge ni ne combine rf4ss.
+Les artefacts sont `bin/launcher.exe`, `bin/RF4 开源版启动器.exe` et `bin/join-config-key.exe`. Le bundle autonome des derniers outils client se construit avec `.\tools\package-launcher.ps1 -Zip` ; il ne télécharge ni ne combine rf4ss.
 
 ## Limites
 

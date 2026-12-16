@@ -362,3 +362,55 @@ func TestStartRequiresLiveGateway(t *testing.T) {
 		t.Fatalf("closed port: %v", err)
 	}
 }
+
+func TestLaunchLocaleSync(t *testing.T) {
+	clearRuntimeEnv(t)
+	for _, tc := range []struct{ name, selected, forced, reply, want string }{
+		{"new choice", "ru", "", "RU", "RU"},
+		{"different PC", "", "", "FR", "FR"},
+		{"old gateway", "en", "", "", ""},
+		{"region override", "ru", "US", "US", "US"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wantTag := tc.selected
+				if tc.forced != "" {
+					wantTag = ""
+				}
+				if r.PostFormValue("game_locale") != wantTag || r.PostFormValue("game_region") != tc.forced {
+					t.Error("unexpected language preference submission")
+				}
+				body := map[string]any{"ok": true}
+				if tc.reply != "" {
+					body["game_region"] = tc.reply
+				}
+				_ = json.NewEncoder(w).Encode(body)
+			}))
+			defer srv.Close()
+			cfg := config{Host: "127.0.0.1", Port: testServerPort(t, srv), certPEM: testServerCertPEM(srv), Language: "zh", Region: "CN"}
+			d := joinDialog{base: cfg, lang: "zh", pendingGameLanguage: tc.selected, overrides: runtimeOverrides{Region: tc.forced}}
+			p := d.launchLocale()
+			if err := p.verify(cfg, launcherSession{Login: "angler", Token: "test", Logintoken: "test"}); err != nil {
+				t.Fatal(err)
+			}
+			if p.resolved != tc.want {
+				t.Fatalf("resolved %q, want %q", p.resolved, tc.want)
+			}
+		})
+	}
+}
+
+func TestPendingGameLanguageStaysWithAccount(t *testing.T) {
+	clearRuntimeEnv(t)
+	prev := currentJoinLanguage()
+	t.Cleanup(func() { setJoinLanguage(prev) })
+	d := joinDialog{path: filepath.Join(t.TempDir(), "join.json"), session: &launcherSession{Login: "first"}}
+	d.selectLanguage("ru")
+	if p := d.launchLocale(); p.language != "ru" {
+		t.Fatal("explicit choice was not forwarded")
+	}
+	d.markFieldChanged(targetAccount)
+	if p := d.launchLocale(); p.language != "" || p.region != "" {
+		t.Fatal("next account would inherit unsubmitted choice")
+	}
+}

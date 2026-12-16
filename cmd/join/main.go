@@ -1046,6 +1046,7 @@ func main() {
 }
 
 type launchRequest struct {
+	Locale            launchLocale
 	Base              config
 	ServerDirty       bool
 	ServerLocked      bool
@@ -1100,8 +1101,8 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 	}
 	sessionCfg := sessionConfigFrom(req.SessionBase, req.SessionFallback, cfg)
 	// 首次检查在修改配置前完成，部署模组和等待提权后再确认一次。
-	checkSession := func() bool {
-		err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verifyJoinSession)
+	checkSession := func(verify func(config, launcherSession) error) bool {
+		err := evaluateStartSession(req.Session, sessionCfg, cfg.Account, time.Now(), verify)
 		if err == nil {
 			return true
 		}
@@ -1113,7 +1114,7 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		}
 		return false
 	}
-	if !checkSession() {
+	if !checkSession(verifyJoinSession) {
 		return res
 	}
 	if launchCanceled(req) {
@@ -1287,8 +1288,14 @@ func executeGameLaunch(req launchRequest) startTaskResult {
 		res.Err, res.Field, res.PopupErr = warning, targetGame, warning
 		return res
 	}
-	if !checkSession() {
+	if !checkSession(req.Locale.verify) {
 		return res
+	}
+	// 仅在最终启动检查同步游戏地区，不把其他账号的偏好写入本机公共配置。
+	if req.Locale.resolved != "" {
+		cfg.Region = req.Locale.resolved
+		cfg.regionFromLocal = false
+		res.Config = cfg
 	}
 	if launchCanceled(req) {
 		return canceledGameLaunch(res)

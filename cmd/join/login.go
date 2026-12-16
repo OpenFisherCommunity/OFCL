@@ -296,6 +296,16 @@ func joinLoginError(status int) string {
 }
 
 func verifyJoinSession(cfg config, session launcherSession) error {
+	return (&launchLocale{}).verify(cfg, session)
+}
+
+type launchLocale struct {
+	language string
+	region   string
+	resolved string
+}
+
+func (p *launchLocale) verify(cfg config, session launcherSession) error {
 	if strings.TrimSpace(session.Login) == "" || session.Token == "" || session.Logintoken == "" {
 		return fmt.Errorf("登录缓存不完整")
 	}
@@ -307,6 +317,11 @@ func verifyJoinSession(cfg config, session launcherSession) error {
 		"login":      {strings.TrimSpace(session.Login)},
 		"token":      {session.Token},
 		"logintoken": {session.Logintoken},
+	}
+	if p.region != "" {
+		form.Set("game_region", p.region)
+	} else if p.language != "" {
+		form.Set("game_locale", p.language)
 	}
 	endpoint := "https://" + net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)) + joinSessionPath
 	req, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
@@ -328,7 +343,8 @@ func verifyJoinSession(cfg config, session launcherSession) error {
 		return fmt.Errorf("会话校验接口返回 HTTP %d", resp.StatusCode)
 	}
 	var body struct {
-		Ok *bool `json:"ok"`
+		Ok     *bool  `json:"ok"`
+		Region string `json:"game_region"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body); err != nil {
 		return fmt.Errorf("解析会话校验响应失败: %w", err)
@@ -338,6 +354,13 @@ func verifyJoinSession(cfg config, session launcherSession) error {
 	}
 	if !*body.Ok {
 		return errSessionRevoked
+	}
+	switch body.Region {
+	case "GL", "RU", "DE", "EN", "CN", "FR", "PL", "US", "JP", "KR", "ES", "IT", "ID":
+		p.resolved = body.Region
+	case "": // 旧网关或账号尚未选择语言，继续使用本次本地配置。
+	default:
+		return errors.New("无效的游戏区域")
 	}
 	return nil
 }

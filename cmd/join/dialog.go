@@ -1121,13 +1121,14 @@ type joinDialog struct {
 	hover     [targetCount]float32 // 按 target 索引
 	focusAnim [4]float32
 
-	hoverTarget  [targetCount]bool
-	pressBtn     int
-	lang         string
-	langMenuOpen bool
-	guide        usageGuide
-	themeID      string
-	accentColor  string
+	hoverTarget         [targetCount]bool
+	pressBtn            int
+	lang                string
+	pendingGameLanguage string // 下次主动启动时提交。自动检测和缓存检查不能覆盖账号偏好。
+	langMenuOpen        bool
+	guide               usageGuide
+	themeID             string
+	accentColor         string
 
 	caretOn bool
 
@@ -2589,6 +2590,10 @@ func (d *joinDialog) markFieldChanged(idx int) {
 	if idx == targetServer || idx == targetAccount || idx == targetPassword {
 		d.identityEdited = true
 		if idx != targetPassword {
+			if d.session != nil {
+				// 已登录时选择的语言不能随切号提交给另一个玩家。
+				d.pendingGameLanguage = ""
+			}
 			d.clearPassword()
 		}
 		d.invalidateLogin()
@@ -2657,6 +2662,7 @@ func (d *joinDialog) selectLanguage(code string) {
 	d.lang = code
 	setJoinLanguage(d.lang)
 	if !d.regionOverrideLocked() {
+		d.pendingGameLanguage = code
 		region := gameRegionFromLocaleTag(d.lang)
 		d.base.Region = region
 		d.local.Region = region
@@ -2686,6 +2692,18 @@ func (d *joinDialog) selectLanguage(code string) {
 		procSetWindowTextW.Call(d.hwnd, uintptr(unsafe.Pointer(title)))
 		procInvalidateRect.Call(d.hwnd, 0, 1)
 	}
+}
+
+func (d *joinDialog) launchLocale() launchLocale {
+	env := runtimeOverridesFromEnv()
+	if region, _ := firstOverride(d.overrides.Region, env.Region); region != "" {
+		return launchLocale{region: strings.ToUpper(region)}
+	}
+	lang := d.pendingGameLanguage
+	if lang == "" {
+		lang, _ = firstOverride(d.overrides.Language, env.Language)
+	}
+	return launchLocale{language: joini18n.Normalize(lang)}
 }
 
 func (d *joinDialog) regionOverrideLocked() bool {
@@ -3544,6 +3562,7 @@ func (d *joinDialog) startAction() {
 		}
 	}
 	req := launchRequest{
+		Locale:            d.launchLocale(),
 		Base:              d.base,
 		ServerDirty:       d.serverDirty,
 		ServerLocked:      d.serverLocked,
@@ -3628,6 +3647,9 @@ func (d *joinDialog) finishStart() {
 		return
 	}
 	d.result = runtimeConfig{Config: res.Config, Path: d.path, Sources: d.result.Sources}
+	if gameRegionFromLocaleTag(d.pendingGameLanguage) == res.Config.Region {
+		d.pendingGameLanguage = ""
+	}
 	if res.Config.GamePath != "" {
 		d.base.GamePath = res.Config.GamePath
 	}

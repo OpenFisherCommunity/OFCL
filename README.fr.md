@@ -2,39 +2,39 @@
 
 [简体中文](README.md) · [English](README.en.md) · [Русский](README.ru.md)
 
-OFCL fournit les points d’entrée client de RF4 : centre de contrôle du serveur local, lanceur open source, connexion multijoueur et diagnostic client. Le simulateur serveur, les migrations de base de données, le protocole, le gameplay et la console d’administration sont maintenus dans [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator).
+OFCL fournit deux outils Windows pour jouer à RF4 en local ou sur un réseau local de confiance. Le **lanceur** gère la connexion, le diagnostic et le démarrage du jeu. Le **centre de contrôle** permet de gérer les services locaux, de consulter les journaux et d’ouvrir le panneau d’administration.
 
-> Ce dépôt ne contient pas le jeu et ne contient ni ne compile plus le serveur.
+[Archive Windows complète](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Outils OFCL seuls](https://github.com/OpenFisherCommunity/OFCL/releases) · [Guide du lanceur](docs/join-exe.md) · [Discord et QQ](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#community)
 
-**Les joueurs doivent télécharger le [paquet Windows rf4ss complet](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest).** Les builds Release et Preview de rf4ss intègrent automatiquement les derniers outils OFCL du canal correspondant ; le paquet extrait est prêt à l’emploi. Les releases OFCL ne fournissent que le bundle autonome des derniers outils client.
+## Choisir le mode de jeu
 
-## Composants
+Vous devez disposer du client **RF4 4.0.25034**. L’archive complète du serveur comprend OFCL et le fichier `bin\join.json` correspondant. Les outils seuls ne permettent pas d’héberger une partie.
 
-| Programme | Responsabilité |
+| Situation | Marche à suivre |
 | --- | --- |
-| `cmd/launcher` | Supervise `seed.exe`, `gameserver.exe`, `gateway.exe` et `admin.exe` de rf4ss ; fournit le centre de contrôle, les journaux, le basculement hosts et le lancement du jeu. |
-| `cmd/join` | Lanceur de connexion open source : configuration serveur signée, certificats, connexion, `Session.dat`, proxy local sur le port 443, contrôle des fichiers client et diagnostic. |
-| `internal/joinconfig` | Contrat de configuration signée partagé par le client et le serveur. |
+| Jouer en local ou héberger une partie | Extrayez [l’archive du serveur](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest). Lancez `启动服务器.cmd` et attendez que le [centre de contrôle](http://127.0.0.1:9500/) soit prêt. Pour jouer sur le même PC, exécutez `加入服务器.cmd` avec l’adresse `127.0.0.1:443`. |
+| Rejoindre un ami | Exécutez uniquement `加入服务器.cmd`. En mode réseau local, saisissez l’adresse, le port et les identifiants de joueur fournis par l’hôte. |
+| Utiliser [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) | Démarrez l’environnement dans Hub. À l’ouverture d’OFCL, vérifiez le chemin du client choisi. Hub se charge du serveur. |
 
-Le lanceur appelle rf4ss via une frontière de processus. Il ne lie pas les paquets Go du serveur et ne lit pas sa base de données.
+Utilisez les raccourcis `.cmd` de l’archive complète. Le code actuel et les aperçus récents utilisent `bin\RF4 开源版启动器.exe`. Les anciennes versions peuvent encore contenir `bin\join.exe`. Consultez le fichier `快速开始.txt` fourni avec votre version.
 
-## Utilisation
+## Connexion et dépannage
 
-### Rejoindre un serveur existant
+1. Sélectionnez `rf4_x64.exe` et connectez-vous avec un **compte joueur**. L’hôte peut en créer un dans le [panneau d’administration](http://127.0.0.1:9500/admin/). Le compte administrateur est distinct.
+2. OFCL vérifie la configuration signée et le certificat, puis prépare le fichier hosts, la session de jeu et le proxy local si nécessaire. Windows peut demander une autorisation. Gardez le lanceur ouvert pendant la partie. Sa fermeture arrête le proxy et les services locaux qu’il gère.
+3. En cas d’échec, ouvrez « Diagnostic » et vérifiez l’adresse, le port et le chemin du jeu. Pour annuler les réglages locaux, quittez le jeu et choisissez « Rétablir l’officiel ». Avant de [signaler un problème](https://github.com/OpenFisherCommunity/OFCL/issues), masquez les identifiants, jetons et chemins personnels. Ne partagez jamais votre dossier d’installation après utilisation.
 
-Exécutez `bin/RF4 开源版启动器.exe` depuis le paquet de distribution, puis saisissez l’adresse du serveur, le compte et le mot de passe. Le lanceur vérifie la configuration signée, installe le certificat HTTPS actuel et connecte le client.
+**Messages de connexion.** Les versions récentes distinguent une passerelle inaccessible d’un échec de vérification du certificat. Le mode réseau local accepte aussi les réseaux locaux virtuels de confiance et les ports personnalisés. En cas d’exclusion temporaire, le lanceur affiche le motif et la date de fin communiqués par le serveur.
 
-La fenêtre de connexion prend en charge le chinois simplifié, l’anglais, le français et le russe. La langue choisie est enregistrée dans `join.json` ; `--lang <code>` et `RF4_JOIN_LANG` remplacent la valeur enregistrée.
+**Langue.** Le lanceur propose le chinois simplifié, l’anglais, le français et le russe. Avec une passerelle compatible, choisissez la langue et lancez le jeu une fois pour enregistrer la région du joueur. La détection automatique de la langue de Windows conserve ce choix. [Langue et région](docs/join-exe.md#界面语言与游戏区域)
 
-### Serveur local
-
-1. Téléchargez et extrayez le paquet Windows rf4ss.
-2. Double-cliquez sur `启动服务器.cmd` ; utilisez `加入服务器.cmd` pour le lanceur de connexion.
-3. Ouvrez `http://127.0.0.1:9500` pour la configuration initiale et le chemin du jeu.
-
-Le paquet contient déjà `bin\launcher.exe`, `bin\RF4 开源版启动器.exe`, `bin\join-config-key.exe` et un `bin\join.json` approuvé par le serveur local. Le lanceur exécute `seed.exe`, puis démarre `gameserver.exe`, `gateway.exe` et `admin.exe` dans cet ordre.
+**Mise à jour de l’archive complète.** Arrêtez le serveur et faites une sauvegarde. Copiez l’ancien dossier `data/` en entier avant le premier démarrage de la nouvelle version. Gardez le nouveau `server_data/` et laissez les fichiers `-wal` et `-shm` intacts. [Mise à jour et restauration](docs/upgrade.md)
 
 ## Développement
+
+[`cmd/join`](cmd/join/) gère la connexion, `Session.dat`, le proxy local sur le port 443 et le diagnostic. [`cmd/launcher`](cmd/launcher/) lance `seed.exe` puis supervise `gameserver.exe`, `gateway.exe` et `admin.exe`. La configuration signée est définie dans [`internal/joinconfig`](internal/joinconfig/). Le jeu côté serveur, les comptes, la base de données et l’administration relèvent de [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator).
+
+À la racine du dépôt, avec Go 1.27.3 ou une version ultérieure, exécutez les commandes suivantes.
 
 ```powershell
 go test ./...
@@ -43,15 +43,6 @@ go build ./...
 .\build.ps1
 ```
 
-Les artefacts sont `bin/launcher.exe`, `bin/RF4 开源版启动器.exe` et `bin/join-config-key.exe`. Le bundle autonome des derniers outils client se construit avec `.\tools\package-launcher.ps1 -Zip` ; il ne télécharge ni ne combine rf4ss.
+`.\tools\package-launcher.ps1 -Zip` regroupe uniquement les outils client. Lancez les tests Playwright après toute modification de l’interface du centre de contrôle.
 
-## Limites
-
-- Les modifications de protocole, comptes serveur, base de données, gameplay, administration ou données statiques doivent être proposées à rf4ss dans une PR séparée.
-- Le lanceur, la connexion multijoueur, le diagnostic client, la supervision des processus serveur et le centre de contrôle sont modifiés ici.
-- Conservez l’auteur d’origine lors du déplacement de travaux côté serveur.
-- OFCL ne publie que le bundle client le plus récent ; rf4ss l’intègre automatiquement aux paquets Release/Preview complets.
-
-## Licence
-
-Distribué sous [licence MIT](LICENSE). Destiné au jeu local, à l’apprentissage, à la recherche et à une utilisation sur un réseau local de confiance.
+[Contribuer](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Création de l’archive](docs/packaging.md) · [Licence MIT](LICENSE)

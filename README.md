@@ -2,40 +2,39 @@
 
 [English](README.en.md) · [Français](README.fr.md) · [Русский](README.ru.md)
 
-OFCL 负责 RF4 的客户端入口：本地服务控制中心、开源版登录器、联机连接与客户端诊断。
-服务端模拟器、数据库迁移、协议实现、钓玩逻辑和管理后台源码统一维护在
-[rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator)。
+OFCL 是 RF4 本地游玩和可信局域网联机的 Windows 启动工具。**玩家启动器**负责登录、连接诊断和启动游戏，**控制中心**负责启停本机服务、查看日志和打开管理后台。
 
-> 本仓库不包含游戏本体，也不再包含或编译服务端。
+[下载服务端完整包](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [单独更新 OFCL](https://github.com/OpenFisherCommunity/OFCL/releases) · [登录器指南](docs/join-exe.md) · [Discord 与 QQ 群](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#交流与贡献)
 
-**普通玩家请直接下载 [rf4ss Windows 完整包](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)。** Release/Preview 打包时会自动嵌入本仓库对应通道的最新客户端工具，解压即可启动，无需再手工拼包。OFCL 自己的 Release 只提供单独更新客户端工具使用的一套最新版包。
+## 先选入口
 
-## 组成
+请自备 **RF4 4.0.25034** 客户端。服务端 Windows 完整包已经带有 OFCL 和配套的 `bin\join.json`。单独的 OFCL ZIP 只含工具，无法独立开服。
 
-| 程序 | 职责 |
+| 使用场景 | 操作 |
 | --- | --- |
-| `cmd/launcher` | 监督 rf4ss 发布的 `seed.exe`、`gameserver.exe`、`gateway.exe`、`admin.exe`，提供控制中心、日志、hosts 切换与启动游戏。 |
-| `cmd/join` | 开源版登录/联机启动器，负责服务端配置校验、证书处理、登录、`Session.dat`、本机 443 反代、客户端文件检查与诊断。 |
-| `internal/joinconfig` | 客户端与服务端共享的签名配置契约。 |
+| 自己玩，或由我开服 | 解压 [rf4_server_simulator 完整包](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)。运行 `启动服务器.cmd`，等[控制中心](http://127.0.0.1:9500/)就绪。自己也要玩时再运行 `加入服务器.cmd`，本机地址为 `127.0.0.1:443`。 |
+| 加入朋友的局域网 | 只运行 `加入服务器.cmd`。选「局域网模式」，填服主提供的局域网地址、端口和玩家账号。无需在自己电脑上开服。 |
+| 用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) 管理环境 | 在 Hub 里启动环境，等它打开 OFCL。核对当前环境的客户端路径，避免再启动一套服务。 |
 
-启动器通过进程边界调用 rf4ss，不链接服务端 Go 包，也不读取服务端数据库。
+完整包中请优先用 `.cmd` 入口。当前源码和新版预览包的玩家程序为 `bin\RF4 开源版启动器.exe`，旧包中可能仍叫 `bin\join.exe`。请按随包的 `快速开始.txt` 操作。
 
-## 使用方式
+## 登录与排查
 
-### 登录现有服务器
+1. 选择 `rf4_x64.exe`，使用**玩家账号**登录。管理后台账号只能用于后台。服主可在[管理后台](http://127.0.0.1:9500/admin/)的「玩家账号」中建号。
+2. 启动器校验服务端签名配置和证书，准备 hosts、游戏会话和必要的本地代理。Windows 可能请求管理员授权。游戏期间请保持启动器打开，手动关闭会停止它管理的本地服务和代理。
+3. 连不上时先运行「连接诊断」，检查地址、端口和客户端路径。需要撤销本地连接设置时，退出游戏后选「还原官方配置」。[反馈问题](https://github.com/OpenFisherCommunity/OFCL/issues)时请隐去账号、令牌和个人路径，勿发送整个运行目录。
 
-运行发布包中的 `bin/RF4 开源版启动器.exe`，填写服务器地址、账号和密码。工具会校验服务端签名配置、
-安装当前 HTTPS 证书，并引导客户端连接目标服务器。
+**新版连接提示**会区分网关不可达和证书校验失败。局域网模式也支持受信任的虚拟局域网地址和自定义端口。若服务器返回限时封禁信息，启动器会单独显示原因和解除时间。
 
-### 本地服务端
+**语言偏好**可在登录窗口选择简体中文、English、Français 或 Русский。使用支持账号语言偏好的新版网关时，手动选择语言并启动一次游戏，之后会按玩家恢复地区。Windows 自动识别的界面语言不会覆盖账号偏好。[语言与地区设置](docs/join-exe.md#界面语言与游戏区域)
 
-1. 下载并解压 rf4ss 的 Windows 发布包。
-2. 双击 `启动服务器.cmd`；需要联机客户端时双击 `加入服务器.cmd`。
-3. 打开 `http://127.0.0.1:9500` 完成首次启动和游戏路径设置。
-
-发布包内已经包含 `bin\launcher.exe`、`bin\RF4 开源版启动器.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`。launcher 会先运行同目录的 `seed.exe`，随后按顺序启动 `gameserver.exe`、`gateway.exe` 和 `admin.exe`。
+**更换完整包**前先停服并备份。迁移存档时，在新版首次启动前复制旧版完整的 `data/`，保留新版 `server_data/`。不要手动删除 `-wal` 或 `-shm` 文件。[升级与恢复](docs/upgrade.md)
 
 ## 开发
+
+[`cmd/join`](cmd/join/) 负责配置校验、登录、`Session.dat`、本机 443 代理和诊断。[`cmd/launcher`](cmd/launcher/) 先运行 `seed.exe`，再监管 `gameserver.exe`、`gateway.exe` 和 `admin.exe`。签名配置契约见 [`internal/joinconfig`](internal/joinconfig/)。游戏逻辑、账号、数据库和管理后台由 [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) 维护。
+
+请使用 Go 1.27.3+，在仓库根目录执行以下命令。
 
 ```powershell
 go test ./...
@@ -44,9 +43,7 @@ go build ./...
 .\build.ps1
 ```
 
-产物在 `bin/launcher.exe`、`bin/RF4 开源版启动器.exe` 和 `bin/join-config-key.exe`。本地只打客户端工具包时运行 `.\tools\package-launcher.ps1 -Zip`；该脚本不会下载或拼装 rf4ss。
-
-界面测试：
+`.\tools\package-launcher.ps1 -Zip` 只打包客户端工具。修改控制中心界面时还需按[贡献指南](CONTRIBUTING.md)运行 Playwright 测试。
 
 ```powershell
 $env:NODE_PATH = "<node_modules>"
@@ -54,13 +51,4 @@ $env:RF4_TEST_BROWSER = "<Chrome or Edge executable>"
 node --test --test-concurrency=1 cmd\launcher\*_test.cjs
 ```
 
-## 边界
-
-- 需要修改协议、服务端账户、数据库、玩法、管理后台或静态数据时，改 rf4ss 并提交 PR。
-- 需要修改登录器、联机连接、客户端诊断、服务端进程监督或控制中心时，改本仓库。
-- 服务端 PR 必须保留原提交作者信息，不把迁移内容改写成无来源的新实现。
-- OFCL 只发布最新一套客户端工具；完整游戏包由 rf4ss 在 Release/Preview 时自动嵌入 OFCL 产物。
-
-## 许可
-
-采用 [MIT 许可证](LICENSE)。仅用于本地游玩、学习研究与可信局域网交流。
+[架构](docs/architecture.md) · [打包](docs/packaging.md) · [文档目录](docs/README.md) · [MIT 许可证](LICENSE)

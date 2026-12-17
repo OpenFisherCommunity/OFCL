@@ -2,39 +2,39 @@
 
 [简体中文](README.md) · [Français](README.fr.md) · [Русский](README.ru.md)
 
-OFCL provides the RF4 client entry points: the local server control center, open-source launcher, multiplayer connection, and client diagnostics. Server simulation, database migrations, protocol implementation, gameplay logic, and the administration console are maintained in [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator).
+OFCL provides two Windows tools for local RF4 play and trusted LANs. The **player launcher** signs you in, checks the connection and starts the game. The **control center** manages local server processes, logs and access to the admin panel.
 
-> This repository does not contain the game itself and no longer contains or builds the server.
+[Full Windows bundle](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Standalone OFCL tools](https://github.com/OpenFisherCommunity/OFCL/releases) · [Launcher guide](docs/join-exe.md) · [Discord and QQ](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#community)
 
-**Players should download the complete [rf4ss Windows package](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest).** rf4ss Release and Preview builds automatically embed the latest OFCL tools for their matching channel, so the extracted package is ready to use. OFCL releases only provide the latest standalone client-tool bundle.
+## Choose how to start
 
-## Components
+Bring your own **RF4 4.0.25034** client. The full server bundle includes OFCL and a matching `bin\join.json`. The standalone tools cannot host a game on their own.
 
-| Program | Responsibility |
+| Your setup | What to do |
 | --- | --- |
-| `cmd/launcher` | Supervises rf4ss `seed.exe`, `gameserver.exe`, `gateway.exe`, and `admin.exe`; provides the control center, logs, hosts switching, and game startup. |
-| `cmd/join` | Open-source sign-in and multiplayer launcher for signed server configuration, certificates, sign-in, `Session.dat`, local port 443 proxying, client-file checks, and diagnostics. |
-| `internal/joinconfig` | Signed client/server configuration contract. |
+| Play locally or host a LAN game | Extract the [server bundle](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest). Run `启动服务器.cmd` and wait for the [control center](http://127.0.0.1:9500/). To play on that PC, run `加入服务器.cmd` and use `127.0.0.1:443`. |
+| Join a friend | Run only `加入服务器.cmd`. Choose **LAN mode** and enter the address, port and player account provided by the host. |
+| Use [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) | Start the environment in Hub. When OFCL opens, check the client path for that environment. Leave the server startup to Hub. |
 
-The launcher uses the process boundary to call rf4ss. It does not link server Go packages or read the server database.
+Use the `.cmd` shortcuts in the full bundle. The current source and recent previews name the player launcher `bin\RF4 开源版启动器.exe`. Older bundles may call it `bin\join.exe`. Follow the enclosed `快速开始.txt` for your version.
 
-## Usage
+## Sign in and troubleshoot
 
-### Join an existing server
+1. Select `rf4_x64.exe` and sign in with a **player account**. The host can create one in the [admin panel](http://127.0.0.1:9500/admin/). Admin credentials are separate.
+2. OFCL checks the signed server configuration and certificate, then prepares the hosts file, game session and local proxy as needed. Windows may request administrator permission. Keep the launcher open while playing. Closing it stops the proxy and any local services it manages.
+3. If you cannot connect, run **Diagnostics** and check the address, port and client path. To undo local connection settings, exit the game and choose **Restore Official**. Remove account details, tokens and personal paths before [reporting an issue](https://github.com/OpenFisherCommunity/OFCL/issues). Never share a used installation directory.
 
-Run `bin/RF4 开源版启动器.exe` from the release package, then enter the server address, account, and password. The launcher verifies the signed server configuration, installs the current HTTPS certificate, and connects the client to the target server.
+**Connection messages.** Recent builds distinguish an unreachable gateway from a certificate failure. LAN mode also supports trusted virtual LANs and custom ports. When the server reports a temporary ban, the launcher shows the reason and expiry time.
 
-The sign-in window supports Simplified Chinese, English, French, and Russian. The selected language is stored in `join.json`; `--lang <code>` and `RF4_JOIN_LANG` override the saved value.
+**Language.** The launcher supports Simplified Chinese, English, French and Russian. With a compatible gateway, pick a language and launch once to save the game region for that player. Automatic Windows language detection leaves the account preference intact. [Language and region options](docs/join-exe.md#界面语言与游戏区域)
 
-### Local server
-
-1. Download and extract the rf4ss Windows package.
-2. Double-click `启动服务器.cmd`; use `加入服务器.cmd` when the client launcher is needed.
-3. Open `http://127.0.0.1:9500` for first-run setup and game-path configuration.
-
-The package already contains `bin\launcher.exe`, `bin\RF4 开源版启动器.exe`, `bin\join-config-key.exe`, and a `bin\join.json` trusted by the local server. The launcher runs `seed.exe`, then starts `gameserver.exe`, `gateway.exe`, and `admin.exe` in order.
+**Upgrading the full bundle.** Stop the server and back it up. Copy the entire old `data/` directory before the new version’s first start. Keep the new `server_data/` and leave `-wal` and `-shm` files intact. [Upgrade and recovery](docs/upgrade.md)
 
 ## Development
+
+[`cmd/join`](cmd/join/) handles sign-in, `Session.dat`, the local port 443 proxy and diagnostics. [`cmd/launcher`](cmd/launcher/) runs `seed.exe` and supervises `gameserver.exe`, `gateway.exe` and `admin.exe`. See [`internal/joinconfig`](internal/joinconfig/) for the signed configuration contract. [rf4_server_simulator](https://github.com/OpenFisherCommunity/rf4_server_simulator) maintains gameplay, accounts, storage and the admin panel.
+
+Run these commands from the repository root with Go 1.27.3 or later.
 
 ```powershell
 go test ./...
@@ -43,15 +43,6 @@ go build ./...
 .\build.ps1
 ```
 
-Artifacts are written to `bin/launcher.exe`, `bin/RF4 开源版启动器.exe`, and `bin/join-config-key.exe`. Build only the latest standalone client-tool package with `.\tools\package-launcher.ps1 -Zip`; it never downloads or combines rf4ss.
+`.\tools\package-launcher.ps1 -Zip` packages the client tools only. Run the Playwright tests when changing the control center UI.
 
-## Boundaries
-
-- Change protocol, server accounts, database, gameplay, administration, or static data in rf4ss through a separate PR.
-- Change the launcher, multiplayer connection, client diagnostics, server process supervision, or control center in this repository.
-- Preserve original commit authorship when moving server-side work to rf4ss.
-- OFCL publishes only the latest client-tool bundle; rf4ss embeds it automatically in full Release/Preview packages.
-
-## License
-
-Licensed under the [MIT License](LICENSE). Intended for local play, learning, research, and trusted LAN use.
+[Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Packaging](docs/packaging.md) · [MIT License](LICENSE)

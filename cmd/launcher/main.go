@@ -190,7 +190,7 @@ func main() {
 	}
 	a.panelURL = "http://" + normalizeLocal(ln.Addr().String())
 	go func() { _ = http.Serve(ln, mux) }()
-	go a.runUpdateChecks()
+	// Update selection belongs to RF4 Hub. Preserve the status contract for old clients.
 	if !*noBrowser {
 		openBrowser(a.panelURL)
 	}
@@ -579,7 +579,8 @@ func (a *app) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"game_path":       gamePath,
 		"game_region":     gameRegion,
 		"hosts":           hostsMode(hostsFilePath()),
-		"current_version": buildinfo.Version,
+		"current_version": serverVersion(procs),
+		"version_owner":   "RF4 Hub",
 		"update":          update,
 		"update_status":   a.updateHealthSnapshot(),
 		// ports 是「端口 → 占用进程」的现场快照。单独成字段而不塞进 last_error，
@@ -987,6 +988,30 @@ func (a *app) handleAdminRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// An assistant build number is never a server release.
+func serverVersion(procs []supervisor.ProcInfo) string {
+	version, commit := "", ""
+	seen := map[string]bool{}
+	for _, p := range procs {
+		if p.Name != "gameserver" && p.Name != "gateway" && p.Name != "admin" {
+			continue
+		}
+		if seen[p.Name] || p.State != supervisor.StateRunning || p.RunningBuild == nil || p.RunningBuild.Version == "" {
+			return "unknown"
+		}
+		seen[p.Name] = true
+		b := p.RunningBuild
+		if version != "" && (version != b.Version || commit != b.Commit) {
+			return "mixed"
+		}
+		version, commit = b.Version, b.Commit
+	}
+	if len(seen) != 3 {
+		return "unknown"
+	}
+	return version
 }
 
 func launcherBuild() map[string]string {

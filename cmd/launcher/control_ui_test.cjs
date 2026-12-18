@@ -7,7 +7,7 @@ async function fixture(t){
   const browser=await chromium.launch({executablePath:process.env.RF4_TEST_BROWSER});t.after(()=>browser.close());
   const page=await browser.newPage();page.setDefaultTimeout(6500);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));t.after(()=>assert.deepEqual(errors,[]));
-  const st={admin_ready:false,hosts:'local',game_path:'fixture.exe',last_error:'gateway fixture failure',procs:[
+  const st={version_owner:'RF4 Hub',current_version:'v0.1.13',admin_ready:false,hosts:'local',game_path:'fixture.exe',last_error:'gateway fixture failure',procs:[
     {name:'gameserver',state:'running',pid:1,uptime_s:123,running_build:{version:'v17',source:'/build/custom/test-src'},exe_changed:true},
     {name:'gateway',state:'failed'}]};
   const f={page,st,failNext:false,loads:0,posts:[],logReqs:[],logDelay:0,logs:{gameserver:['level=INFO msg=logic-only'],gateway:Array.from({length:100},(_,i)=>`level=INFO msg=gateway-${i}`).concat('level=ERROR msg=fixture-error')}};
@@ -79,3 +79,11 @@ test('slow logs keep one request per component; only a component switch drops a 
   await new Promise(r=>setTimeout(r,5000));
   assert.equal(await logs.getByText('stale-gameserver').count(),0);
 });
+
+test('Hub owns updates and only the server identity is shown',async t=>{
+  const {page}=await fixture(t)
+  await page.goto(origin)
+  await page.getByText('RF4SS · v0.1.13',{exact:true}).waitFor({state:'attached'})
+  assert.equal(await page.locator('#latestVersion').textContent(),'RF4 Hub')
+  assert.equal(await page.locator('#versionCard .version-links').isVisible(),false)
+})

@@ -1,5 +1,7 @@
 # OFCL Launcher & Online
 
+> Pour installer ou mettre à jour le jeu local, utilisez [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest). Conservez le dossier du serveur et vos sauvegardes jusqu’à la vérification de la copie. Les outils ci-dessous restent disponibles pour les installations existantes.
+
 [简体中文](README.md) · [English](README.en.md) · [Русский](README.ru.md)
 
 OFCL fournit deux outils Windows pour jouer à RF4 en local ou sur un réseau local de confiance. Le **lanceur** gère la connexion, le diagnostic et le démarrage du jeu. Le **centre de contrôle** permet de gérer les services locaux, de consulter les journaux et d’ouvrir le panneau d’administration.

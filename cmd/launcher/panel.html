@@ -2550,6 +2550,15 @@ function renderVersionCard(st){
   const current = (st && st.current_version) || "未知";
   const latest = (u && u.latest_version) || "";
   note.removeAttribute("title");
+  if (st && st.version_owner === "RF4 Hub") {
+    currentEl.textContent = "RF4SS · " + (current === "unknown" ? "未识别" : current === "mixed" ? "组件版本不一致" : current);
+    latestEl.previousElementSibling.textContent = "版本管理";
+    document.querySelector("#versionCard .version-links").hidden = true;
+    latestEl.textContent = "RF4 Hub";
+    connectionText.textContent = "由 Hub 管理";
+    note.textContent = "更新和修复请打开 RF4 Hub。";
+    return;
+  }
   currentEl.textContent = current;
   currentEl.title = current;
   latestEl.textContent = latest || "读取中…";

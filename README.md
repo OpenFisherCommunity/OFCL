@@ -1,5 +1,7 @@
 # OFCL Launcher & Online
 
+> 新版启动器、登录和局域网联机功能已迁至 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB)。使用整合版时请从 `RF4Hub.exe` 进入。以下说明仅适用于历史版本。
+
 [English](README.en.md) · [Français](README.fr.md) · [Русский](README.ru.md)
 
 OFCL 是 RF4 本地游玩和可信局域网联机的 Windows 启动工具。**玩家启动器**负责登录、连接诊断和启动游戏，**控制中心**负责启停本机服务、查看日志和打开管理后台。

@@ -1,6 +1,10 @@
 # OFCL Launcher & Online
 
-> Pour installer ou mettre à jour le jeu local, utilisez [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest). Conservez le dossier du serveur et vos sauvegardes jusqu’à la vérification de la copie. Les outils ci-dessous restent disponibles pour les installations existantes.
+> **Anciennes versions et migration**
+>
+> RF4 Hub assure désormais la maintenance des composants de connexion, de diagnostic et de gestion du serveur. Pour une nouvelle installation, téléchargez Hub et lancez `RF4Hub.exe`. Pour conserver votre progression, arrêtez l’ancien serveur, sauvegardez-le et suivez le guide de migration. Les instructions ci-dessous concernent les anciennes installations OFCL.
+>
+> [Télécharger RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [Migrer les sauvegardes](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md) · [Signaler un problème dans Hub](https://github.com/OpenFisherCommunity/RF4_HUB/issues)
 
 [简体中文](README.md) · [English](README.en.md) · [Русский](README.ru.md)
 
@@ -24,7 +28,7 @@ Utilisez les raccourcis `.cmd` de l’archive complète. Le code actuel et les a
 
 1. Sélectionnez `rf4_x64.exe` et connectez-vous avec un **compte joueur**. L’hôte peut en créer un dans le [panneau d’administration](http://127.0.0.1:9500/admin/). Le compte administrateur est distinct.
 2. OFCL vérifie la configuration signée et le certificat, puis prépare le fichier hosts, la session de jeu et le proxy local si nécessaire. Windows peut demander une autorisation. Gardez le lanceur ouvert pendant la partie. Sa fermeture arrête le proxy et les services locaux qu’il gère.
-3. En cas d’échec, ouvrez « Diagnostic » et vérifiez l’adresse, le port et le chemin du jeu. Pour annuler les réglages locaux, quittez le jeu et choisissez « Rétablir l’officiel ». Avant de [signaler un problème](https://github.com/OpenFisherCommunity/OFCL/issues), masquez les identifiants, jetons et chemins personnels. Ne partagez jamais votre dossier d’installation après utilisation.
+3. En cas d’échec, ouvrez « Diagnostic » et vérifiez l’adresse, le port et le chemin du jeu. Pour annuler les réglages locaux, quittez le jeu et choisissez « Rétablir l’officiel ». Avant de [signaler un problème](https://github.com/OpenFisherCommunity/RF4_HUB/issues), masquez les identifiants, jetons et chemins personnels. Ne partagez jamais votre dossier d’installation après utilisation.
 
 **Messages de connexion.** Les versions récentes distinguent une passerelle inaccessible d’un échec de vérification du certificat. Le mode réseau local accepte aussi les réseaux locaux virtuels de confiance et les ports personnalisés. En cas d’exclusion temporaire, le lanceur affiche le motif et la date de fin communiqués par le serveur.
 

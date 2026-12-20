@@ -1,6 +1,10 @@
 # OFCL Launcher & Online
 
-> 新版启动器、登录和局域网联机功能已迁至 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB)。使用整合版时请从 `RF4Hub.exe` 进入。以下说明仅适用于历史版本。
+> **历史版本与迁移**
+>
+> OFCL 的登录、连接诊断与服务控制组件现由 RF4 Hub 维护。新玩家下载 Hub，运行 `RF4Hub.exe`。已有 OFCL 存档时，先在旧版中停服并备份，再按迁移指南将进度导入 Hub。以下内容供维护旧版安装时查阅。
+>
+> [下载 RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [迁移存档](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md) · [向 Hub 反馈问题](https://github.com/OpenFisherCommunity/RF4_HUB/issues)
 
 [English](README.en.md) · [Français](README.fr.md) · [Русский](README.ru.md)
 
@@ -24,7 +28,7 @@ OFCL 是 RF4 本地游玩和可信局域网联机的 Windows 启动工具。**�
 
 1. 选择 `rf4_x64.exe`，使用**玩家账号**登录。管理后台账号只能用于后台。服主可在[管理后台](http://127.0.0.1:9500/admin/)的「玩家账号」中建号。
 2. 启动器校验服务端签名配置和证书，准备 hosts、游戏会话和必要的本地代理。Windows 可能请求管理员授权。游戏期间请保持启动器打开，手动关闭会停止它管理的本地服务和代理。
-3. 连不上时先运行「连接诊断」，检查地址、端口和客户端路径。需要撤销本地连接设置时，退出游戏后选「还原官方配置」。[反馈问题](https://github.com/OpenFisherCommunity/OFCL/issues)时请隐去账号、令牌和个人路径，勿发送整个运行目录。
+3. 连不上时先运行「连接诊断」，检查地址、端口和客户端路径。需要撤销本地连接设置时，退出游戏后选「还原官方配置」。[反馈问题](https://github.com/OpenFisherCommunity/RF4_HUB/issues)时请隐去账号、令牌和个人路径，勿发送整个运行目录。
 
 **新版连接提示**会区分网关不可达和证书校验失败。局域网模式也支持受信任的虚拟局域网地址和自定义端口。若服务器返回限时封禁信息，启动器会单独显示原因和解除时间。
 

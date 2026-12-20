@@ -1,6 +1,10 @@
 # OFCL Launcher & Online
 
-> For new installations and updates use [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest). Keep your original server folder and saves until you have checked the copy. The standalone tools below are for existing installations.
+> **Legacy versions and migration**
+>
+> RF4 Hub now maintains the sign-in, connection diagnostics and service management components. For a new installation, download Hub and run `RF4Hub.exe`. To keep an existing save, shut down the old server, back it up and follow the migration guide. The instructions below apply to legacy OFCL installations.
+>
+> [Download RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [Migrate saves](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md) · [Report an issue in Hub](https://github.com/OpenFisherCommunity/RF4_HUB/issues)
 
 [简体中文](README.md) · [Français](README.fr.md) · [Русский](README.ru.md)
 
@@ -24,7 +28,7 @@ Use the `.cmd` shortcuts in the full bundle. The current source and recent previ
 
 1. Select `rf4_x64.exe` and sign in with a **player account**. The host can create one in the [admin panel](http://127.0.0.1:9500/admin/). Admin credentials are separate.
 2. OFCL checks the signed server configuration and certificate, then prepares the hosts file, game session and local proxy as needed. Windows may request administrator permission. Keep the launcher open while playing. Closing it stops the proxy and any local services it manages.
-3. If you cannot connect, run **Diagnostics** and check the address, port and client path. To undo local connection settings, exit the game and choose **Restore Official**. Remove account details, tokens and personal paths before [reporting an issue](https://github.com/OpenFisherCommunity/OFCL/issues). Never share a used installation directory.
+3. If you cannot connect, run **Diagnostics** and check the address, port and client path. To undo local connection settings, exit the game and choose **Restore Official**. Remove account details, tokens and personal paths before [reporting an issue](https://github.com/OpenFisherCommunity/RF4_HUB/issues). Never share a used installation directory.
 
 **Connection messages.** Recent builds distinguish an unreachable gateway from a certificate failure. LAN mode also supports trusted virtual LANs and custom ports. When the server reports a temporary ban, the launcher shows the reason and expiry time.
 
